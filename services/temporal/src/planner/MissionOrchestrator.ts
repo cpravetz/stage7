@@ -278,6 +278,9 @@ interface MissionRunState {
   /** Agent id of the shared mission-executor agent, created by planMission. */
   sharedMissionAgentId: string;
   uncertainActionIssue: string;
+  directResponse: boolean;
+  directResponseText: string;
+  retryTaskId: string | undefined;
 }
 
 /** First recorded output in a phase that reports an uncertain action outcome, if any. */
@@ -333,10 +336,33 @@ export class MissionOrchestrator {
       compensations: [],
       sharedMissionAgentId: '',
       uncertainActionIssue: '',
+      directResponse: false,
+      directResponseText: '',
+      retryTaskId: undefined,
     };
     MissionOrchestrator.register(ctx.missionId, this, ctx);
     try {
       await this.planMission(ctx, state);
+      if (state.directResponse) {
+        await ctx.controlCheckpoint?.();
+        const responseText = state.directResponseText || 'The feedback was received and no mission task change was needed.';
+        await ctx.broadcast({
+          type: 'agent_response',
+          missionId: ctx.missionId,
+          timestamp: Date.now(),
+          data: {
+            agentId: 'agent-' + ctx.missionId + '-planner',
+            agentName: 'Mission Planner',
+            agentRole: 'planner',
+            content: responseText,
+          },
+        });
+        return {
+          plan: state.plan!,
+          outputs: { ...state.outputs, status: 'completed', conversationalResponse: true },
+          compensations: state.compensations,
+        };
+      }
 
       for (let phaseIndex = 0; phaseIndex < state.plan!.phases.length; phaseIndex++) {
         const outcome = await this.executePhase(ctx, state, phaseIndex);
@@ -396,9 +422,11 @@ export class MissionOrchestrator {
         });
       }
 
-      // Stop all mission agents when mission completes (success or incomplete)
+      // Keep mission agents alive while awaiting user review. Review feedback and
+      // resumes are mission work; stopping shared executors here strands
+      // follow-up/recovery tasks and makes the next turn return 404.
       try {
-        if (this.agentRuntime) {
+        if (this.agentRuntime && state.outputs.status !== 'awaiting_review') {
           await this.agentRuntime.stopAllAgents();
         }
       } catch (err) {
@@ -462,28 +490,69 @@ export class MissionOrchestrator {
       plan = ctx.resumeCheckpoint.plan;
       planSource = 'loaded';
     } else if (state.pendingInteraction && ctx.resumeCheckpoint?.plan && hasInteractionResponse) {
-      // User provided a direct answer to the pending question - continue with existing plan
-      plan = ctx.resumeCheckpoint.plan;
-      planSource = 'loaded';
-    } else {
-      // User provided feedback (userMessages without interactionResponse) or there's no pending interaction
-      // let the planner decide whether to load the existing plan or generate a new one.
       const evaluation = await this.agentRuntime!.evaluatePlanLoad({
         missionId: ctx.missionId,
-        prompt: missionPromptWithMessages(ctx),
+        prompt: `${missionPromptWithMessages(ctx)}\n\nReply to pending question: ${ctx.interactionResponse}`,
         context: ctx.metadata,
-        existingPlan: ctx.resumePlan || ctx.resumeCheckpoint?.plan,
-        isResume: !!(ctx.resumePlan || ctx.resumeCheckpoint?.plan),
+        existingPlan: ctx.resumeCheckpoint.plan,
+        isResume: true,
       });
+      state.directResponse = evaluation.disposition === 'direct_response';
+      state.directResponseText = evaluation.response || '';
+      state.retryTaskId = evaluation.disposition === 'retry_task' ? evaluation.taskId : undefined;
       if (evaluation.loadExisting && evaluation.plan) {
         plan = evaluation.plan;
         planSource = 'loaded';
-      } else {
+      } else if (evaluation.disposition === 'regenerate_plan') {
         plan = await this.generatePlan(ctx);
+      } else {
+        plan = ctx.resumeCheckpoint.plan;
+        planSource = 'loaded';
+      }
+    } else {
+      // User provided feedback (userMessages without interactionResponse) or there's no pending interaction
+      // The Planner uses the Brain to classify feedback as a direct response,
+      // task retry, existing-plan continuation, or plan regeneration. This is
+      // reasoning about observed mission inputs, not deterministic string rules.
+      if (!ctx.userMessages?.length && !ctx.resumePlan && !ctx.resumeCheckpoint?.plan) {
+        plan = await this.generatePlan(ctx);
+      } else {
+        const evaluation = await this.agentRuntime!.evaluatePlanLoad({
+          missionId: ctx.missionId,
+          prompt: missionPromptWithMessages(ctx),
+          context: ctx.metadata,
+          existingPlan: ctx.resumePlan || ctx.resumeCheckpoint?.plan,
+          isResume: !!(ctx.resumePlan || ctx.resumeCheckpoint?.plan),
+        });
+        state.directResponse = evaluation.disposition === 'direct_response';
+        state.directResponseText = evaluation.response || '';
+        state.retryTaskId = evaluation.disposition === 'retry_task' ? evaluation.taskId : undefined;
+        if (evaluation.disposition === 'direct_response') {
+          plan = (evaluation.plan || ctx.resumePlan || ctx.resumeCheckpoint?.plan || ({
+            summary: 'Conversational response; no mission work is required.',
+            requiresClarification: false,
+            clarificationQuestions: [],
+            clarificationAnswers: [],
+            phases: [],
+          } as unknown as Plan));
+          planSource = 'loaded';
+        } else if (evaluation.disposition === 'retry_task' && evaluation.taskId) {
+          const retryPlan = evaluation.plan || ctx.resumePlan || ctx.resumeCheckpoint?.plan;
+          plan = retryPlan
+            ? (retryPlan as unknown as Plan)
+            : await this.generatePlan(ctx);
+          planSource = 'loaded';
+        } else if (evaluation.loadExisting && evaluation.plan) {
+          plan = evaluation.plan;
+          planSource = 'loaded';
+        } else {
+          plan = await this.generatePlan(ctx);
+        }
       }
     }
     state.plan = plan;
     this.currentPlan = plan;
+    if (state.directResponse) return;
     state.completedTasks = new Map<string, MissionTaskCheckpoint>(
       (ctx.resumeCheckpoint?.completedTasks || []).map((checkpoint) => [
         JSON.stringify([checkpoint.phaseId, checkpoint.taskId]),
@@ -512,6 +581,23 @@ export class MissionOrchestrator {
     }
     this.completedTaskSummaries = [...state.completedTaskSummaries.values()];
     state.completedPhases = new Set(ctx.resumeCheckpoint?.completedPhases || []);
+    if (state.retryTaskId) {
+      for (const phase of plan.phases) {
+        const retryTask = phase.tasks.find((task) => task.id === state.retryTaskId);
+        if (retryTask) {
+          state.completedTasks.delete(JSON.stringify([phase.id, state.retryTaskId]));
+          state.completedTaskSummaries.delete(state.retryTaskId);
+          state.completedPhases.delete(phase.id);
+          retryTask.status = 'pending';
+          retryTask.output = undefined;
+          retryTask.artifacts = [];
+          retryTask.completedAt = undefined;
+          phase.status = 'in_progress';
+          break;
+        }
+      }
+      this.completedTaskSummaries = [...state.completedTaskSummaries.values()];
+    }
     // The Mission Director owns the decision to normalize an adopted plan for
     // execution. This is visible reasoning, not silent surgery.
     await agentRuntime.emitMonologue({

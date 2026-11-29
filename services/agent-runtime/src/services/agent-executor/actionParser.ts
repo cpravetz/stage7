@@ -1,4 +1,5 @@
 import type { AgentAction } from './types'
+import { normalizePseudoTool } from './constants'
 import { asRecord } from './util'
 
 export function parseAction(content: string): AgentAction | undefined {
@@ -9,7 +10,7 @@ export function parseAction(content: string): AgentAction | undefined {
     const parsed = asRecord(JSON.parse(normalized))
     const args = asRecord(parsed?.args)
     if (typeof parsed?.tool !== 'string' || !args) return undefined
-    return { tool: parsed.tool, args }
+    return { tool: normalizePseudoTool(parsed.tool), args }
   } catch {
     return undefined
   }
@@ -36,7 +37,7 @@ export function parseSingleWrappedAction(content: string): AgentAction | undefin
     if (!record) return undefined
     const args = asRecord(record.args)
     if (typeof record.tool === 'string' && args) {
-      return { tool: record.tool, args }
+      return { tool: normalizePseudoTool(record.tool), args }
     }
     const keys = Object.keys(record)
     if (keys.length !== 1) return undefined

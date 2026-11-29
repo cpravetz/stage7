@@ -502,30 +502,74 @@ export class MissionAgentRuntime {
     isRetry?: boolean;
     isResume?: boolean;
     checkpointPlan?: Plan | null;
-  }): Promise<{ loadExisting: boolean; plan?: Plan; reason: string }> {
-    const { existingPlan, isRetry, isResume, checkpointPlan } = params;
-    const candidate = existingPlan || checkpointPlan;
-    if (candidate && Array.isArray(candidate.phases) && candidate.phases.length > 0) {
-      const hasTasks = candidate.phases.some((phase) => (phase.tasks || []).length > 0);
-      if (hasTasks) {
+  }): Promise<{ loadExisting: boolean; plan?: Plan; reason: string; taskId?: string; response?: string; disposition: 'load_existing' | 'regenerate_plan' | 'retry_task' | 'direct_response' }> {
+    const candidate = params.existingPlan || params.checkpointPlan;
+    const agentId = await this.registerPlannerAgent(PLANNER_SYSTEM_PROMPT);
+    const taskPrompt = [
+      `Mission goal and current context:\n${params.prompt}`,
+      candidate ? `Existing plan:\n${JSON.stringify(candidate).slice(0, 24_000)}` : 'Existing plan: none',
+      'Use mission reasoning to decide how to handle this planning cycle.',
+      'Choose one disposition:',
+      '- load_existing: the existing plan is still correct and the new input requires no plan change.',
+      '- retry_task: the feedback requires retrying or correcting one task only; do not change the plan.',
+      '- regenerate_plan: user feedback changes the goal, scope, dependencies, or multiple tasks.',
+      '- direct_response: the input is only a question or conversational response and no mission work is needed.',
+      'For direct_response, provide response with the exact factual answer or acknowledgement.',
+      'Return exactly JSON: {"disposition":"load_existing|retry_task|regenerate_plan|direct_response","reason":"brief evidence-based reason","taskId":"task id when retry_task, otherwise omit","response":"direct response text when disposition is direct_response"}.',
+    ].join('\n\n');
+    try {
+      const result = await this.executePromptTask(agentId, {
+        taskId: `${params.missionId}:planner:feedback-disposition:${Date.now()}`,
+        type: 'planning',
+        prompt: taskPrompt,
+        phaseId: 'planning',
+        context: { isRetry: params.isRetry === true, isResume: params.isResume === true },
+        executionPolicy: { ...PLANNER_EXECUTION_POLICY, maxBrainCalls: 1, maxActions: 0 },
+      });
+      const normalized = result.output.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      const decision = JSON.parse(normalized) as { disposition?: string; reason?: string; taskId?: string; response?: string };
+      const disposition = decision.disposition;
+      if (
+        disposition === 'load_existing'
+        || disposition === 'retry_task'
+        || disposition === 'regenerate_plan'
+        || disposition === 'direct_response'
+      ) {
+        const reason = typeof decision.reason === 'string' && decision.reason.trim()
+          ? decision.reason.trim()
+          : `Planner selected ${disposition}`;
         await this.emitMonologue({
           agentRole: 'planner',
           phaseId: 'planning',
-          thought: `Can I load an existing plan or do I need to create a new one? I found a persisted plan for mission ${params.missionId} with ${candidate.phases.length} phase(s). The plan is non-empty and structurally valid, and this run is${isRetry ? ' a retry' : ''}${isResume ? ' a resume' : ''}. I will load and adopt the existing plan rather than regenerate it.`,
-          text: `Loading existing persisted plan for mission ${params.missionId}.`,
-          data: { decision: 'load_existing', reason: 'persisted plan present and valid', phaseCount: candidate.phases.length },
+          thought: `Feedback disposition reasoning: ${reason}`,
+          text: disposition === 'regenerate_plan'
+            ? `A fresh plan is needed: ${reason}`
+            : disposition === 'retry_task'
+              ? `A task-level correction is sufficient: ${reason}`
+              : disposition === 'direct_response'
+                ? `No mission work is needed; responding directly: ${reason}`
+                : `The existing plan remains appropriate: ${reason}`,
+          data: { decision: disposition, reason, taskId: decision.taskId },
         });
-        return { loadExisting: true, plan: candidate, reason: 'persisted plan present and valid' };
+        return {
+          loadExisting: disposition === 'load_existing' || disposition === 'retry_task',
+          plan: disposition === 'load_existing' || disposition === 'retry_task' ? candidate || undefined : undefined,
+          disposition,
+          taskId: typeof decision.taskId === 'string' ? decision.taskId : undefined,
+          response: typeof decision.response === 'string' ? decision.response : undefined,
+          reason,
+        };
       }
+      throw new Error(`Planner returned an invalid feedback disposition: ${String(decision.disposition)}`);
+    } catch (error) {
+      logger.error(
+        { missionId: params.missionId, error: error instanceof Error ? error.message : String(error) },
+        'LLM feedback disposition failed; no deterministic mission-routing fallback will be used',
+      );
+      throw error instanceof Error
+        ? error
+        : new Error(`Planner could not decide the feedback disposition for mission ${params.missionId}`);
     }
-    await this.emitMonologue({
-      agentRole: 'planner',
-      phaseId: 'planning',
-      thought: `Can I load an existing plan or do I need to create a new one? No valid persisted plan exists for mission ${params.missionId}${isRetry ? ' (retry)' : ''}${isResume ? ' (resume)' : ''}. I will generate a new plan from the goal.`,
-      text: `No existing plan found; generating a new plan for mission ${params.missionId}.`,
-      data: { decision: 'create_new', reason: 'no persisted plan' },
-    });
-    return { loadExisting: false, reason: 'no persisted plan' };
   }
 
   async generatePlan(

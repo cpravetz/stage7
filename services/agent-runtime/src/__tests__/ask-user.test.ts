@@ -1,8 +1,11 @@
 import { ActionExecutor } from '../services/agent-executor/ActionExecutor'
 import { ASK_USER_MARKER } from '../services/agent-executor/constants'
 import { isAskUserTool } from '../services/agent-executor/constants'
+import { normalizePseudoTool } from '../services/agent-executor/constants'
+import { parseAction } from '../services/agent-executor/actionParser'
 import {
   asksUserForRawCredential,
+  asksUserToChooseTool,
   asksUserToRepeatQuestion,
   extractAskUserQuestion,
 } from '../services/agent-executor/askUser'
@@ -27,6 +30,21 @@ describe('ask-user intent handling', () => {
     for (const name of ['email_sender', 'webhook_dispatcher', '', undefined, null]) {
       expect(isAskUserTool(name as any)).toBe(false)
     }
+  })
+
+  it('normalizes Brain variants of capability resolution pseudo-tools', () => {
+    expect(normalizePseudoTool('create_tool')).toBe('__create_tool')
+    expect(normalizePseudoTool('Create Tool')).toBe('__create_tool')
+    expect(parseAction(JSON.stringify({
+      tool: 'create_tool',
+      args: { description: 'Send email through an available provider' },
+    }))?.tool).toBe('__create_tool')
+  })
+
+  it('refuses tool-choice questions as user abdication', () => {
+    expect(asksUserToChooseTool('Do you have a preferred tool for creating a business offer?')).toBe(true)
+    expect(asksUserToChooseTool('Which email provider should I use?')).toBe(true)
+    expect(asksUserToChooseTool('What is the recipient email address?')).toBe(false)
   })
 
   it('executes a lowercase __ask_user__ action as a question, not an unknown tool', async () => {

@@ -1,9 +1,10 @@
 import {
   asksUserToRepeatQuestion,
-  hasTriedToolAfterResolution,
+  asksUserToChooseTool,
+  asksUserForRawCredential,
   REPEATED_QUESTION_GUIDANCE,
 } from './askUser'
-import { CREATE_TOOL_ACTION, DELEGATE_ACTION, isAskUserTool } from './constants'
+import { CREATE_TOOL_ACTION, DELEGATE_ACTION, LIST_TOOLS_ACTION, isAskUserTool } from './constants'
 import { recoverFromRepeatedAction } from './capabilityRecovery'
 import { enrichReceipt } from './receipts'
 import { NEXT_TURN, STOP_LOOP, type ActionTurn, type RunContext, type TurnEnd } from './RunContext'
@@ -19,26 +20,37 @@ const BLOCKER_SUFFIX = 'The phase reviewer should use this blocker to regroup th
 
 /** The agent must find missing capabilities itself, not delegate that work to the user. */
 const refuseToolManagementQuestion: ActionGuard = async ({ state, spec }, { action }) => {
-  const triedResolvedTool = hasTriedToolAfterResolution(state.actionReceipts.map((receipt) => receipt.toolId))
   if (
     isAskUserTool(action.tool)
     && typeof action.args.question === 'string'
-    && asksUserToRepeatQuestion(action.args.question, spec.taskContext.priorUserQuestion)
   ) {
-    const previousResponse = typeof spec.taskContext.priorUserResponse === 'string'
-      ? `\nThe user's response was: ${spec.taskContext.priorUserResponse}`
-      : ''
-    // The user already answered this question. Do not loop by returning NEXT_TURN
-    // (which hands the Brain another turn to ask again). Stop the loop with a
-    // clear finalOutput so the orchestrator can proceed without re-asking.
-    if (previousResponse) {
-      state.finalOutput = `The user already answered this question: "${spec.taskContext.priorUserResponse}". Do not ask again; proceed with the authorized action or report the blocker.`
+    const question = action.args.question
+    if (asksUserToChooseTool(question)) {
+      state.tell('Do not ask the user to choose a tool, provider, integration, or implementation. Inspect the live catalog and capability resolver; choose a defensible default or use __create_tool when the exact capability is missing.')
       await state.save()
-      return STOP_LOOP
+      return NEXT_TURN
     }
-    state.tell(`${REPEATED_QUESTION_GUIDANCE}\nThe question already asked was: ${spec.taskContext.priorUserQuestion}${previousResponse}`)
-    await state.save()
-    return NEXT_TURN
+    if (asksUserForRawCredential(question)) {
+      state.tell('Do not ask the user for raw API credentials in free text. First register or discover the exact capability, then use the runtime credential/permission flow. Report a concrete credential blocker only after capability resolution has produced a credential request.')
+      await state.save()
+      return NEXT_TURN
+    }
+    if (asksUserToRepeatQuestion(question, spec.taskContext.priorUserQuestion)) {
+      const previousResponse = typeof spec.taskContext.priorUserResponse === 'string'
+        ? `\nThe user's response was: ${spec.taskContext.priorUserResponse}`
+        : ''
+      // The user already answered this question. Do not loop by returning NEXT_TURN
+      // (which hands the Brain another turn to ask again). Stop the loop with a
+      // clear finalOutput so the orchestrator can proceed without re-asking.
+      if (previousResponse) {
+        state.finalOutput = `The user already answered this question: "${spec.taskContext.priorUserResponse}". Do not ask again; proceed with the authorized action or report the blocker.`
+        await state.save()
+        return STOP_LOOP
+      }
+      state.tell(`${REPEATED_QUESTION_GUIDANCE}\nThe question already asked was: ${spec.taskContext.priorUserQuestion}${previousResponse}`)
+      await state.save()
+      return NEXT_TURN
+    }
   }
   return undefined
 }
@@ -121,6 +133,23 @@ const refuseRetryOfCredentialRequestedTool: ActionGuard = async ({ state, deps, 
   return NEXT_TURN
 }
 
+/** A guessed tool name is never executed as a catalog miss. Send the Brain back to capability resolution. */
+const routeCatalogMissToCapabilityResolution: ActionGuard = async ({ state, deps, context }, { action, tools, reply }) => {
+  const pseudoTool = action.tool === CREATE_TOOL_ACTION
+    || action.tool === DELEGATE_ACTION
+    || action.tool === LIST_TOOLS_ACTION
+    || isAskUserTool(action.tool)
+  if (pseudoTool) return undefined
+  const registered = findTool(tools, action.tool)
+  if (registered) return undefined
+
+  const reason = `Tool '${action.tool}' is absent from the live tool catalog. Do not guess another tool name or ask the user to choose a tool. Call exactly {"tool":"__create_tool","args":{"description":"Resolve the exact capability required by the mission task","requirements":[]}} so the runtime can discover or register a usable capability.`
+  await deps.brain.reportComplaint(reply.completion.requestId, reason, context.missionId)
+  state.tell(reason)
+  await state.save()
+  return NEXT_TURN
+}
+
 /** A tool that already failed, and for which resolution was already tried, is not called again. */
 const refuseToolThatFailedAfterResolution: ActionGuard = async ({ state, deps, context }, { action, tools, reply, fingerprint }) => {
   const selectedToolId = findTool(tools, action.tool)?.id || action.tool
@@ -174,6 +203,7 @@ export const ACTION_GUARDS: readonly ActionGuard[] = [
   refuseRepeatOfCompletedAction,
   detectNoProgress,
   reuseResultFromBeforeInterruption,
+  routeCatalogMissToCapabilityResolution,
   refuseToolThatFailedAfterResolution,
   refuseRetryOfCredentialRequestedTool,
   enforceActionBudget,

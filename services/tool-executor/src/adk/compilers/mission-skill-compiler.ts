@@ -135,7 +135,8 @@ export class MissionToSkillCompiler {
     }
     let decoded: unknown;
     try {
-      decoded = JSON.parse(completion.content);
+      const stripped = completion.content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      decoded = JSON.parse(stripped);
     } catch (error) {
       throw new Error(`Brain service returned invalid JSON for skill synthesis: ${error instanceof Error ? error.message : String(error)}`);
     }

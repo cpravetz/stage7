@@ -165,12 +165,10 @@ export class PersistentAgentRuntime {
     // Load execution checkpoint from separate storage
     const executionCheckpoint = await this.persistence.getExecutionCheckpoint(agentId, taskId);
     
-    if (requireCompletedReceipt && receipt?.status !== 'completed') {
-      const reason = receipt?.status === 'failed'
-        ? `Agent task ${taskId} has a failed receipt: ${receipt.error || 'unknown failure'}`
-        : `Checkpointed task ${taskId} has no completed Agent receipt`;
-      throw new Error(`${reason}; refusing to execute it again`);
-    }
+    // A checkpoint is evidence for continuation, not proof of completion.
+    // The Agent may legitimately resume or re-run a task after user feedback,
+    // phase recovery, or a lost receipt. The execution loop and its Brain assess
+    // the checkpoint and choose the next safe action; do not reject it in code.
     if (receipt?.status === 'completed' && !isPendingQuestionResult(receipt.result)) {
       task.status = 'completed';
       task.result = receipt.result;
@@ -191,17 +189,9 @@ export class PersistentAgentRuntime {
         throw new Error(`${task.error}; refusing to replay the task without a safe checkpoint`);
       }
     }
-    const activeTaskId = state.context.activeTaskId;
-    if (typeof activeTaskId === 'string' && activeTaskId !== taskId) {
-      const activeReceipt = receipts[activeTaskId];
-      // Load active task checkpoint from separate storage
-      const activeCheckpoint = await this.persistence.getExecutionCheckpoint(agentId, activeTaskId);
-      if (activeReceipt?.status !== 'failed' || activeCheckpoint?.pendingAction) {
-        throw new Error(
-          `Agent task ${activeTaskId} was interrupted before its outcome was safely persisted; refusing to start ${taskId}`,
-        );
-      }
-    }
+    // The Brain loop owns active-task recovery. Agent state and checkpoints
+    // preserve evidence across a task handoff; do not replace that judgment
+    // with a deterministic "one active task" failure.
     if (state.context.activeTaskId === taskId && !executionCheckpoint) {
       throw new Error(
         `Agent task ${taskId} was interrupted before an execution checkpoint was persisted; refusing to replay external actions automatically`,

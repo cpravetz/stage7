@@ -65,7 +65,8 @@ router.post('/memory/entity', asyncHandler(async (req: any, res: any) => {
   );
   let decoded: unknown;
   try {
-    decoded = JSON.parse(extraction.content);
+    const stripped = extraction.content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+    decoded = JSON.parse(stripped);
   } catch (error) {
     throw new Error(`Brain memory extraction returned invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }

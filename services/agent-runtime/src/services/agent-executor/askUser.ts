@@ -57,6 +57,10 @@ export function asksUserForRawCredential(question: string): boolean {
   return /\b(?:api[\s_-]*keys?|tokens?|passwords?|passphrases?|credentials?|secrets?|private[\s_-]*keys?|authorization(?:\s+headers?)?)\b/i.test(question)
 }
 
+export function asksUserToChooseTool(question: string): boolean {
+  return /\b(?:preferred|which|choose|select|recommend|what)\b[^\n]*(?:tool|provider|integration|implementation|service)|(?:tool|provider|integration|implementation|service)[^\n]*(?:prefer|choose|select|recommend)\b/i.test(question)
+}
+
 export function hasTriedToolAfterResolution(toolIds: readonly string[]): boolean {
   const lastResolutionIndex = toolIds.lastIndexOf(CREATE_TOOL_ACTION)
   return lastResolutionIndex >= 0 && toolIds.slice(lastResolutionIndex + 1).some(

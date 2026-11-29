@@ -17,6 +17,26 @@ export function isAskUserTool(tool: string | undefined | null): boolean {
   return typeof tool === 'string' && tool.toLowerCase().replace(/[^a-z]/g, '') === 'askuser';
 }
 
+function normalizePseudoToolName(tool: string): string {
+  return tool.toLowerCase().replace(/[^a-z]/g, '');
+}
+
+export function normalizePseudoTool(tool: string): string {
+  switch (normalizePseudoToolName(tool)) {
+    case 'askuser':
+      return ASK_USER_NAME
+    case 'createtool':
+      return CREATE_TOOL_ACTION
+    case 'delegatesubtask':
+    case 'delegate':
+      return DELEGATE_ACTION
+    case 'listtools':
+      return LIST_TOOLS_ACTION
+    default:
+      return tool
+  }
+}
+
 /** Size / length limits. */
 export const MAX_TOOL_DESCRIPTION_LENGTH = 200
 export const MAX_BRAIN_REQUEST_BYTES = 192 * 1024
