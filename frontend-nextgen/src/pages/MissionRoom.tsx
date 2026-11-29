@@ -143,6 +143,12 @@ function displayInteractionQuestion(pending: PendingInteraction): string {
   return text;
 }
 
+function hasUsableInteractionQuestion(pending: PendingInteraction): boolean {
+  const text = displayInteractionQuestion(pending).trim();
+  if (!text) return false;
+  return !/^(i need more information|please provide the missing value|provide the missing value|missing value)([.!]?|\\s.*)$/i.test(text);
+}
+
 const STATUS_BADGE: Record<string, string> = {
   running: 'running',
   pausing: 'running',
@@ -1022,7 +1028,11 @@ const MissionRoom = () => {
           && secretKeys.length > 0;
         const freeTextInput = pending.kind === 'user_input'
           && !configureInSettings
-          && !secretQuestion;
+          && !secretQuestion
+          && hasUsableInteractionQuestion(pending);
+        const unusableInteractionQuestion = pending.kind === 'user_input'
+          && !configureInSettings
+          && !hasUsableInteractionQuestion(pending);
         const hasProvidedCredentials = Boolean(pending.credentialRequest)
           && secretKeys.every((key) => interactionCredentials[key]?.trim());
         const hasSmtpCredentials = secretKeys.some((key) => key.startsWith('smtp_'));
@@ -1058,6 +1068,11 @@ const MissionRoom = () => {
                 <div style={{ whiteSpace: 'pre-wrap' }}>
                   {secretQuestion ? secretQuestion[2] : displayInteractionQuestion(pending)}
                 </div>
+                {unusableInteractionQuestion && (
+                  <p className="muted" style={{ marginTop: 8, color: '#ffeb3b' }}>
+                    The Agent did not provide a specific question or missing value. No safe user response can be inferred.
+                  </p>
+                )}
                 {configureInSettings ? (
                   <>
                     {pending.credentialRequest && (
@@ -1125,6 +1140,10 @@ const MissionRoom = () => {
                 ) : secretQuestion ? (
                   <p className="muted" style={{ marginTop: 8 }}>
                     Provide this value in Tools or Vault before continuing.
+                  </p>
+                ) : unusableInteractionQuestion ? (
+                  <p className="muted" style={{ marginTop: 8 }}>
+                    This pending request is not actionable because the Agent omitted the specific missing value or authorization.
                   </p>
                 ) : (
                   <>

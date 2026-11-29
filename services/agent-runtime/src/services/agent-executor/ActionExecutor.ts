@@ -49,9 +49,19 @@ export class ActionExecutor {
     }
 
     if (isAskUserTool(action.tool)) {
-      const question = typeof action.args?.question === 'string' && action.args.question.trim().length > 0
-        ? action.args.question.trim()
-        : 'I need more information to continue. Please provide the missing value.'
+      const question = typeof action.args?.question === 'string' ? action.args.question.trim() : ''
+      if (!question) {
+        await this.brain.reportComplaint(
+          requestId,
+          'Agent action validation failed: __ask_user was missing args.question, so no user-facing question was created.',
+          context.missionId,
+        )
+        return {
+          isError: true,
+          outcome: 'failure',
+          content: 'The Agent proposed an ask-user action without a specific question. Name the exact missing factual value or authorization and why it is required; do not interrupt the user.',
+        }
+      }
       return {
         isError: false,
         outcome: 'question_asked',

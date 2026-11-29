@@ -60,6 +60,15 @@ describe('ask-user intent handling', () => {
     expect(result.content).not.toContain('absent from the live tool catalog')
   })
 
+  it('does not create a generic user interruption when ask_user has no question', async () => {
+    const brain = { reportComplaint: jest.fn() } as any
+    const result = await new ActionExecutor(brain, { createTool: jest.fn() } as any, { run: jest.fn() } as any)
+      .execute({ tool: '__ask_user__', args: {} } as any, [], def, ctx, policy)
+    expect(result.isError).toBe(true)
+    expect(result.content).toContain('without a specific question')
+    expect(result.outcome).not.toBe('question_asked')
+  })
+
   it('still rejects a genuinely unknown tool', async () => {
     const brain = { reportComplaint: jest.fn() } as any
     const result = await new ActionExecutor(brain, { createTool: jest.fn() } as any, { run: jest.fn() } as any)
