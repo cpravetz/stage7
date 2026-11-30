@@ -6,6 +6,7 @@ import { TokenService } from '../../services/auth/src/services/TokenService';
 describe('Integration: Auth Service', () => {
   let app: express.Application;
   const tokenService = new TokenService();
+  const adminPassword = process.env.ADMIN_PASSWORD || 'change-me-in-production';
 
   beforeAll(async () => {
     // The admin seed hashes ADMIN_PASSWORD at module load — await it so the
@@ -23,7 +24,7 @@ describe('Integration: Auth Service', () => {
     it('should login with valid credentials', async () => {
       const response = await request(app)
         .post('/api/auth/login')
-        .send({ email: 'admin@example.com', password: 'change-me-in-production' });
+        .send({ email: 'admin@example.com', password: adminPassword });
 
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
@@ -79,7 +80,7 @@ describe('Integration: Auth Service', () => {
     it('should verify valid token', async () => {
       const loginResponse = await request(app)
         .post('/api/auth/login')
-        .send({ email: 'admin@example.com', password: 'change-me-in-production' });
+        .send({ email: 'admin@example.com', password: adminPassword });
 
       const token = loginResponse.body.token;
       const response = await request(app)
@@ -101,7 +102,7 @@ describe('Integration: Auth Service', () => {
     it('should refresh valid token', async () => {
       const loginResponse = await request(app)
         .post('/api/auth/login')
-        .send({ email: 'admin@example.com', password: 'change-me-in-production' });
+        .send({ email: 'admin@example.com', password: adminPassword });
 
       const token = loginResponse.body.token;
       const response = await request(app)
@@ -118,7 +119,7 @@ describe('Integration: Auth Service', () => {
     it('should assign role to user', async () => {
       const loginResponse = await request(app)
         .post('/api/auth/login')
-        .send({ email: 'admin@example.com', password: 'change-me-in-production' });
+        .send({ email: 'admin@example.com', password: adminPassword });
 
       const userId = loginResponse.body.user.id;
       const response = await request(app)

@@ -10,6 +10,7 @@ import { ErrorHandler } from '../utils/ErrorHandler';
 import { SpendLimitReachedError } from '../utils/errors';
 import { credentialProvider } from '../services/CredentialProvider';
 import { MCPClient, MCPHTTPClient, MCPServerConfig } from '../services/MCPClient';
+import { randomUUID } from 'node:crypto';
 import { allWorkflows } from '../data/skills';
 import type { AssistantWorkflow } from '../adk/workflow-common';
 import { AssistantWorkspaceManager } from './AssistantWorkspaceManager';
@@ -472,7 +473,7 @@ export class ToolExecutor {
 
   async execute(tool: Tool, input: Record<string, unknown>, opts?: { workspaceId?: string; assistantId?: string; context?: Record<string, unknown>; executionId?: string; idempotencyKey?: string; requestId?: string; [key: string]: unknown }): Promise<ToolExecution> {
     const requestedId = this.requestedExecutionId(input, opts);
-    const executionId = requestedId || `exec_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const executionId = requestedId || `exec_${randomUUID()}`;
     const startedAt = new Date();
 
     if (requestedId) {
@@ -648,7 +649,7 @@ export class ToolExecutor {
 
   async executeOrRequestCredentials(tool: Tool, input: Record<string, unknown>, providedCredentials?: Record<string, string>, opts?: { workspaceId?: string; assistantId?: string; context?: Record<string, unknown>; executionId?: string; idempotencyKey?: string; requestId?: string; [key: string]: unknown }): Promise<ToolExecution | CredentialRequiredError> {
     const requestedId = this.requestedExecutionId(input, opts);
-    const executionId = requestedId || `exec_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const executionId = requestedId || `exec_${randomUUID()}`;
     const startedAt = new Date();
 
     if (requestedId) {
@@ -1125,7 +1126,7 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
   private validateSameContext(tool: Tool, input: Record<string, unknown>): void {
     const currentContext = this.extractContext(input);
     if (currentContext && this.activeContextObject && this.activeContextObject !== currentContext) {
-      const handoffId = `ho_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      const handoffId = `ho_${randomUUID()}`;
       this.handoffRequests.set(handoffId, {
         id: handoffId,
         sourceContext: this.activeContextObject,
@@ -1144,7 +1145,7 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
   }
 
   requestHandoff(destinationToolId: string, destinationToolName: string, objectContext: string): HandoffRequest {
-    const id = `ho_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const id = `ho_${randomUUID()}`;
     const request: HandoffRequest = {
       id,
       sourceContext: this.activeContextObject || '',

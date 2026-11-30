@@ -6,6 +6,7 @@ import { asyncHandler, Stage7Error, sanitizeAgentMessage } from '@stage7/shared'
 import { z } from 'zod';
 import { MissionState } from '../types';
 import path from 'path';
+import { randomUUID } from 'node:crypto';
 
 const router: Router = Router();
 router.use(asyncHandler(async (_req, _res, next) => {
@@ -15,6 +16,21 @@ router.use(asyncHandler(async (_req, _res, next) => {
   }
   next();
 }));
+
+router.use((req, res, next) => {
+  const authenticatedTenant = typeof req.headers['x-stage7-tenant-id'] === 'string'
+    ? req.headers['x-stage7-tenant-id'].trim()
+    : '';
+  const bodyTenant = req.body && typeof req.body === 'object' && typeof (req.body as any).tenantId === 'string'
+    ? (req.body as any).tenantId.trim()
+    : '';
+  const queryTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId.trim() : '';
+  if (authenticatedTenant && ((bodyTenant && bodyTenant !== authenticatedTenant) || (queryTenant && queryTenant !== authenticatedTenant))) {
+    res.status(403).json({ error: 'Tenant mismatch', code: 'TENANT_MISMATCH' });
+    return;
+  }
+  next();
+});
 
 const MissionStateSchema = z.object({
   missionId: z.string(),
@@ -702,7 +718,7 @@ router.post('/:missionId/artifacts', upload.single('file'), asyncHandler(async (
     const uploadResult = await Storage.uploadBufferToStorage(key, file.buffer, file.mimetype);
     if (uploadResult.url) {
       const artifactRef = {
-        id: id || `artifact-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        id: id || `artifact-${randomUUID()}`,
         name: filename || 'artifact',
         type: mimeType,
         mediaType: mimeType,
@@ -737,7 +753,7 @@ router.post('/:missionId/artifacts', upload.single('file'), asyncHandler(async (
   }
 
   const artifact = {
-    id: id || `artifact-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    id: id || `artifact-${randomUUID()}`,
     name: filename || 'artifact',
     type: mimeType,
     mediaType: mimeType,

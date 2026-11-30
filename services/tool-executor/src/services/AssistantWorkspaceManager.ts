@@ -2,6 +2,7 @@ import { WorkflowState, AssistantWorkspace, WorkspaceApprovalEntry, WorkspaceExe
 import { AssistantWorkflow } from '../adk/workflow-common';
 import { httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import logger from '../utils/logger';
+import { randomUUID } from 'node:crypto';
 
 // Runtime persistence goes through the MongoDB-backed Artifacts service, not
 // local JSON. Local JSON was tied to a single process's CWD, was lost on
@@ -110,7 +111,7 @@ export class AssistantWorkspaceManager {
     const ws = this.workspaces.get(workspaceId);
     if (!ws) return;
     const revision: WorkspaceRevision = {
-      revisionId: `rev_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+      revisionId: `rev_${randomUUID()}`,
       workspaceId,
       trigger,
       workspace: { ...ws },
@@ -125,7 +126,7 @@ export class AssistantWorkspaceManager {
 
   createWorkspace(assistant: string, productObject: string): AssistantWorkspace {
     const workspace: AssistantWorkspace = {
-      workspaceId: `ws_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+      workspaceId: `ws_${randomUUID()}`,
       assistant,
       productObject,
       workflowState: 'analysis',

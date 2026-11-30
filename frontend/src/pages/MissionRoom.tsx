@@ -683,7 +683,7 @@ const MissionRoom = () => {
     taskId?: string,
   ) => {
     useFeedStore.getState().addEvent({
-      id: `optimistic-${type}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      id: `optimistic-${type}-${crypto.randomUUID()}`,
       type,
       source: 'user',
       message,
@@ -833,7 +833,7 @@ const MissionRoom = () => {
     // the same event back; the feed store reconciles the persisted copy with
     // this optimistic placeholder so the sent message is not listed twice.
     const optimisticEvent: FeedEvent = {
-      id: `optimistic-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      id: `optimistic-user-${crypto.randomUUID()}`,
       type: 'user',
       source: 'user',
       message: text,

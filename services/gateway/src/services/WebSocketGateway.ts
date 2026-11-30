@@ -1,5 +1,6 @@
 import { Server as WebSocketServer, WebSocket } from 'ws';
 import { logger } from '@stage7/shared';
+import { randomUUID } from 'node:crypto';
 
 interface ClientInfo {
   clientId: string;
@@ -24,7 +25,7 @@ export class WebSocketGateway {
 
   start(): void {
     this.server.on('connection', (socket: WebSocket) => {
-      const clientId = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const clientId = `client-${randomUUID()}`;
       const clientInfo: ClientInfo = {
         clientId,
         subscriptions: new Set<string>(),

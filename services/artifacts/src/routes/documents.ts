@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { artifactsService as service } from '../services/ArtifactsService';
 import { asyncHandler, Stage7Error } from '@stage7/shared';
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 
 const router: Router = Router();
 router.use(asyncHandler(async (_req, _res, next) => {
@@ -11,6 +12,21 @@ router.use(asyncHandler(async (_req, _res, next) => {
   }
   next();
 }));
+
+router.use((req, res, next) => {
+  const authenticatedTenant = typeof req.headers['x-stage7-tenant-id'] === 'string'
+    ? req.headers['x-stage7-tenant-id'].trim()
+    : '';
+  const bodyTenant = req.body && typeof req.body === 'object' && typeof (req.body as any).tenantId === 'string'
+    ? (req.body as any).tenantId.trim()
+    : '';
+  const queryTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId.trim() : '';
+  if (authenticatedTenant && ((bodyTenant && bodyTenant !== authenticatedTenant) || (queryTenant && queryTenant !== authenticatedTenant))) {
+    res.status(403).json({ error: 'Tenant mismatch', code: 'TENANT_MISMATCH' });
+    return;
+  }
+  next();
+});
 
 const CreateDocumentSchema = z.object({
   id: z.string().optional(),
@@ -27,7 +43,7 @@ router.post('/', asyncHandler(async (req, res) => {
   const parsed = CreateDocumentSchema.parse(req.body);
   const doc = await service.createDocument({
     ...parsed,
-    id: parsed.id || `doc-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    id: parsed.id || `doc-${randomUUID()}`,
   });
   res.status(201).json(doc);
 }));

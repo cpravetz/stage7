@@ -31,7 +31,15 @@ const authGate = (req: Request, res: Response, next: NextFunction): void => {
     next();
     return;
   }
-  requireToken(req, res, next);
+  requireToken(req, res, () => {
+    if (req.serviceTokenPayload?.tenantId) {
+      req.headers['x-stage7-tenant-id'] = req.serviceTokenPayload.tenantId;
+    }
+    if (req.serviceTokenPayload?.orgId) {
+      req.headers['x-stage7-org-id'] = req.serviceTokenPayload.orgId;
+    }
+    next();
+  });
 };
 
 /**

@@ -1,8 +1,13 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import { TokenPayload, AuthResult, User, ServiceAccount } from '../types';
 
-const DEFAULT_JWT_SECRET = 'dev-secret-key';
+const DEVELOPMENT_SECRET_GLOBAL_KEY = '__stage7_development_jwt_secret__';
+const developmentSecretGlobal = globalThis as typeof globalThis & Record<string, string>;
+const DEVELOPMENT_JWT_SECRET =
+  developmentSecretGlobal[DEVELOPMENT_SECRET_GLOBAL_KEY] ||
+  (developmentSecretGlobal[DEVELOPMENT_SECRET_GLOBAL_KEY] = randomBytes(32).toString('hex'));
 export const USER_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const SERVICE_TOKEN_TTL_SECONDS = 24 * 60 * 60;
 
@@ -18,12 +23,12 @@ export class TokenService {
       this.jwtSecret = secret;
       return;
     }
-    this.jwtSecret = DEFAULT_JWT_SECRET;
+    this.jwtSecret = DEVELOPMENT_JWT_SECRET;
     if (!warnedAboutDefaultSecret) {
       warnedAboutDefaultSecret = true;
       console.warn(
-        '[auth] JWT_SECRET is not set: using the built-in development default. ' +
-        'JWTs are signed with a well-known key and are not deployment-secured — ' +
+        '[auth] JWT_SECRET is not set: using a process-random development secret. ' +
+        'This fallback is not deployment-secured across process restarts — ' +
         'set JWT_SECRET before deploying.'
       );
     }
@@ -62,6 +67,23 @@ export class TokenService {
   verifyToken(token: string): TokenPayload | null {
     try {
       const decoded = jwt.verify(token, this.jwtSecret) as TokenPayload;
+      return decoded;
+    } catch {
+      return null;
+    }
+  }
+
+  verifyExpiredTokenWithinWindow(token: string, windowSeconds: number): TokenPayload | null {
+    try {
+      const decoded = jwt.verify(token, this.jwtSecret, { ignoreExpiration: true }) as TokenPayload;
+      if (
+        decoded.type !== 'user'
+        || typeof decoded.iat !== 'number'
+        || typeof decoded.exp !== 'number'
+        || decoded.iat < Math.floor(Date.now() / 1000) - windowSeconds
+      ) {
+        return null;
+      }
       return decoded;
     } catch {
       return null;

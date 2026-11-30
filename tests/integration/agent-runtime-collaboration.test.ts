@@ -29,19 +29,20 @@ describe('Integration: Agent Runtime Collaboration & Specialization', () => {
         updatedAt: new Date(),
       };
 
-      const regRes = await request(app).post('/api/agents/agents').send(agentDef);
+      const missionId = 'mission-collab-1';
+      const regRes = await request(app).post(`/api/agents/missions/${missionId}/agents`).send(agentDef);
       expect(regRes.status).toBe(201);
       expect(regRes.body.id).toBe('collab-agent-1');
 
       const startRes = await request(app)
-        .post('/api/agents/agents/collab-agent-1/start')
-        .send({ missionId: 'mission-collab-1' });
+        .post(`/api/agents/missions/${missionId}/agents/collab-agent-1/start`)
+        .send({ missionId });
 
       expect(startRes.status).toBe(201);
       expect(startRes.body.status).toBe('waiting');
 
       const taskRes = await request(app)
-        .post('/api/agents/agents/collab-agent-1/tasks')
+        .post(`/api/agents/missions/${missionId}/agents/collab-agent-1/tasks`)
         .send({
           agentId: 'collab-agent-1',
           type: 'completion',
@@ -53,19 +54,20 @@ describe('Integration: Agent Runtime Collaboration & Specialization', () => {
       const taskId = taskRes.body.taskId;
 
       const completeRes = await request(app)
-        .post(`/api/agents/agents/collab-agent-1/tasks/${taskId}/complete`)
+        .post(`/api/agents/missions/${missionId}/agents/collab-agent-1/tasks/${taskId}/complete`)
         .send({ result: { text: 'done' } });
 
       expect(completeRes.status).toBe(200);
 
-      const delRes = await request(app).delete('/api/agents/agents/collab-agent-1');
+      const delRes = await request(app).delete(`/api/agents/missions/${missionId}/agents/collab-agent-1`);
       expect(delRes.status).toBe(204);
     });
   });
 
   describe('Agent state transitions', () => {
     it('should track agent state through lifecycle', async () => {
-      await request(app).post('/api/agents/agents').send({
+      const missionId = 'mission-state-1';
+      await request(app).post(`/api/agents/missions/${missionId}/agents`).send({
         id: 'state-agent-1',
         tenantId: 'tenant-1',
         name: 'State Agent',
@@ -80,10 +82,10 @@ describe('Integration: Agent Runtime Collaboration & Specialization', () => {
       });
 
       await request(app)
-        .post('/api/agents/agents/state-agent-1/start')
-        .send({ missionId: 'mission-state-1' });
+        .post(`/api/agents/missions/${missionId}/agents/state-agent-1/start`)
+        .send({ missionId });
 
-      const stateRes = await request(app).get('/api/agents/agents/state-agent-1/state');
+      const stateRes = await request(app).get(`/api/agents/missions/${missionId}/agents/state-agent-1/state`);
       expect(stateRes.status).toBe(200);
       expect(stateRes.body.status).toBe('waiting');
       expect(stateRes.body.missionId).toBe('mission-state-1');
@@ -92,7 +94,8 @@ describe('Integration: Agent Runtime Collaboration & Specialization', () => {
 
   describe('Collaboration flow', () => {
     it('should create collaboration and send message between agents', async () => {
-      await request(app).post('/api/agents/agents').send({
+      const missionId = 'mission-collaboration';
+      await request(app).post(`/api/agents/missions/${missionId}/agents`).send({
         id: 'collab-a',
         tenantId: 'tenant-1',
         name: 'Agent A',
@@ -105,7 +108,7 @@ describe('Integration: Agent Runtime Collaboration & Specialization', () => {
         updatedAt: new Date(),
       });
 
-      await request(app).post('/api/agents/agents').send({
+      await request(app).post(`/api/agents/missions/${missionId}/agents`).send({
         id: 'collab-b',
         tenantId: 'tenant-1',
         name: 'Agent B',
@@ -120,7 +123,7 @@ describe('Integration: Agent Runtime Collaboration & Specialization', () => {
       });
 
       const collabRes = await request(app)
-        .post('/api/agents/collaborations')
+        .post(`/api/agents/missions/${missionId}/collaborations`)
         .send({ participants: ['collab-a', 'collab-b'] });
 
       expect(collabRes.status).toBe(201);
@@ -128,7 +131,7 @@ describe('Integration: Agent Runtime Collaboration & Specialization', () => {
       const collabId = collabRes.body.collaborationId;
 
       const msgRes = await request(app)
-        .post(`/api/agents/collaborations/${collabId}/messages`)
+        .post(`/api/agents/missions/${missionId}/collaborations/${collabId}/messages`)
         .send({ from: 'collab-a', content: 'Hello from A' });
 
       expect(msgRes.status).toBe(200);
@@ -139,7 +142,8 @@ describe('Integration: Agent Runtime Collaboration & Specialization', () => {
 
   describe('Specialization registration', () => {
     it('should register and retrieve agent specialization', async () => {
-      await request(app).post('/api/agents/agents').send({
+      const missionId = 'mission-specialization';
+      await request(app).post(`/api/agents/missions/${missionId}/agents`).send({
         id: 'spec-agent-1',
         tenantId: 'tenant-1',
         name: 'Specialized Agent',
@@ -153,13 +157,13 @@ describe('Integration: Agent Runtime Collaboration & Specialization', () => {
       });
 
       const specRes = await request(app)
-        .post('/api/agents/agents/spec-agent-1/specializations')
+        .post(`/api/agents/missions/${missionId}/agents/spec-agent-1/specializations`)
         .send({ domain: 'python', confidence: 0.95, examples: ['def hello():'], lastUsed: new Date() });
 
       expect(specRes.status).toBe(201);
       expect(specRes.body.domain).toBe('python');
 
-      const getRes = await request(app).get('/api/agents/agents/spec-agent-1/specializations');
+      const getRes = await request(app).get(`/api/agents/missions/${missionId}/agents/spec-agent-1/specializations`);
       expect(getRes.status).toBe(200);
       expect(getRes.body[0].domain).toBe('python');
     });

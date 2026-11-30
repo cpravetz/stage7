@@ -3,6 +3,7 @@ import logger from '../utils/logger';
 import { credentialProvider, NamedCredentialSource } from './CredentialProvider';
 import { decryptVaultSecret, ensureVaultSecret } from '../utils/vaultClient';
 import { parseToolOutputJson } from '../utils/schemaValidator';
+import { randomUUID } from 'node:crypto';
 
 export function schemaRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -372,7 +373,7 @@ export class ToolConfigResolver {
 
     if (missing.length > 0) {
       const request: CredentialRequest = {
-        executionId: executionId || `exec_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        executionId: executionId || `exec_${randomUUID()}`,
         idempotencyKey: executionId,
         toolId: tool.id,
         toolName: tool.name,

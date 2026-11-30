@@ -8,6 +8,7 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { listVaultSecretNames as listVaultSecretNamesFromVault } from '../utils/vaultClient';
 
 const TEST_CONTRACT_SYSTEM_PROMPT = `Create small, deterministic input/output tests for the requested tool capability. Do not write an implementation.
@@ -593,7 +594,7 @@ export class PluginGenerator {
     const maxAttempts = options.maxAttempts || MAX_PLUGIN_GENERATION_ATTEMPTS;
     // Stable per-generation routing session: every attempt below shares it so
     // the Brain excludes models that already failed and rotates to a new one.
-    const routingSessionId = `plugin-gen:${missionId || 'tool'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const routingSessionId = `plugin-gen:${missionId || 'tool'}:${randomUUID()}`;
     // Focused remediation query for the *next* attempt. null = use the full
     // first-attempt prompt. Each defect class builds its own minimal query.
     let focusedQuery: string | null = options.repairFeedback
@@ -810,7 +811,7 @@ export class PluginGenerator {
       const missionId = typeof request.context?.missionId === 'string'
         ? request.context.missionId
         : undefined;
-      const contractRoutingSessionId = `contract-gen:${missionId || 'tool'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+      const contractRoutingSessionId = `contract-gen:${missionId || 'tool'}:${randomUUID()}`;
       const contractNonce = `contract-gen-${Date.now()}`;
       const scope = missionScope(request.context);
       const contractResponse = await httpRequest(`${brainUrl}/api/brain/complete`, {
@@ -921,7 +922,7 @@ export class PluginGenerator {
 
       const userPromptNonce = `plugin-user-${Date.now()}`;
       const userPrompt = `Generate an executable plugin for this capability:\n${request.description}\nRequirements: ${(request.requirements || []).join(', ')}\nContext: ${JSON.stringify(request.context || {})}\n${secretHint}\nIndependent acceptance contract to implement exactly:\n${JSON.stringify(testContract)}\nRetry nonce: ${userPromptNonce}`;
-      const pluginRoutingSessionId = `plugin-user:${missionId || 'tool'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+      const pluginRoutingSessionId = `plugin-user:${missionId || 'tool'}:${randomUUID()}`;
 
       const response = await httpRequest(`${brainUrl}/api/brain/complete`, {
         method: 'POST',

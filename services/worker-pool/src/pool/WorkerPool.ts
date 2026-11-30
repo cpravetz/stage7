@@ -2,6 +2,7 @@ import { WorkerTask, WorkerStatus, PoolConfig, DEFAULT_POOL_CONFIG } from '../ty
 import { Stage7Error } from '@stage7/shared';
 import { TaskQueue } from '../queue/TaskQueue';
 import { logger } from '../utils/logger';
+import { randomUUID } from 'node:crypto';
 
 export class WorkerPool {
   private queue: TaskQueue;
@@ -48,7 +49,7 @@ export class WorkerPool {
 
     const workerTask: WorkerTask = {
       ...task,
-      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      id: `task-${randomUUID()}`,
       status: 'pending',
       createdAt: Date.now(),
       retryCount: 0,

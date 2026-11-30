@@ -6,6 +6,27 @@ import { z } from 'zod'
 
 const router: Router = Router()
 
+router.use((req, res, next) => {
+  const authenticatedTenant = typeof req.headers['x-stage7-tenant-id'] === 'string'
+    ? req.headers['x-stage7-tenant-id'].trim()
+    : '';
+  const bodyTenant = req.body && typeof req.body === 'object' && typeof (req.body as any).tenantId === 'string'
+    ? (req.body as any).tenantId.trim()
+    : '';
+  const queryTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId.trim() : '';
+  if (authenticatedTenant) {
+    if (bodyTenant && bodyTenant !== authenticatedTenant) {
+      res.status(403).json({ error: 'Tenant mismatch', code: 'TENANT_MISMATCH' });
+      return;
+    }
+    if (queryTenant && queryTenant !== authenticatedTenant) {
+      res.status(403).json({ error: 'Tenant mismatch', code: 'TENANT_MISMATCH' });
+      return;
+    }
+  }
+  next();
+})
+
 const AgentLearningInputSchema = z.object({
   domain: z.string().trim().min(1).max(80),
   guidance: z.string().trim().min(1).max(1_000),

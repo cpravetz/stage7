@@ -1,6 +1,7 @@
 import request from 'supertest';
 import express from 'express';
 import jwt from 'jsonwebtoken';
+import { randomUUID } from 'node:crypto';
 import authRoutes, { adminSeedReady } from '../src/routes/auth';
 import { TokenService, USER_TOKEN_TTL_SECONDS } from '../src/services/TokenService';
 import { RBACService } from '../src/services/RBACService';
@@ -122,13 +123,12 @@ describe('Auth', () => {
 
       expect(response.status).toBe(200);
       expect(new TokenService('route-level-secret').verifyToken(response.body.token)).not.toBeNull();
-      // Guards the regression: the token must no longer be signed with the
-      // well-known development default when JWT_SECRET is configured.
-      expect(new TokenService('dev-secret-key').verifyToken(response.body.token)).toBeNull();
+      // Guards the regression: the token must no longer verify under an unrelated secret.
+      expect(new TokenService('unrelated-secret').verifyToken(response.body.token)).toBeNull();
       expect(warn).not.toHaveBeenCalled();
     });
 
-    it('warns once and falls back to the development default when JWT_SECRET is absent', async () => {
+    it('warns once and falls back to a process-random development secret when JWT_SECRET is absent', async () => {
       delete process.env.JWT_SECRET;
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
       const app = await freshAuthApp();
@@ -138,7 +138,7 @@ describe('Auth', () => {
         .send({ email: 'admin@example.com', password: 'change-me-in-production' });
 
       expect(response.status).toBe(200);
-      expect(new TokenService('dev-secret-key').verifyToken(response.body.token)).not.toBeNull();
+      expect(new TokenService().verifyToken(response.body.token)).not.toBeNull();
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0][0])).toContain('JWT_SECRET');
       expect(String(warn.mock.calls[0][0])).toContain('not deployment-secured');
@@ -292,7 +292,7 @@ describe('Auth', () => {
         type: 'user',
         iat: now - (8 * 24 * 60 * 60),
         exp: now - (8 * 24 * 60 * 60),
-      }, process.env.JWT_SECRET || 'dev-secret-key');
+      }, process.env.JWT_SECRET || 'test-expired-token-secret');
 
       const response = await request(app)
         .post('/api/auth/refresh')
@@ -321,16 +321,17 @@ describe('Auth', () => {
 
   describe('POST /api/auth/register', () => {
     it('creates a user with roles/permissions defaults and returns no passwordHash', async () => {
+      const email = `new-user-${randomUUID()}@example.com`;
       const response = await request(app)
         .post('/api/auth/register')
-        .send({ email: 'new-user@example.com', password: 'sup3r-secret', name: 'New User' });
+        .send({ email, password: 'sup3r-secret', name: 'New User' });
 
       expect(response.status).toBe(201);
       expect(response.body.success).toBe(true);
       // The register flow stores the returned session, so the response mints
       // a token the same way login does.
       expect(response.body.token).toBeDefined();
-      expect(response.body.user.email).toBe('new-user@example.com');
+      expect(response.body.user.email).toBe(email);
       expect(response.body.user.roles).toEqual(['user']);
       expect(response.body.user.permissions).toEqual(['read']);
       expect(response.body.user.passwordHash).toBeUndefined();

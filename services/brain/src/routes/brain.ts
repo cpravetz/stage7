@@ -7,6 +7,7 @@ import { SpendLimitReachedError, getSpendGate, MAX_SPEND_LIMITS } from '../servi
 import { StructuredOutputSampler } from '../services/StructuredOutputSampler';
 import { logger } from '../utils/logger';
 import { EntityMemoryStore } from '../services/EntityMemoryStore';
+import { randomUUID } from 'node:crypto';
 
 const router: Router = Router();
 const entityMemoryExtractionSchema = z.object({
@@ -83,7 +84,7 @@ router.post('/memory/entity', asyncHandler(async (req: any, res: any) => {
 
 router.post('/complete', asyncHandler(async (req: any, res: any) => {
   const brain = await getBrain();
-  const requestId = `brain_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const requestId = `brain_${randomUUID()}`;
   const startedAt = Date.now();
   const { prompt, options, systemPrompt, maxTokens, budget, temperature, missionId, routingSessionId, entityId, assistantId, tenantId, userId, inputFormat, outputFormat } = req.body as {
     prompt: string;

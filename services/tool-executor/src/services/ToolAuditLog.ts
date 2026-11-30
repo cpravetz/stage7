@@ -8,6 +8,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'node:crypto';
 import logger from '../utils/logger';
 import type {
   ToolAuditEntry,
@@ -106,7 +107,7 @@ export class ToolAuditLog {
     metadata?: Record<string, unknown>;
   }): ToolAuditEntry {
     const entry: ToolAuditEntry = {
-      id: `audit_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+      id: `audit_${randomUUID()}`,
       type: params.type,
       toolId: params.toolId,
       toolName: params.toolName,

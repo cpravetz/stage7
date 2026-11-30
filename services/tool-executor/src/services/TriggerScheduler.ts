@@ -264,7 +264,7 @@ export class TriggerScheduler {
 
     const tier = (tool as { tier?: Tool['tier'] }).tier;
     const record = createDynamicTriggerRecord({
-      id: input.id ?? `trigger-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      id: input.id ?? `trigger-${randomUUID()}`,
       skillId: input.skillId,
       assistantId: input.assistantId,
       kind: { kind: 'schedule', cron: input.cron },
