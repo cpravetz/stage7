@@ -72,6 +72,8 @@ export function createRun(
     priorActionReceipts,
     persist: context.saveCheckpoint ? (saved) => context.saveCheckpoint!(saved) : undefined,
   })
+  state.tainted = !!context.tainted || state.tainted
+  for (const reason of context.taintReasons || []) state.markTainted(reason)
   return {
     deps,
     definition,
@@ -86,7 +88,13 @@ export function createRun(
     limits: computeRunLimits(policy, deps.maxIterations, grantResumeAllowance),
     spec,
     state,
-    resume: { checkpoint, grantResumeAllowance, interruptedDelegation, retryGuidanceMessage },
+    resume: {
+      checkpoint,
+      grantResumeAllowance,
+      interruptedDelegation,
+      retryGuidanceMessage,
+      pendingActionRequest: checkpoint?.pendingActionRequest,
+    },
   }
 }
 
@@ -102,6 +110,7 @@ export async function resumeFromCheckpoint(rc: RunContext): Promise<AgentExecuti
 
   await state.save()
   if (resume.interruptedDelegation) await replayInterruptedDelegation(rc, resume.interruptedDelegation)
+  if (resume.pendingActionRequest) await replayApprovedAction(rc, resume.pendingActionRequest)
   if (resume.grantResumeAllowance) state.tell(RESUME_BUDGET_MARKER)
   if (
     resume.checkpoint
@@ -121,5 +130,42 @@ async function replayInterruptedDelegation(rc: RunContext, action: AgentAction):
   state.tell(result.isError
     ? `Action failed: ${result.content}\nChoose a safe correction, another available tool, delegation, or explain the blocker.`
     : `Action result: ${boundedActionResult(result.content)}\nContinue toward the task goal. If complete, return the final answer as plain text.`)
+  await state.save()
+}
+
+/** Re-executes one canonical approved request; it never asks the Brain to reconstruct arguments. */
+async function replayApprovedAction(
+  rc: RunContext,
+  pending: NonNullable<AgentExecutionCheckpoint['pendingActionRequest']>,
+): Promise<void> {
+  const { state, deps, definition, context, toolPolicy } = rc
+  const existing = state.effectLedger.get(pending.effectId)
+  if (existing?.status === 'completed') {
+    state.pendingActionRequest = undefined
+    await state.save()
+    return
+  }
+  const action: AgentAction = { tool: pending.tool, args: pending.args }
+  const fingerprint = fingerprintAction(action)
+  const tools = await deps.catalog.list()
+  const result = await deps.actions.execute(
+    { ...action, executionId: existing?.executionId || `${context.missionId}:${definition.id}:${fingerprint.actionKey}` } as AgentAction,
+    tools,
+    definition,
+    context,
+    toolPolicy,
+  )
+  state.actionReceipts.push(receiptFromResult(pending.tool, result, fingerprint.actionKey, {
+    effectId: pending.effectId,
+    executionId: result.executionId,
+    effectStatus: result.outcomeKnown === false ? 'uncertain' : 'completed',
+    canonicalArgs: pending.args,
+  }))
+  state.pendingActionRequest = undefined
+  state.settleEffect(pending.effectId, result.outcomeKnown === false ? 'uncertain' : 'completed', result.outcomeKnown)
+  state.runMetrics.retries++
+  state.tell(result.isError
+    ? `Approved action replay failed: ${boundedActionResult(result.content)}`
+    : `Approved action replay succeeded: ${boundedActionResult(result.content)} Continue toward the task goal.`)
   await state.save()
 }

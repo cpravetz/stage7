@@ -39,6 +39,8 @@ const CreateWatchSchema = z.object({
   skill: z.string().optional(),
   assistantId: z.string().optional(),
   arguments: z.record(z.string(), z.unknown()).optional(),
+  precheckEnabled: z.boolean().optional(),
+  precheckFingerprint: z.string().optional(),
 })
 
 const UpdateWatchSchema = z.object({
@@ -68,6 +70,8 @@ router.post('/', asyncHandler(async (req: Request, res: Response) => {
       skill: parsed.skill || null,
       assistantId: parsed.assistantId || null,
       arguments: parsed.arguments || null,
+      precheckEnabled: parsed.precheckEnabled === true,
+      precheckFingerprint: parsed.precheckFingerprint || null,
       lastRunAt: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),

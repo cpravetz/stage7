@@ -29,7 +29,7 @@ const Login = () => {
     <div className="page login-page">
       <div className="login-card">
         <img src={stage7Logo} alt="Stage7" className="login-logo" />
-        <h1>Stage7 NextGen</h1>
+        <h1>stage7</h1>
         <p className="login-subtitle">Entity-Centric Agent Platform</p>
         {error && <div className="error-banner" role="alert">{error}</div>}
         <form onSubmit={handleSubmit} className="form">

@@ -35,36 +35,48 @@ export function withAuthHeaders(init?: RequestInit): RequestInit {
 
 const API_BASE = '';
 
-async function refreshTokenOnce(): Promise<string | null> {
+let refreshPromise: Promise<{ token: string | null; invalid: boolean }> | null = null;
+
+async function refreshTokenOnce(): Promise<{ token: string | null; invalid: boolean }> {
+  if (refreshPromise) return refreshPromise;
   const token = useAuthStore.getState().token || localStorage.getItem('token');
-  if (!token) return null;
-  try {
-    const res = await fetch('/api/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const newToken = data?.token;
-    if (newToken) {
-      localStorage.setItem('token', newToken);
-      useAuthStore.getState().setToken(newToken);
-      return newToken;
+  if (!token) return { token: null, invalid: true };
+  refreshPromise = (async () => {
+    try {
+      const res = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+      if (res.status === 401) {
+        return { token: null, invalid: true };
+      }
+      if (!res.ok) return { token: null, invalid: false };
+      const data = await res.json();
+      const newToken = data?.token;
+      if (typeof newToken === 'string') {
+        useAuthStore.getState().setToken(newToken);
+        return { token: newToken, invalid: false };
+      }
+    } catch {
+      return { token: null, invalid: false };
     }
-  } catch {
-    /* ignore */
+    return { token: null, invalid: false };
+  })();
+  try {
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
   }
-  return null;
 }
 
 async function authedFetch(path: string, init: RequestInit): Promise<Response> {
   let res = await fetch(path, withAuthHeaders(init));
   if (res.status === 401 && (useAuthStore.getState().token || localStorage.getItem('token'))) {
-    const newToken = await refreshTokenOnce();
-    if (newToken) {
-      res = await fetch(path, withAuthHeaders({ ...init, headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${newToken}` } }));
-    } else {
+    const refresh = await refreshTokenOnce();
+    if (refresh.token) {
+      res = await fetch(path, withAuthHeaders({ ...init, headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${refresh.token}` } }));
+    } else if (refresh.invalid) {
       useAuthStore.getState().logout();
       window.location.href = '/login';
     }

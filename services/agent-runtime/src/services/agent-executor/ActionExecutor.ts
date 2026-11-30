@@ -65,7 +65,10 @@ export class ActionExecutor {
       return {
         isError: false,
         outcome: 'question_asked',
-        content: `${ASK_USER_MARKER}${JSON.stringify({ question })}`,
+        content: `${ASK_USER_MARKER}${JSON.stringify({
+          kind: typeof action.args?.kind === 'string' ? action.args.kind : 'literal_fact',
+          question,
+        })}`,
       }
     }
 

@@ -65,6 +65,8 @@ export async function prepareTurn(rc: RunContext): Promise<PreparedTurn> {
     remainingActions: policy.maxActions - state.toolCalls,
     remainingCompletionTokens,
     remainingDelegations: policy.maxDelegations - state.delegations,
+    tainted: state.tainted,
+    taintReasons: state.taintReasons,
   })
   const maxTokens = maxTokensForCall(policy, remainingCompletionTokens)
   await state.save()

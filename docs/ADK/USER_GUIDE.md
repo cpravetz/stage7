@@ -86,7 +86,7 @@ curl -X POST http://localhost:4300/api/auth/login \
 
 The response is `{ "success": true, "user": {...}, "token": "<jwt>" }`. The field is `token`, not
 `access_token`. Tokens expire after one hour; get a new one with `POST /api/auth/refresh` and a body of
-`{"token": "<old token>"}`. Verify one with `GET /api/auth/verify`.
+`{"token": "<old token>"}`. Verify one with `GET /api/auth/verify`. User tokens remain valid for seven days; refresh on 401 or before expiry to continue the session.
 
 Send it as `Authorization: Bearer YOUR_TOKEN` on subsequent requests:
 

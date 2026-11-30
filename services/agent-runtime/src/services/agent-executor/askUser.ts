@@ -61,6 +61,7 @@ export function asksUserToChooseTool(question: string): boolean {
   return /\b(?:preferred|which|choose|select|recommend|what)\b[^\n]*(?:tool|provider|integration|implementation|service)|(?:tool|provider|integration|implementation|service)[^\n]*(?:prefer|choose|select|recommend)\b/i.test(question)
 }
 
+
 export function hasTriedToolAfterResolution(toolIds: readonly string[]): boolean {
   const lastResolutionIndex = toolIds.lastIndexOf(CREATE_TOOL_ACTION)
   return lastResolutionIndex >= 0 && toolIds.slice(lastResolutionIndex + 1).some(

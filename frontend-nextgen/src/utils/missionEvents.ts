@@ -448,7 +448,8 @@ export function buildMissionEvents(options: {
   }
   const taskLabel = (taskId: string): string => {
     const title = taskTitleById.get(taskId);
-    return title && title.length > 0 ? (title.length > 80 ? `${title.slice(0, 77)}…` : title) : taskId;
+    const friendly = userFacingTaskTitle(title, taskId);
+    return friendly.length > 80 ? `${friendly.slice(0, 77)}…` : friendly;
   };
 
   let phases = phaseOutputs;
@@ -987,16 +988,40 @@ export function friendlyMissionError(error: string): string {
  * how the agents inspected the work.
  */
 export function missionGapText(gaps: string[]): string {
-  return gaps
+  const messages = gaps
     .map((gap) => sanitizeAgentMessage(gap, '').text)
     .filter((gap) => gap.length > 0 && !isInternalReasoning(gap))
-    .join('; ');
+    .map((gap) => gap
+      .replace(/\bTask\s+"[^"]*"\s*\([^)]*\)\s*/gi, '')
+      .replace(/\bPhase\s+"[^"]*"\s*\([^)]*\)\s*/gi, '')
+      .replace(/\b(?:Biz[A-Za-z0-9_-]+:)?(?:phase|task)-[A-Za-z0-9:_.-]+\b/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim())
+    .map((gap) => /is (?:incomplete|failed), not completed/i.test(gap)
+      ? 'One remaining result could not be verified from the saved evidence.'
+      : gap)
+    .filter(Boolean);
+  if (messages.length === 0) return 'Some remaining work could not be verified. Resume from saved progress.';
+  return [...new Set(messages)].slice(0, 6).join(' ');
 }
 
 export function missionReviewMessage(data: Record<string, unknown>): string {
   const gaps = Array.isArray(data.gaps)
     ? data.gaps.filter((gap): gap is string => typeof gap === 'string' && gap.trim().length > 0)
     : [];
+  const task = typeof data.taskTitle === 'string' && data.taskTitle.trim()
+    ? ` for "${userFacingTaskTitle(data.taskTitle.trim(), typeof data.taskId === 'string' ? data.taskId : undefined)}"`
+    : '';
+  if (data.reviewStatus === 'awaiting_user_input') {
+    return `Mission needs review: an Agent needs information${task}. Answer the question to continue.`;
+  }
+  if (data.reviewStatus === 'awaiting_permission') {
+    const tool = typeof data.toolName === 'string' && data.toolName.trim() ? ` "${data.toolName.trim()}"` : '';
+    return `Mission needs review: an Agent needs permission to use a tool${tool}${task}. Review the request to continue.`;
+  }
+  if (data.reviewStatus === 'awaiting_clarification') {
+    return 'Mission needs review: the planner needs clarification. Answer the questions to continue.';
+  }
   const missingArtifacts = [...new Set(gaps.flatMap((gap) => {
     const match = gap.match(/missing expected artifact "([^"\r\n]+)"/i);
     return match ? [match[1]] : [];
@@ -1030,19 +1055,6 @@ export function missionReviewMessage(data: Record<string, unknown>): string {
       : '';
     const punctuation = /[.!?]$/.test(gapText) ? '' : '.';
     return `Mission needs review: ${introduction}${gapText}${punctuation}${extra}${caution} Review the issue, then send guidance or select Resume.`;
-  }
-  const task = typeof data.taskTitle === 'string' && data.taskTitle.trim()
-    ? ` for "${data.taskTitle.trim()}"`
-    : '';
-  if (data.reviewStatus === 'awaiting_user_input') {
-    return `Mission needs review: an Agent needs information${task}. Answer the question to continue.`;
-  }
-  if (data.reviewStatus === 'awaiting_permission') {
-    const tool = typeof data.toolName === 'string' && data.toolName.trim() ? ` "${data.toolName.trim()}"` : '';
-    return `Mission needs review: an Agent needs permission to use a tool${tool}${task}. Review the request to continue.`;
-  }
-  if (data.reviewStatus === 'awaiting_clarification') {
-    return 'Mission needs review: the planner needs clarification. Answer the questions to continue.';
   }
   const reason = typeof data.reason === 'string' ? sanitizeAgentMessage(data.reason, '').text : '';
   if (reason) {
@@ -1523,6 +1535,73 @@ export interface ModelUsageSummary {
   calls: number;
   tokens: number;
   estimatedCost: number;
+}
+
+export interface MissionExecutionSummary {
+  wallMs: number;
+  brainCalls: number;
+  toolCalls: number;
+  delegations: number;
+  retries: number;
+  pauses: number;
+  stalledTurns: number;
+  uncertainEffects: number;
+}
+
+export function userFacingTaskTitle(title: string | undefined, taskId?: string): string {
+  const cleaned = (title || '').trim();
+  if (
+    /(?:resolve mission completion gaps|resolve phase gap|address phase gap|address remaining phase requirement|phase|mission-recovery|amendment|attempt\s+\d+)/i.test(cleaned)
+  ) {
+    return 'Complete the remaining mission requirement';
+  }
+  const withoutInternalIds = cleaned
+    .replace(/\b(?:Biz[A-Za-z0-9_-]+:)?(?:phase|task|mission-recovery|amendment)-[A-Za-z0-9:_.-]+\b/gi, '')
+    .replace(/\b(?:phase|task|attempt|review)-?\d+(?:-[A-Za-z0-9_-]+)?\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[:;\-\s]+|[:;\-\s]+$/g, '')
+    .trim();
+  if (withoutInternalIds) return withoutInternalIds.slice(0, 120);
+  return 'Complete the remaining mission work';
+}
+
+function runMetricsFromEvent(event: FeedEvent): Record<string, unknown> | undefined {
+  const data = event.metadata || {};
+  if (data.runMetrics && typeof data.runMetrics === 'object' && !Array.isArray(data.runMetrics)) {
+    return data.runMetrics as Record<string, unknown>;
+  }
+  const nested = data.data && typeof data.data === 'object' && !Array.isArray(data.data)
+    ? data.data as Record<string, unknown>
+    : undefined;
+  if (nested?.runMetrics && typeof nested.runMetrics === 'object' && !Array.isArray(nested.runMetrics)) {
+    return nested.runMetrics as Record<string, unknown>;
+  }
+  return undefined;
+}
+
+export function summarizeMissionExecution(events: FeedEvent[]): MissionExecutionSummary {
+  const summary: MissionExecutionSummary = {
+    wallMs: 0,
+    brainCalls: 0,
+    toolCalls: 0,
+    delegations: 0,
+    retries: 0,
+    pauses: 0,
+    stalledTurns: 0,
+    uncertainEffects: 0,
+  };
+  for (const event of events) {
+    if (!['task_completed', 'task_incomplete', 'task_failed'].includes(event.type)) continue;
+    const metrics = runMetricsFromEvent(event);
+    if (!metrics) continue;
+    for (const key of ['wallMs', 'brainCalls', 'toolCalls', 'delegations', 'retries', 'pauses', 'stalledTurns', 'uncertainEffects'] as const) {
+      const value = typeof metrics[key] === 'number'
+        ? metrics[key] as number
+        : Number(metrics[key]);
+      if (Number.isFinite(value)) summary[key] += value;
+    }
+  }
+  return summary;
 }
 
 /**

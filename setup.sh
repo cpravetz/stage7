@@ -111,6 +111,18 @@ else
   echo "ADMIN_SECRET already set or has a value in .env. Skipping generation."
 fi
 
+# JWT_SECRET authenticates all user sessions. Generate it once and preserve it
+# across rebuilds; changing it invalidates every existing browser session.
+if grep -q "^JWT_SECRET=" "$ENV_FILE" && [ -z "$(grep '^JWT_SECRET=' "$ENV_FILE" | cut -d '=' -f2-)" ]; then
+  echo "Generating JWT_SECRET..."
+  GENERATED_JWT_SECRET=$(generate_secret)
+  sed -i '' -e "s/^JWT_SECRET=.*/JWT_SECRET=${GENERATED_JWT_SECRET}/" "$ENV_FILE" 2>/dev/null || \
+  sed -i "s/^JWT_SECRET=.*/JWT_SECRET=${GENERATED_JWT_SECRET}/" "$ENV_FILE"
+  echo "JWT_SECRET set in .env"
+else
+  echo "JWT_SECRET already set or has a value in .env. Skipping generation."
+fi
+
 echo ".env file setup complete. ✅"
 
 # --- Interactive assistant selection if not provided via CLI ---

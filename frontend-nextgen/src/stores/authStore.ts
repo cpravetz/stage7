@@ -60,6 +60,18 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 }));
 
+export function authTokenExpiringSoon(token: string, withinSeconds = 60 * 60): boolean {
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return false;
+    const claims = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    const exp = typeof claims.exp === 'number' ? claims.exp : Number(claims.exp);
+    return Number.isFinite(exp) && exp - Math.floor(Date.now() / 1000) <= withinSeconds;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The tenant the authenticated user's token belongs to. Prefers the login
  * response's `user.tenantId`; after a page refresh only the token survives in

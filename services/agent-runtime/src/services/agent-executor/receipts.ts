@@ -74,6 +74,9 @@ export function compactReceiptForPersistence(receipt: AgentActionReceipt): Agent
     ...(receipt.outcomeKnown !== undefined ? { outcomeKnown: receipt.outcomeKnown } : {}),
     ...(receipt.fallbackForToolId ? { fallbackForToolId: receipt.fallbackForToolId } : {}),
     ...(receipt.resolvedToolId ? { resolvedToolId: receipt.resolvedToolId } : {}),
+    ...(receipt.effectId ? { effectId: receipt.effectId } : {}),
+    ...(receipt.effectStatus ? { effectStatus: receipt.effectStatus } : {}),
+    ...(receipt.canonicalArgs ? { canonicalArgs: receipt.canonicalArgs } : {}),
     ...(trimmedReconciliation ? { reconciliation: trimmedReconciliation } : {}),
     ...(Object.values(binding).some((value) => value !== undefined) ? { binding } : {}),
   }
@@ -104,6 +107,9 @@ export function parseActionReceipts(value: unknown): AgentActionReceipt[] {
       || (receipt.reconciliation !== undefined && (typeof receipt.reconciliation !== 'object' || !receipt.reconciliation || Array.isArray(receipt.reconciliation)))
       || (receipt.binding !== undefined && (typeof receipt.binding !== 'object' || !receipt.binding || Array.isArray(receipt.binding)))
       || (receipt.outcome !== undefined && !OUTCOMES.includes(String(receipt.outcome)))
+      || (receipt.effectId !== undefined && (typeof receipt.effectId !== 'string' || !receipt.effectId.trim()))
+      || (receipt.effectStatus !== undefined && !['claimed', 'completed', 'uncertain', 'approval_pending'].includes(String(receipt.effectStatus)))
+      || (receipt.canonicalArgs !== undefined && (typeof receipt.canonicalArgs !== 'object' || !receipt.canonicalArgs || Array.isArray(receipt.canonicalArgs)))
     ) {
       throw new Error('The saved progress for this task includes an invalid step record')
     }
@@ -132,6 +138,9 @@ export function parseActionReceipts(value: unknown): AgentActionReceipt[] {
       ...(typeof receipt.outcomeKnown === 'boolean' ? { outcomeKnown: receipt.outcomeKnown } : {}),
       ...(receipt.reconciliation && typeof receipt.reconciliation === 'object' && !Array.isArray(receipt.reconciliation) ? { reconciliation: receipt.reconciliation as Record<string, unknown> } : {}),
       ...(receipt.binding && typeof receipt.binding === 'object' && !Array.isArray(receipt.binding) ? { binding: receipt.binding as Record<string, unknown> } : {}),
+      ...(typeof receipt.effectId === 'string' ? { effectId: receipt.effectId } : {}),
+      ...(typeof receipt.effectStatus === 'string' ? { effectStatus: receipt.effectStatus as AgentActionReceipt['effectStatus'] } : {}),
+      ...(receipt.canonicalArgs && typeof receipt.canonicalArgs === 'object' && !Array.isArray(receipt.canonicalArgs) ? { canonicalArgs: receipt.canonicalArgs as Record<string, unknown> } : {}),
     }
     const binding = extractReceiptBinding(base as any) as any
     return {

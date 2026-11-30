@@ -151,6 +151,18 @@ if ($adminSecret -eq "") {
     Write-Host "ADMIN_SECRET already set or has a value in .env. Skipping generation."
 }
 
+# JWT_SECRET authenticates all user sessions. Generate it once and preserve it
+# across rebuilds; changing it invalidates every existing browser session.
+$jwtSecret = Get-Env-Value -FilePath $ENV_FILE -Key "JWT_SECRET"
+if ($jwtSecret -eq "") {
+    Write-Host "Generating JWT_SECRET..."
+    $GENERATED_JWT_SECRET = Generate-Secret
+    Set-Env-Value -FilePath $ENV_FILE -Key "JWT_SECRET" -Value $GENERATED_JWT_SECRET
+    Write-Host "JWT_SECRET set in .env"
+} else {
+    Write-Host "JWT_SECRET already set or has a value in .env. Skipping generation."
+}
+
 Write-Host ".env file setup complete. ✅"
 Press-Any-Key-To-Continue
 

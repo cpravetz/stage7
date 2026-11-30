@@ -9,6 +9,9 @@ import {
   friendlyMissionError,
   missionReviewMessage,
   summarizeModelUsage,
+  summarizeMissionExecution,
+  missionGapText,
+  userFacingTaskTitle,
   TIMELINE_EVENT_TYPES,
 } from './missionEvents';
 import { derivePhaseStatus, getTaskStatus } from '../pages/MissionRoom';
@@ -686,6 +689,70 @@ describe('mission conversation', () => {
     ];
 
     expect(summarizeModelUsage(liveEvents)).toEqual({ calls: 2, tokens: 350, estimatedCost: 0.03 });
+  });
+
+  it('aggregates task run health metrics from mission events', () => {
+    const liveEvents: FeedEvent[] = [
+      feedEvent({
+        id: 'e1',
+        type: 'task_completed',
+        timestamp: 1,
+        metadata: {
+          runMetrics: {
+            wallMs: 4_000,
+            brainCalls: 3,
+            toolCalls: 2,
+            delegations: 1,
+            retries: 1,
+            pauses: 0,
+            stalledTurns: 1,
+            uncertainEffects: 0,
+          },
+        },
+      }),
+      feedEvent({
+        id: 'e2',
+        type: 'task_incomplete',
+        timestamp: 2,
+        metadata: {
+          runMetrics: {
+            wallMs: 2_000,
+            brainCalls: 2,
+            toolCalls: 1,
+            delegations: 0,
+            retries: 0,
+            pauses: 1,
+            stalledTurns: 0,
+            uncertainEffects: 1,
+          },
+        },
+      }),
+    ];
+
+    expect(summarizeMissionExecution(liveEvents)).toEqual({
+      wallMs: 6_000,
+      brainCalls: 5,
+      toolCalls: 3,
+      delegations: 1,
+      retries: 1,
+      pauses: 1,
+      stalledTurns: 1,
+      uncertainEffects: 1,
+    });
+  });
+
+  it('keeps machine task IDs out of human-facing mission text', () => {
+    expect(userFacingTaskTitle(
+      'Resolve mission completion gaps (attempt 2)',
+      'phase-2-mission-recovery-2',
+    )).not.toContain('phase-2');
+    expect(userFacingTaskTitle(
+      'Biz112902:phase-2-amendment-1:attempt-1:output',
+      'phase-2-amendment-1',
+    )).toBe('Complete the remaining mission requirement');
+    expect(missionGapText([
+      'Task "Resolve mission completion gaps (attempt 1)" (phase-2-mission-recovery-1) is incomplete, not completed.',
+    ])).not.toContain('phase-2');
   });
 
   it('does not announce resume, planning, and plan generated after a user reply', () => {

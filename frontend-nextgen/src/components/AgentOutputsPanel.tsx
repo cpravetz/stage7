@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { useFeedStore } from '../stores/feedStore';
-import { canonicalAgentRoleKey, interactionQuestionText, missionAgentRoleLabel } from '../utils/missionEvents';
+import { canonicalAgentRoleKey, interactionQuestionText, missionAgentRoleLabel, userFacingTaskTitle } from '../utils/missionEvents';
 import { fetchJSON } from '../utils/api';
 
 interface AgentInfo {
@@ -128,8 +128,8 @@ function getThought(event: { type: string; message: string; metadata?: Record<st
 function getCompletedTaskTitle(event: { metadata?: Record<string, unknown> }): string | undefined {
   const title = event.metadata?.taskTitle || event.metadata?.taskId;
   if (typeof title !== 'string' || !title.trim()) return undefined;
-  const trimmed = title.trim();
-  return trimmed.length > 120 ? `${trimmed.slice(0, 117)}...` : trimmed;
+  const friendly = userFacingTaskTitle(title.trim(), typeof event.metadata?.taskId === 'string' ? event.metadata.taskId : undefined);
+  return friendly.length > 120 ? `${friendly.slice(0, 117)}...` : friendly;
 }
 
 function extractAgents(data: unknown): AgentLike[] {
@@ -245,35 +245,6 @@ function getReasoningDedupeKey(event: { type: string; message: string; timestamp
   return `${role}|${phaseId}|${taskId}|${kind}|${decision}|${stableId}|${thought.slice(0, 200)}`;
 }
 
-const ReasoningBox = ({ events }: { events: Array<{ type: string; message: string; timestamp?: number; metadata?: Record<string, unknown>; id?: string }> }) => {
-  const ref = useRef<HTMLDivElement>(null);
-
-  // Component-level dedupe for reasoning events
-  const dedupedEvents = useMemo(() => {
-    const seen = new Set<string>();
-    return events.filter((ev) => {
-      const key = getReasoningDedupeKey(ev);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [events]);
-
-  return (
-    <div style={{ marginTop: 8 }}>
-      <strong style={{ fontSize: 12 }}>Reasoning</strong>
-      <div ref={ref} style={{ maxHeight: 160, overflow: 'auto', marginTop: 6 }}>
-        {dedupedEvents.map((ev, i) => (
-          <div key={i} className="muted" style={{ fontSize: 12, marginBottom: 8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-            <span style={{ marginRight: 6 }}>[{new Date(ev.timestamp || Date.now()).toLocaleTimeString()}]</span>
-            <span>{getThought(ev) || ev.message}</span>
-          </div>
-        ))}
-        {dedupedEvents.length === 0 && <div className="muted" style={{ fontSize: 12 }}>No recorded reasoning</div>}
-      </div>
-    </div>
-  );
-};
 
 function agentsEqual(a: AgentInfo[], b: AgentInfo[]): boolean {
   if (a.length !== b.length) return false;
@@ -480,7 +451,7 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
                     .filter((item): item is { event: typeof evs[number]; title: string } => !!item.title)
                     .slice(-4);
                   const decisionEvents = evs.filter((event) =>
-                    event.type === 'plan_generated' || event.type === 'planner_started' || event.type === 'planner_progress'
+                    event.type === 'monologue' || event.type === 'plan_generated' || event.type === 'planner_started' || event.type === 'planner_progress'
                     || event.type === 'phase_plan_amended' || event.type === 'phase_completed' || event.type === 'phase_approved' || event.type === 'phase_rejected'
                     || event.type === 'approval_requested' || event.type === 'approval_approved' || event.type === 'approval_rejected'
                     || event.type === 'task_started' || event.type === 'clarification_needed'
@@ -500,7 +471,7 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
                       ))}
                       {decisionEvents.length > 0 && (
                         <div style={{ marginTop: completedTasks.length > 0 ? 4 : 0 }}>
-                          {completedTasks.length > 0 && <div className="muted" style={{ fontSize: 11, marginBottom: 4, fontWeight: 600 }}>Decisions & reasoning</div>}
+                          <div className="muted" style={{ fontSize: 11, marginBottom: 4, fontWeight: 600 }}>Decisions & reasoning</div>
                           {(() => {
                             // Dedupe decision events at component level
                             const seen = new Set<string>();
@@ -563,11 +534,6 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
                 )}
               </div>
             </div>
-            {(() => {
-              const evs = eventsByAgent.get(a.id) || eventsByAgent.get(a.role || '') || [];
-              const reasoning = evs.filter((event) => isReasoningEvent(event) && !!getThought(event));
-              return <ReasoningBox events={reasoning} />;
-            })()}
           </li>
         ))}
       </ul>

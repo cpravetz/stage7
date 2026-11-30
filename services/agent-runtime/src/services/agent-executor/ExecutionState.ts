@@ -6,6 +6,8 @@ import type {
   AgentExecutionCheckpoint,
   AgentExecutionResult,
   ChatMessage,
+  EffectLedgerEntry,
+  AgentRunMetrics,
 } from './types'
 
 export interface ExecutionStateInit {
@@ -48,6 +50,13 @@ export class ExecutionState {
   modelSelectionRetries = 0
   previousRemainingModelCount: number | undefined
   artifactCorrectionAttempts = 0
+  tainted: boolean
+  taintReasons: string[]
+  semanticRepeatedActionCount = 0
+  lastSemanticAction = ''
+  readonly effectLedger = new Map<string, EffectLedgerEntry>()
+  readonly runMetrics: AgentRunMetrics
+  pendingActionRequest?: AgentExecutionCheckpoint['pendingActionRequest']
 
   /** Most recent classified failure, if any, for downstream adaptation decisions. */
   lastClassifiedFailure: ClassifiedFailure | undefined
@@ -67,6 +76,19 @@ export class ExecutionState {
     this.finalOutput = checkpoint?.finalOutput
     this.incompleteReason = checkpoint?.incompleteReason
     this.lastRequestId = checkpoint?.lastRequestId
+    this.tainted = checkpoint?.tainted || false
+    this.taintReasons = [...(checkpoint?.taintReasons || [])]
+    this.runMetrics = checkpoint?.runMetrics ? { ...checkpoint.runMetrics } : {
+      startedAtMs: Date.now(),
+      brainCalls: checkpoint?.brainCalls || 0,
+      toolCalls: checkpoint?.toolCalls || 0,
+      delegations: checkpoint?.delegations || 0,
+      retries: 0,
+      pauses: 0,
+      stalledTurns: 0,
+      uncertainEffects: 0,
+    }
+    for (const entry of checkpoint?.effectLedger || []) this.effectLedger.set(entry.effectId, entry)
 
     this.priorActionReceipts = priorActionReceipts
     this.priorActionKeys = new Set(
@@ -93,6 +115,40 @@ export class ExecutionState {
     this.lastClassifiedFailure = classified
   }
 
+  markTainted(reason: string): void {
+    if (!this.tainted) this.tainted = true
+    if (!this.taintReasons.includes(reason)) this.taintReasons.push(reason)
+  }
+
+  claimEffect(input: {
+    effectId: string
+    actionKey: string
+    executionId: string
+    toolId: string
+    canonicalArgs: Record<string, unknown>
+  }): EffectLedgerEntry {
+    const entry: EffectLedgerEntry = {
+      ...input,
+      status: 'claimed',
+      updatedAt: new Date().toISOString(),
+    }
+    this.effectLedger.set(input.effectId, entry)
+    return entry
+  }
+
+  settleEffect(effectId: string, status: 'completed' | 'uncertain' | 'approval_pending', outcomeKnown?: boolean): void {
+    const previous = this.effectLedger.get(effectId)
+    if (!previous) return
+    const next: EffectLedgerEntry = {
+      ...previous,
+      status,
+      ...(typeof outcomeKnown === 'boolean' ? { outcomeKnown } : {}),
+      updatedAt: new Date().toISOString(),
+    }
+    this.effectLedger.set(effectId, next)
+    if (status === 'uncertain') this.runMetrics.uncertainEffects++
+  }
+
   /** Adds a message from the runtime (feedback, correction, result) to the conversation. */
   tell(content: string): void {
     this.history.push({ role: 'user', content })
@@ -102,7 +158,7 @@ export class ExecutionState {
   async save(pendingAction?: string): Promise<void> {
     if (!this.persist) return
     const next: AgentExecutionCheckpoint = {
-      version: 2,
+      version: 3,
       history: this.history,
       tokensUsed: this.tokensUsed,
       toolCalls: this.toolCalls,
@@ -113,6 +169,16 @@ export class ExecutionState {
       repeatedActionCount: this.repeatedActionCount,
       actionReceipts: this.actionReceipts,
       lastRequestId: this.lastRequestId,
+      tainted: this.tainted,
+      ...(this.taintReasons.length ? { taintReasons: this.taintReasons } : {}),
+      effectLedger: [...this.effectLedger.values()],
+      ...(this.pendingActionRequest ? { pendingActionRequest: this.pendingActionRequest } : {}),
+      runMetrics: {
+        ...this.runMetrics,
+        brainCalls: this.brainCalls,
+        toolCalls: this.toolCalls,
+        delegations: this.delegations,
+      },
       ...(pendingAction ? { pendingAction } : {}),
       ...(this.finalOutput !== undefined ? { finalOutput: this.finalOutput } : {}),
       ...(this.incompleteReason !== undefined ? { incompleteReason: this.incompleteReason } : {}),
@@ -134,6 +200,16 @@ export class ExecutionState {
       completionTokensReserved: this.completionTokensReserved,
       actionReceipts: this.actionReceipts,
       requestId: this.lastRequestId,
+      tainted: this.tainted,
+      ...(this.taintReasons.length ? { taintReasons: this.taintReasons } : {}),
+      runMetrics: {
+        ...this.runMetrics,
+        completedAtMs: Date.now(),
+        wallMs: Date.now() - this.runMetrics.startedAtMs,
+        brainCalls: this.brainCalls,
+        toolCalls: this.toolCalls,
+        delegations: this.delegations,
+      },
     }
   }
 }

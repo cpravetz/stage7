@@ -20,6 +20,18 @@ export interface TaskExecutionResult {
   provider?: string;
   requestId?: string;
   reasoning?: string;
+  runMetrics?: {
+    startedAtMs: number
+    completedAtMs?: number
+    wallMs?: number
+    brainCalls: number
+    toolCalls: number
+    delegations: number
+    retries: number
+    pauses: number
+    stalledTurns: number
+    uncertainEffects: number
+  };
 }
 
 export interface PromptTaskRequest {

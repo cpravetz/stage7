@@ -84,6 +84,7 @@ import {
   missionExecutionEvidenceGaps,
   phaseRequirementEvidenceGaps,
   classifyMissionCompletionGaps,
+  missionGapTextForUser,
   recoveryTaskDependencies,
   MAX_PHASE_RECOVERY_ROUNDS_SAFETY,
   MAX_NO_PROGRESS_RECOVERY_ATTEMPTS,
@@ -391,6 +392,14 @@ describe('progress-aware recovery (Tasks 3/7)', () => {
     expect(classifyMissionCompletionGaps('Research', [
       'Task "Research" (task-1) is missing expected artifact "research.md". No non-empty deliverable content or file reference was recorded.',
     ])).toMatchObject({ status: 'awaiting_review' });
+  });
+
+  it('classifies incomplete task recovery gaps as resumable review and removes machine task IDs', () => {
+    const gap = 'Task "Resolve mission completion gaps (attempt 1)" (phase-2-mission-recovery-1) is incomplete, not completed.';
+    expect(classifyMissionCompletionGaps('Build a business', [gap])).toMatchObject({ status: 'awaiting_review' });
+    const userText = missionGapTextForUser(gap);
+    expect(userText).not.toContain('phase-2');
+    expect(userText).not.toContain('mission-recovery');
   });
 
   it('does not treat incomplete prerequisites as completed dependencies', () => {    const resume = getMissionResumeProgress({

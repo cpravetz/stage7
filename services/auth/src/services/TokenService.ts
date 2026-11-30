@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs';
 import { TokenPayload, AuthResult, User, ServiceAccount } from '../types';
 
 const DEFAULT_JWT_SECRET = 'dev-secret-key';
+export const USER_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+export const SERVICE_TOKEN_TTL_SECONDS = 24 * 60 * 60;
 
 // Why: the fallback warning describes a deployment misconfiguration, not a
 // per-request event — emit it once per process instead of once per token.
@@ -36,7 +38,7 @@ export class TokenService {
       permissions: user.permissions,
       type: 'user',
       iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + (24 * 60 * 60),
+      exp: Math.floor(Date.now() / 1000) + USER_TOKEN_TTL_SECONDS,
     };
 
     return jwt.sign(payload, this.jwtSecret);
@@ -51,7 +53,7 @@ export class TokenService {
       permissions: service.scopes,
       type: 'service',
       iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + (24 * 60 * 60),
+      exp: Math.floor(Date.now() / 1000) + SERVICE_TOKEN_TTL_SECONDS,
     };
 
     return jwt.sign(payload, this.jwtSecret);

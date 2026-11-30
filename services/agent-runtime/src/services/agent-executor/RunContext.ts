@@ -43,6 +43,7 @@ export interface RunContext {
     /** A delegation that was in flight when the previous run stopped. */
     interruptedDelegation?: AgentAction
     retryGuidanceMessage?: string
+    pendingActionRequest?: AgentExecutionCheckpoint['pendingActionRequest']
   }
 }
 

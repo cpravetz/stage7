@@ -1,10 +1,10 @@
-Stage7 NextGen — User Guide
+stage7 — User Guide
 ===========================
 
 Overview
 --------
 
-Stage7 NextGen provides an entity-centric workspace where persistent Assistants and mission-scoped Agents collaborate with people on live artifacts (documents, code, tickets, etc.). Assistants are user-managed domain collaborators; Agents are temporary executors created for a mission. This guide explains the user-facing concepts, quickstart steps, and common troubleshooting for everyday usage.
+stage7 provides an entity-centric workspace where persistent Assistants and mission-scoped Agents collaborate with people on live artifacts (documents, code, tickets, etc.). Assistants are user-managed domain collaborators; Agents are temporary executors created for a mission. This guide explains the user-facing concepts, quickstart steps, and common troubleshooting for everyday usage.
 
 Key Concepts
 ------------

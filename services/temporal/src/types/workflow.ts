@@ -159,7 +159,7 @@ export function phaseRequirementEvidenceGaps(
 
 export function recoveryGapFingerprint(gaps: string[]): string {
   return [...new Set(gaps.map((gap) =>
-    gap
+    missionGapTextForUser(gap)
       .toLocaleLowerCase()
       .replace(/\b(?:attempt|review)\s+\d+\b/g, '')
       .replace(/\bphase-[\w-]+\b/g, '<phase>')
@@ -286,6 +286,23 @@ export function gapIsDataOrStateIssue(gap: string): boolean {
     || /\bstate (?:is )?(?:missing|inconsistent|lost)\b/i.test(gap);
 }
 
+export function missionGapTextForUser(gap: string): string {
+  let text = sanitizeAgentMessage(gap, '').text.trim();
+  if (!text) return '';
+  text = text
+    .replace(/\bTask\s+"[^"]*"\s*\([^)]*\)\s*/gi, '')
+    .replace(/\bPhase\s+"[^"]*"\s*\([^)]*\)\s*/gi, '')
+    .replace(/\b(?:Biz[A-Za-z0-9_-]+:)?(?:phase|task)-[A-Za-z0-9:_.-]+\b/gi, '')
+    .replace(/\s*\([^)]*\b(?:attempt|review)\s+\d+\b[^)]*\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^\s*(?:is|are)\s+/i, '')
+    .trim();
+  if (/unreadable|no usable result|no execution result|missing expected artifact|is incomplete, not completed|could not resolve|no non-empty deliverable/i.test(text)) {
+    return 'One remaining result could not be verified from the saved evidence. It can be resumed without repeating completed work.';
+  }
+  return text.replace(/[.;]\s*$/, '');
+}
+
 export function classifyMissionCompletionGaps(
   missionGoal: string,
   gaps: string[],
@@ -315,11 +332,15 @@ export function classifyMissionCompletionGaps(
   // that the mission outcome is unachievable. Route it to a resumable review
   // state so the affected task is retried instead of aborting the mission.
   const stateGaps = evidence.filter(gapIsDataOrStateIssue);
-  if (stateGaps.length > 0) {
+  const taskStateGaps = evidence.filter((gap) =>
+    /\b(?:is incomplete, not completed|is failed, not completed|has no execution result|could not produce|made no observable progress)\b/i.test(gap),
+  );
+  if (stateGaps.length > 0 || taskStateGaps.length > 0) {
+    const first = missionGapTextForUser(taskStateGaps[0] || stateGaps[0] || evidence[0]);
     return {
       status: 'awaiting_review',
-      reason: `Mission state needs recovery before completion can be verified: ${stateGaps[0]} Resume the mission to retry the affected task.`,
-      question: 'The mission recorded incomplete state for part of its work. Resume the mission so the affected task can be retried?',
+      reason: `The mission reached a safe pause before completion could be verified. ${first} Resume to retry only the affected work without repeating completed work.`,
+      question: 'Resume the mission to retry the remaining work from saved progress?',
     };
   }
 
@@ -407,6 +428,9 @@ function plannedTaskOutcome(plannedTask: Task): { taskId: string; status: string
 function readableTaskDetail(output?: string): string {
   if (!output) return '';
   const readable = sanitizeAgentMessage(output, '').text.trim();
+  if (/^\s*[{[]/.test(readable) || /"action"\s*:|"toolId"\s*:|"params"\s*:/i.test(readable)) {
+    return 'The attempt returned internal or structured data instead of a usable result.';
+  }
   return readable.length > 500 ? `${readable.slice(0, 497)}...` : readable;
 }
 

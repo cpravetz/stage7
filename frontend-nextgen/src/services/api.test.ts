@@ -82,7 +82,7 @@ describe('api response interceptor (the one refresh path)', () => {
     expect(authHeader).toBe('Bearer fresh-token');
   });
 
-  it('clears the token and redirects to /login exactly once when refresh fails', async () => {
+  it('does not clear a valid session when refresh has a network or server failure', async () => {
     localStorage.setItem('token', 'stale-token');
     const location = { href: '' };
     Object.defineProperty(window, 'location', { configurable: true, value: location });
@@ -98,9 +98,31 @@ describe('api response interceptor (the one refresh path)', () => {
       })
     ).rejects.toBeDefined();
 
+    expect(localStorage.getItem('token')).toBe('stale-token');
+    expect(location.href).toBe('');
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  it('clears the session when refresh reports the token is invalid', async () => {
+    localStorage.setItem('token', 'expired-token');
+    const location = { href: '' };
+    Object.defineProperty(window, 'location', { configurable: true, value: location });
+    stubAdapter(async (config) => {
+      if (config.url === refreshUrl) {
+        throw Object.assign(new Error('invalid'), { response: { status: 401 } });
+      }
+      return { data: {}, status: 200, headers: {}, config };
+    });
+
+    await expect(
+      getRejectedHandler()({
+        response: { status: 401 },
+        config: { url: '/api/brain/things', method: 'get', headers: {} },
+      })
+    ).rejects.toBeDefined();
+
     expect(localStorage.getItem('token')).toBeNull();
     expect(location.href).toBe('/login');
-    expect(console.error).toHaveBeenCalled();
   });
 
   it('does not redirect when a 401 arrives with no stored token — credential errors surface on the form', async () => {

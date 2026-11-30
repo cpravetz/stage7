@@ -10,7 +10,7 @@ export function parseAgentExecutionCheckpoint(value: unknown): AgentExecutionChe
   const isCount = (candidate: unknown): candidate is number =>
     typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0
   if (
-    (checkpoint?.version !== 1 && checkpoint?.version !== 2)
+    (checkpoint?.version !== 1 && checkpoint?.version !== 2 && checkpoint?.version !== 3)
     || !Array.isArray(checkpoint.history)
     || !isCount(checkpoint.tokensUsed)
     || !isCount(checkpoint.toolCalls)
@@ -60,7 +60,62 @@ export function parseAgentExecutionCheckpoint(value: unknown): AgentExecutionChe
     ...(typeof checkpoint.finalOutput === 'string' ? { finalOutput: checkpoint.finalOutput } : {}),
     ...(typeof checkpoint.incompleteReason === 'string' ? { incompleteReason: checkpoint.incompleteReason } : {}),
     ...(typeof checkpoint.lastRequestId === 'string' ? { lastRequestId: checkpoint.lastRequestId } : {}),
+    ...(typeof checkpoint.tainted === 'boolean' ? { tainted: checkpoint.tainted } : {}),
+    ...(Array.isArray(checkpoint.taintReasons) ? { taintReasons: checkpoint.taintReasons.filter((reason: unknown) => typeof reason === 'string') } : {}),
+    ...(Array.isArray(checkpoint.effectLedger) ? { effectLedger: parseEffectLedger(checkpoint.effectLedger) } : {}),
+    ...(isPendingActionRequest(checkpoint.pendingActionRequest) ? { pendingActionRequest: checkpoint.pendingActionRequest } : {}),
+    ...(isRunMetrics(checkpoint.runMetrics) ? { runMetrics: checkpoint.runMetrics } : {}),
   }
+}
+
+function isPendingActionRequest(value: unknown): value is AgentExecutionCheckpoint['pendingActionRequest'] {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as Record<string, unknown>
+  return typeof candidate.tool === 'string'
+    && !!candidate.args && typeof candidate.args === 'object' && !Array.isArray(candidate.args)
+    && typeof candidate.effectId === 'string'
+}
+
+function isRunMetrics(value: unknown): value is NonNullable<AgentExecutionCheckpoint['runMetrics']> {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as Record<string, unknown>
+  return typeof candidate.startedAtMs === 'number'
+    && typeof candidate.brainCalls === 'number'
+    && typeof candidate.toolCalls === 'number'
+    && typeof candidate.delegations === 'number'
+    && typeof candidate.retries === 'number'
+    && typeof candidate.pauses === 'number'
+    && typeof candidate.stalledTurns === 'number'
+    && typeof candidate.uncertainEffects === 'number'
+}
+
+function parseEffectLedger(value: unknown[]): AgentExecutionCheckpoint['effectLedger'] {
+  const allowed = new Set(['claimed', 'completed', 'uncertain', 'approval_pending'])
+  const entries = value.flatMap((candidate) => {
+    if (!candidate || typeof candidate !== 'object') return []
+    const entry = candidate as Record<string, unknown>
+    if (
+      typeof entry.effectId !== 'string'
+      || typeof entry.actionKey !== 'string'
+      || typeof entry.executionId !== 'string'
+      || typeof entry.toolId !== 'string'
+      || !entry.canonicalArgs || typeof entry.canonicalArgs !== 'object' || Array.isArray(entry.canonicalArgs)
+      || typeof entry.status !== 'string'
+      || !allowed.has(entry.status)
+      || typeof entry.updatedAt !== 'string'
+    ) return []
+    return [{
+      effectId: entry.effectId,
+      actionKey: entry.actionKey,
+      executionId: entry.executionId,
+      toolId: entry.toolId,
+      canonicalArgs: entry.canonicalArgs as Record<string, unknown>,
+      status: entry.status as 'claimed' | 'completed' | 'uncertain' | 'approval_pending',
+      ...(typeof entry.outcomeKnown === 'boolean' ? { outcomeKnown: entry.outcomeKnown } : {}),
+      updatedAt: entry.updatedAt,
+    }]
+  })
+  return entries
 }
 
 /** The action recorded as the last assistant turn of a checkpoint, if any. */
@@ -73,7 +128,7 @@ export function lastAssistantAction(checkpoint: AgentExecutionCheckpoint) {
 
 export function isResumableDelegationCheckpoint(value: unknown): boolean {
   const checkpoint = parseAgentExecutionCheckpoint(value)
-  if (checkpoint?.version !== 2 || !checkpoint.pendingAction) return false
+  if ((checkpoint?.version !== 2 && checkpoint?.version !== 3) || !checkpoint.pendingAction) return false
   const action = lastAssistantAction(checkpoint)
   return action?.tool === DELEGATE_ACTION
     && checkpoint.pendingAction === `${action.tool}:${JSON.stringify(action.args)}`

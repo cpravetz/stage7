@@ -34,6 +34,7 @@ import {
   recoveryEvidenceState,
   hasEvidenceRecoveryProgress,
   isRecoveryTask,
+  missionGapTextForUser,
   MAX_DEPENDENCY_INPUT_RERUNS,
   MAX_PHASE_RECOVERY_ROUNDS_SAFETY,
   MAX_MISSION_RECOVERY_ROUNDS_SAFETY,
@@ -257,6 +258,7 @@ function missionPromptWithMessages(ctx: Pick<MissionContext, 'prompt' | 'userMes
     ? `${ctx.prompt}\n\nSubsequent user messages (in order):\n${JSON.stringify(messages)}`
     : ctx.prompt;
 }
+
 /**
  * Mutable execution state for one mission run, threaded through the
  * state-machine methods (planMission -> executePhase -> checkpoint ->
@@ -404,11 +406,18 @@ export class MissionOrchestrator {
           }
           : classifyMissionCompletionGaps(ctx.prompt, completion.gaps, { failureCode: extractFailureCode(completion.lastRecoveryIssue) });
         const userFacingGaps = completion.gaps
-          .map((gap) => sanitizeAgentMessage(gap, '').text)
+          .map((gap) => missionGapTextForUser(gap))
           .filter(Boolean);
         state.outputs.status = terminal.status;
-        state.outputs.gaps = userFacingGaps.length > 0 ? userFacingGaps : completion.gaps;
-        state.outputs.reason = sanitizeAgentMessage(completion.reason || terminal.reason, 'The mission needs review before it can finish.').text;
+        state.outputs.gaps = userFacingGaps.length > 0
+          ? [...new Set(userFacingGaps)]
+          : ['The remaining work could not be verified from the saved evidence.'];
+        state.outputs.reason = sanitizeAgentMessage(
+          terminal.status === 'awaiting_review'
+            ? 'The mission reached a safe pause. Resume it to retry only the remaining work; completed work will not be repeated.'
+            : terminal.reason,
+          'The mission needs review before it can finish.',
+        ).text;
         if (terminal.status === 'awaiting_review' && terminal.question) {
           (state.outputs as any).question = sanitizeAgentMessage(terminal.question, 'The mission needs your review.').text;
         }
@@ -559,6 +568,24 @@ export class MissionOrchestrator {
         checkpoint,
       ]),
     );
+    // Adopt completed plan tasks as runtime completion evidence during recovery.
+    // A persisted plan can be authoritative even when a legacy checkpoint omitted
+    // individual task entries; never re-execute work already marked completed.
+    for (const phase of plan.phases) {
+      for (const task of phase.tasks) {
+        if (task.status === 'completed') {
+          state.completedTasks.set(
+            JSON.stringify([phase.id, task.id]),
+            { phaseId: phase.id, taskId: task.id },
+          );
+        }
+      }
+      if (phase.status === 'completed'
+        && phase.tasks.length > 0
+        && phase.tasks.every((task) => task.status === 'completed')) {
+        state.completedPhases.add(phase.id);
+      }
+    }
     state.completedTaskSummaries = new Map<string, CompletedTaskSummary>();
     for (const completedPhase of plan.phases) {
       for (const completedTask of completedPhase.tasks) {
@@ -580,7 +607,13 @@ export class MissionOrchestrator {
       }
     }
     this.completedTaskSummaries = [...state.completedTaskSummaries.values()];
-    state.completedPhases = new Set(ctx.resumeCheckpoint?.completedPhases || []);
+    state.completedPhases = new Set([
+      ...(ctx.resumeCheckpoint?.completedPhases || []),
+      ...plan.phases
+        .filter((phase) => phase.status === 'completed'
+          || (phase.tasks.length > 0 && phase.tasks.every((task) => task.status === 'completed')))
+        .map((phase) => phase.id),
+    ]);
     if (state.retryTaskId) {
       for (const phase of plan.phases) {
         const retryTask = phase.tasks.find((task) => task.id === state.retryTaskId);
@@ -1143,6 +1176,7 @@ agentRole: 'mission-executor',
             ? { error: sanitizeAgentMessage(result.incompleteReason, 'The Agent did not produce a readable result.').text }
             : {}),
           tokensUsed: result.tokensUsed,
+          runMetrics: result.runMetrics,
         },
       });
     }
@@ -1208,6 +1242,7 @@ agentRole: 'mission-executor',
       const rerunDependency = findMissingInputRerun(taskById);
       const readyTasks = phase.tasks.filter((task) =>
         !completedInPhase.has(task.id)
+        && task.status !== 'completed'
         && (task.dependsOnTaskIds || []).every((dependencyId) =>
           (task.id.startsWith(`${phase.id}-amendment-`) ? terminalTaskIds : completedTaskIds).includes(dependencyId),
         )
@@ -1613,7 +1648,7 @@ agentRole: 'mission-executor',
             });
             const amendmentTask: Task = {
               id: `${phase.id}-amendment-${amendmentIndex}`,
-              title: `Address phase gap (review ${reviewIndex})`,
+              title: 'Address the remaining phase requirement',
               description: `Address remaining gap: ${gap}`,
               agentRole: 'mission-executor',
               systemPrompt: `Mission goal: ${ctx.prompt}\nPhase goal: ${phase.name} — ${phase.goal}\nResolve the following gap using the available context and recorded task outputs: ${gap}. Focus only on accomplishing the requested mission outcome or reporting a concrete blocker. Do not invent unrelated work, and do not create or request design documents, plans, or substitute artifacts unless the mission goal explicitly requires them as deliverables.\n${gapRecoveryContext}`,
@@ -1936,8 +1971,8 @@ agentRole: 'mission-executor',
             artifacts: rerunResult.artifacts,
             output: rerunResult.output,
           });
-          state.completedTasks.set(sourceKey, { phaseId: sourcePhase.id, taskId: sourceTask.id });
           if (rerunStatus === 'completed') {
+            state.completedTasks.set(sourceKey, { phaseId: sourcePhase.id, taskId: sourceTask.id });
             sourcePhase.status = 'completed';
             sourceOutput.status = 'completed';
             state.completedPhases.add(sourcePhase.id);
@@ -2099,7 +2134,7 @@ agentRole: 'mission-executor',
       });
       const recoveryTask: Task = {
         id: taskId,
-        title: `Resolve mission completion gaps (attempt ${recoveryIndex})`,
+        title: 'Complete the remaining mission requirements',
         description: `Resolve missing deliverables: ${expectedArtifacts.join(', ') || 'required artifacts'}.`,
         agentRole: 'mission-executor',
         systemPrompt: `Resolve the remaining gaps for tasks: ${targetTaskIds.join(', ') || 'none identified'}. Mission goal: "${ctx.prompt}". Phase: "${recoveryPhase.name}". Produce ${expectedArtifacts.join(', ') || 'the required results'}. Use recorded task state.outputs as context. Perform the work yourself; use tools when needed, but do not substitute a plan or ask the user to produce the deliverable.${incrementalGuidance}${noProgressGuidance}`,
@@ -2277,25 +2312,31 @@ agentRole: 'mission-executor',
         output: recoveryTask.output,
       };
       phaseOutput.tasks.push(taskEvidence);
-      state.completedTasks.set(JSON.stringify([recoveryPhase.id, recoveryTask.id]), {
-        phaseId: recoveryPhase.id,
-        taskId: recoveryTask.id,
-      });
-      state.completedTaskSummaries.set(
-        recoveryTask.id,
-        createCompletedTaskSummary(
+      if (recoveryTask.status === 'completed') {
+        recoveryPhase.status = 'completed';
+        phaseOutput.status = 'completed';
+        state.completedPhases.add(recoveryPhase.id);
+        state.completedTasks.set(JSON.stringify([recoveryPhase.id, recoveryTask.id]), {
+          phaseId: recoveryPhase.id,
+          taskId: recoveryTask.id,
+        });
+        state.completedTaskSummaries.set(
           recoveryTask.id,
-          recoveryTask.output || '',
-          recoveryTask.artifacts,
-          recoveryTask.requiredActions,
-          recoveryTask.requiresExternalAction,
-          undefined,
-          { taskIds: targetTaskIds, gaps },
-        ),
-      );
-      recoveryPhase.status = 'completed';
-      phaseOutput.status = 'completed';
-      state.completedPhases.add(recoveryPhase.id);
+          createCompletedTaskSummary(
+            recoveryTask.id,
+            recoveryTask.output || '',
+            recoveryTask.artifacts,
+            recoveryTask.requiredActions,
+            recoveryTask.requiresExternalAction,
+            undefined,
+            { taskIds: targetTaskIds, gaps },
+          ),
+        );
+      } else {
+        recoveryPhase.status = 'in_progress';
+        phaseOutput.status = 'incomplete';
+        state.completedTasks.delete(JSON.stringify([recoveryPhase.id, recoveryTask.id]));
+      }
       this.checkpoint(ctx, state);
       await this.updatePhase(ctx, recoveryPhase.id, { status: 'completed' });
       await ctx.broadcast({

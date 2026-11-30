@@ -2,6 +2,7 @@ import {
   runWatchActivity,
   DEFAULT_WATCH_SKILL,
   WATCH_RESULTS_COLLECTION,
+  stableWatchFingerprint,
 } from '../src/activities/watchActivity';
 
 const WATCH = {
@@ -50,6 +51,26 @@ const toolHandler = (body: unknown, status = 200) =>
   route('POST /api/tool-executor/tools/execute', () => json(body, status));
 
 describe('runWatchActivity runs the skill the watch declares', () => {
+  it('skips skill invocation when an explicit source precheck fingerprint is unchanged', async () => {
+    route('GET /api/artifacts/documents/watch-1', () => json({
+      data: {
+        ...WATCH,
+        precheckEnabled: true,
+        precheckFingerprint: 'abc123',
+        lastObservedFingerprint: 'abc123',
+      },
+    }))
+
+    const result = await runWatchActivity({ watchId: 'watch-1' })
+
+    expect(result.success).toBe(true)
+    expect((result as any).skipped).toBe(true)
+    expect(calls.some((call) => call.url.includes('/api/tool-executor/tools/execute'))).toBe(false)
+  })
+
+  it('creates deterministic fingerprints independent of object key order', () => {
+    expect(stableWatchFingerprint({ b: 2, a: 1 })).toBe(stableWatchFingerprint({ a: 1, b: 2 }))
+  })
   it('uses the watch skill instead of a hardcoded default', async () => {
     route('GET /api/artifacts/documents/watch-1', () => json({ data: WATCH }));
     toolHandler({ success: true, output: '{}' });

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { agentDisplayName, friendlyMissionError, missionAgentRoleLabel, missionGapText, missionReviewMessage, sanitizeAgentMessage } from '../utils/missionEvents';
+import { agentDisplayName, friendlyMissionError, missionAgentRoleLabel, missionGapText, missionReviewMessage, sanitizeAgentMessage, userFacingTaskTitle } from '../utils/missionEvents';
 
 export type FeedEventType =
   | 'log'
@@ -195,19 +195,19 @@ export function normalize(raw: unknown): FeedEvent | null {
         message = `Phase rejected: ${(data.phaseId as string) || ''} — ${(data.reason as string) || ''}`.trim();
         break;
       case 'task_started':
-        message = `Task: ${(data.taskTitle as string) || (data.taskId as string) || ''}${data.agentRole ? ` (${data.agentRole})` : ''}`.trim();
+        message = `Task: ${userFacingTaskTitle(data.taskTitle as string, data.taskId as string)}${data.agentRole ? ` (${data.agentRole})` : ''}`.trim();
         break;
       case 'task_completed':
-        message = `Task completed: ${(data.taskTitle as string) || (data.taskId as string) || ''}`.trim();
+        message = `Task completed: ${userFacingTaskTitle(data.taskTitle as string, data.taskId as string)}`.trim();
         break;
       case 'task_incomplete': {
         const reason = friendlyMissionError((data.error as string) || '');
-        message = `Task incomplete: ${(data.taskTitle as string) || (data.taskId as string) || ''}${reason ? ` — ${reason}` : ''}`.trim();
+        message = `Task incomplete: ${userFacingTaskTitle(data.taskTitle as string, data.taskId as string)}${reason ? ` — ${reason}` : ''}`.trim();
         break;
       }
       case 'task_failed': {
         const reason = friendlyMissionError((data.error as string) || '');
-        message = `Task failed: ${(data.taskTitle as string) || (data.taskId as string) || ''}${reason ? ` — ${reason}` : ''}`.trim();
+        message = `Task failed: ${userFacingTaskTitle(data.taskTitle as string, data.taskId as string)}${reason ? ` — ${reason}` : ''}`.trim();
         break;
       }
       case 'user':
@@ -245,12 +245,14 @@ export function normalize(raw: unknown): FeedEvent | null {
         }
         const reason = typeof data.reason === 'string'
           ? data.reason
-          : Array.isArray(data.gaps)
-            ? missionGapText(data.gaps.filter((gap): gap is string => typeof gap === 'string'))
-            : '';
-        message = reason
-          ? `Mission incomplete: ${reason} — retry this mission to address the unmet requirements.`
-          : 'Mission incomplete';
+          : '';
+        const gapText = Array.isArray(data.gaps)
+          ? missionGapText(data.gaps.filter((gap): gap is string => typeof gap === 'string'))
+          : '';
+        const friendlyReason = gapText || friendlyMissionError(reason);
+        message = friendlyReason
+          ? `Mission paused safely: ${friendlyReason} Resume to continue remaining work.`
+          : 'Mission paused safely while its remaining work is being recovered.';
         break;
       }
       case 'mission_needs_review':

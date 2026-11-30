@@ -10,6 +10,7 @@ import { PersistentUserStore, PersistentServiceAccountStore } from '../data/stor
 
 const router: Router = Router();
 const tokenService = new TokenService(process.env.JWT_SECRET);
+const USER_REFRESH_WINDOW_SECONDS = 7 * 24 * 60 * 60;
 const rbacService = new RBACService();
 
 const userStore = new PersistentUserStore();
@@ -190,12 +191,21 @@ router.post('/service/auth', credentialLimiter, asyncHandler(async (req: Request
   res.status(200).json(result);
 }));
 
-// Expired-but-well-signed tokens are accepted (deliberate: no rotation yet,
-// OD-9 trade-off); anything the JWT cannot verify at all — malformed or bad
-// signature — is a plain 401, never a 500.
+// Expired-but-well-signed user tokens remain refreshable for seven days after
+// issuance, matching the access-token lifetime. Old or malformed tokens and
+// service tokens are rejected instead of minting another session.
 const decodeExpiredToken = (token: string): TokenPayload | null => {
   try {
-    return jwt.verify(token, process.env.JWT_SECRET || 'dev-secret-key', { ignoreExpiration: true }) as TokenPayload;
+    const payload = jwt.verify(token, process.env.JWT_SECRET || 'dev-secret-key', { ignoreExpiration: true }) as TokenPayload;
+    if (
+      payload.type !== 'user'
+      || typeof payload.iat !== 'number'
+      || typeof payload.exp !== 'number'
+      || payload.iat < Math.floor(Date.now() / 1000) - USER_REFRESH_WINDOW_SECONDS
+    ) {
+      return null;
+    }
+    return payload;
   } catch {
     return null;
   }

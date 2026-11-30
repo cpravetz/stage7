@@ -21,6 +21,8 @@ import {
   missionAgentRoleLabel,
   missionReviewMessage,
   summarizeModelUsage,
+  summarizeMissionExecution,
+  userFacingTaskTitle,
   TIMELINE_EVENT_TYPES,
 } from '../utils/missionEvents';
 
@@ -547,6 +549,7 @@ const MissionRoom = () => {
   }, [events, detail, plan, phaseOutputs, missionId]);
 
   const modelUsage = useMemo(() => summarizeModelUsage(missionEvents), [missionEvents]);
+  const executionSummary = useMemo(() => summarizeMissionExecution(missionEvents), [missionEvents]);
   const totalEstimatedCost = modelUsage.estimatedCost;
 
   const conversationEvents = useMemo(
@@ -1061,7 +1064,7 @@ const MissionRoom = () => {
                 : 'The Agent requests permission to use a discovered tool.'}
             </strong>
             <div style={{ marginTop: 6 }}>
-              Task: {pending.taskTitle} · {pending.agentRole ? missionAgentRoleLabel(pending.agentRole) : ''}
+              Task: {userFacingTaskTitle(pending.taskTitle, pending.taskId)} · {pending.agentRole ? missionAgentRoleLabel(pending.agentRole) : ''}
             </div>
             {pending.kind === 'user_input' && (
               <div style={{ marginTop: 10 }}>
@@ -1338,7 +1341,7 @@ const MissionRoom = () => {
                   return (
                     <li key={task.id} style={{ padding: '8px 0', borderTop: '1px solid rgba(148,163,184,0.2)' }}>
                       <div>
-                        <strong>{task.title}</strong>
+                        <strong>{userFacingTaskTitle(task.title, task.id)}</strong>
                         {task.agentRole && <span className="badge">🤖 {missionAgentRoleLabel(task.agentRole)}</span>}
                         {taskStatus && <span className={`badge ${taskStatus}`}>{taskStatus}</span>}
                       </div>
@@ -1414,6 +1417,21 @@ const MissionRoom = () => {
         {artifactCount > 0 && (
           <span>
             <strong>Artifacts:</strong> {artifactCount}
+          </span>
+        )}
+        {(executionSummary.brainCalls > 0 || executionSummary.toolCalls > 0) && (
+          <span title="Agent execution health metrics">
+            <strong>Agent Run:</strong>{' '}
+            {executionSummary.brainCalls} Brain · {executionSummary.toolCalls} tools
+            {executionSummary.retries > 0 ? ` · ${executionSummary.retries} retries` : ''}
+            {executionSummary.pauses > 0 ? ` · ${executionSummary.pauses} pauses` : ''}
+            {executionSummary.stalledTurns > 0 ? ` · ${executionSummary.stalledTurns} stalled` : ''}
+            {executionSummary.uncertainEffects > 0 ? ` · ${executionSummary.uncertainEffects} uncertain effects` : ''}
+            {executionSummary.wallMs > 0
+              ? ` · ${executionSummary.wallMs >= 60_000
+                ? `${Math.round(executionSummary.wallMs / 60_000)}m`
+                : `${Math.round(executionSummary.wallMs / 1000)}s`}`
+              : ''}
           </span>
         )}
         <span><strong>Events:</strong> {missionEvents.length}</span>
@@ -1654,7 +1672,7 @@ const MissionRoom = () => {
                               className={`plan-task ${taskStatus || ''}`}
                             >
                               <div>
-                                <strong>{task.title}</strong>
+                                <strong>{userFacingTaskTitle(task.title, task.id)}</strong>
                                 {task.description && (
                                   <p className="muted">{task.description}</p>
                                 )}
@@ -1879,7 +1897,7 @@ const ArtifactsView = ({ missionId, plan, phaseOutputs, events, storedArtifacts,
               {group.latest.status && <span className={`badge ${group.latest.status}`}>{group.latest.status.replace('_', ' ')}</span>}
               {group.latest.version !== undefined && <span className="badge">Version {group.latest.version}</span>}
               {group.latest.phaseName && <span className="muted">Phase: {group.latest.phaseName}</span>}
-              {group.latest.taskTitle && <span className="muted">Task: {group.latest.taskTitle}</span>}
+              {group.latest.taskTitle && <span className="muted">Task: {userFacingTaskTitle(group.latest.taskTitle, group.latest.taskId)}</span>}
               {group.latest.createdAt && <time className="muted">{new Date(group.latest.createdAt).toLocaleString()}</time>}
             </div>
             <MissionArtifactContent artifact={group.latest} />
