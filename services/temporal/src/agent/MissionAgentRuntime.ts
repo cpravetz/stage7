@@ -526,6 +526,9 @@ export class MissionAgentRuntime {
       '- retry_task: the feedback requires retrying or correcting one task only; do not change the plan.',
       '- regenerate_plan: user feedback changes the goal, scope, dependencies, or multiple tasks.',
       '- direct_response: the input is only a question or conversational response and no mission work is needed.',
+      'Treat a request to produce code, a website, a server, a document, a file, an integration, or another concrete deliverable as a change to required work, not as conversation.',
+      'Treat a terminal or resumed mission as open work when the subsequent user message adds a deliverable or implementation requirement; generate a plan that explicitly accomplishes that requirement.',
+      'Do not load the existing plan merely because it is nearby. It may remain valid only when the later input does not change, expand, or contradict its required outcome.',
       'For direct_response, provide response with the exact factual answer or acknowledgement.',
       'Return exactly JSON: {"disposition":"load_existing|retry_task|regenerate_plan|direct_response","reason":"brief evidence-based reason","taskId":"task id when retry_task, otherwise omit","response":"direct response text when disposition is direct_response"}.',
     ].join('\n\n');

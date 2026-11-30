@@ -92,6 +92,31 @@ import {
 } from '../src/types/workflow';
 
 describe('progress-aware recovery (Tasks 3/7)', () => {
+  it('rejects heading-only and placeholder artifacts as deliverables', () => {
+    const plan: Plan = {
+      summary: 'Build product', estimatedDuration: 'short', estimatedCost: 'low',
+      requiresClarification: false, clarificationQuestions: [], clarificationAnswers: [],
+      phases: [{
+        id: 'phase-1', name: 'Implementation', goal: 'Produce the product',
+        requiresApproval: false, status: 'completed',
+        tasks: [{
+          id: 'task-1', title: 'Create product', description: 'Write the implementation',
+          agentRole: 'mission-executor', systemPrompt: 'Implement the product',
+          status: 'completed', expectedArtifacts: ['website.zip'], artifacts: [],
+        }],
+      }],
+    };
+    const headingOnly: MissionPhaseEvidence = {
+      phaseId: 'phase-1', status: 'completed',
+      tasks: [{
+        taskId: 'task-1', status: 'completed',
+        artifacts: [{ name: 'website.zip', type: 'text', content: '# Website\n## Under construction' }],
+      }],
+    };
+    expect(missionExecutionEvidenceGaps(plan, [headingOnly]).join(' '))
+      .toContain('missing expected artifact');
+  });
+
   it('counts relevant evidence, not changing gap wording or unrelated artifacts, as recovery progress', () => {
     const before = recoveryProgressSignature({ gaps: ['First wording'], artifactNames: [] });
     const evidence = recoveryEvidenceState([{

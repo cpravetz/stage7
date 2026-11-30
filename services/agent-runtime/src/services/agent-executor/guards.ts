@@ -1,5 +1,6 @@
 import {
   asksUserToRepeatQuestion,
+  credentialsAlreadySupplied,
   REPEATED_QUESTION_GUIDANCE,
 } from './askUser'
 import { CREATE_TOOL_ACTION, DELEGATE_ACTION, LIST_TOOLS_ACTION, isAskUserTool } from './constants'
@@ -53,6 +54,11 @@ const refuseToolManagementQuestion: ActionGuard = async (rc, { action }) => {
       state.tell(`${REPEATED_QUESTION_GUIDANCE}\nThe question already asked was: ${spec.taskContext.priorUserQuestion}${previousResponse}`)
       await state.save()
       return NEXT_TURN
+    }
+    if (credentialsAlreadySupplied(question, spec.taskContext.priorUserResponse)) {
+      state.finalOutput = `The requested credentials were already supplied securely. Do not ask for them again; use the verified tool result or report the concrete remaining blocker.`
+      await state.save()
+      return STOP_LOOP
     }
   }
   return undefined

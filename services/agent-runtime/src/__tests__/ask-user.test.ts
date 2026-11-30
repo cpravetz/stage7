@@ -7,6 +7,7 @@ import {
   asksUserForRawCredential,
   asksUserToChooseTool,
   asksUserToRepeatQuestion,
+  credentialsAlreadySupplied,
   extractAskUserQuestion,
 } from '../services/agent-executor/askUser'
 import { parseAskPolicyDecision } from '../services/agent-executor/askPolicy'
@@ -94,7 +95,19 @@ describe('ask-user intent handling', () => {
   it('recognizes free-text requests for secrets', () => {
     expect(asksUserForRawCredential('Please provide the API key for the SMS Sender tool.')).toBe(true)
     expect(asksUserForRawCredential('Please provide the service token.')).toBe(true)
+    expect(asksUserForRawCredential('Please provide accountSid, authToken for Send SMS via Twilio.')).toBe(true)
     expect(asksUserForRawCredential('Which sender number should I use?')).toBe(false)
+  })
+
+  it('does not re-ask credentials after a secure answer', () => {
+    expect(credentialsAlreadySupplied(
+      'Please provide accountSid, authToken for Send SMS via Twilio.',
+      'The requested values were securely supplied.',
+    )).toBe(true)
+    expect(credentialsAlreadySupplied(
+      'Please provide accountSid, authToken for Send SMS via Twilio.',
+      'I will use the existing account.',
+    )).toBe(false)
   })
 
   it('recognizes repeated questions while allowing a focused follow-up', () => {
