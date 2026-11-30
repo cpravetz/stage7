@@ -54,7 +54,13 @@ export function asksUserToRepeatQuestion(question: string, previousQuestion: unk
 }
 
 export function asksUserForRawCredential(question: string): boolean {
-  return /\b(?:api[\s_-]*keys?|tokens?|passwords?|passphrases?|credentials?|secrets?|private[\s_-]*keys?|authorization(?:\s+headers?)?)\b/i.test(question)
+  return /\b(?:api[\s_-]*keys?|auth(?:entication)?[\s_-]*tokens?|tokens?|passwords?|passphrases?|credentials?|secrets?|private[\s_-]*keys?|authorization(?:\s+headers?)?|account[\s_-]*(?:sid|id)|auth[\s_-]*tokens?|accountSid)\b/i.test(question)
+}
+
+export function credentialsAlreadySupplied(question: string, priorResponse: unknown): boolean {
+  if (!asksUserForRawCredential(question)) return false
+  if (typeof priorResponse !== 'string') return false
+  return /(?:securely supplied|supplied securely|provided securely|values?\s+(?:were\s+)?supplied|credentials?\s+(?:were\s+)?supplied|requested values?\s+(?:were\s+)?provided)/i.test(priorResponse)
 }
 
 export function asksUserToChooseTool(question: string): boolean {

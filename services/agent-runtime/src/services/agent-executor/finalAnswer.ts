@@ -1,6 +1,7 @@
 import type { BrainClient } from './BrainClient'
 import {
   asksUserToRepeatQuestion,
+  credentialsAlreadySupplied,
   extractAskUserQuestion,
   isVagueQuestion,
   REPEATED_QUESTION_GUIDANCE,
@@ -245,6 +246,11 @@ async function handleAskUserReply(rc: RunContext, { content, reasoning }: BrainR
     state.tell(`${REPEATED_QUESTION_GUIDANCE}\nThe question already asked was: ${spec.taskContext.priorUserQuestion}${previousResponse}`)
     await state.save()
     return NEXT_TURN
+  }
+  if (credentialsAlreadySupplied(question, spec.taskContext.priorUserResponse)) {
+    state.finalOutput = `The requested credentials were already supplied securely. Do not ask for them again; use the verified tool result or report the concrete remaining blocker.`
+    await state.save()
+    return STOP_LOOP
   }
   await state.save()
   return returnWith(state.result(relevant, { reasoning }))

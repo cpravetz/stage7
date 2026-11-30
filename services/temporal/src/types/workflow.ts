@@ -138,6 +138,27 @@ export interface MissionPhaseEvidence {
   }>;
 }
 
+function substantiveArtifactContent(artifact: MissionArtifact): boolean {
+  if (artifact.url && artifact.url.trim()) return true;
+  if (artifact.data !== undefined) return true;
+  if (typeof artifact.content !== 'string') return false;
+  const content = artifact.content.trim();
+  if (!content) return false;
+  const cleaned = content
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/^#{1,6}\s.*$/gm, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*>.*$/gm, '')
+    .replace(/^\s*```(?:[a-z]*)?\s*$/gm, '')
+    .trim();
+  if (!cleaned) return false;
+  if (/^(?:todo|tbd|placeholder|lorem ipsum|coming soon|under construction)$/i.test(cleaned)) return false;
+  if (/^\s*(?:\*\*)?Blocker(?:\*\*)?\s*:/i.test(cleaned)) return false;
+  if (/^\s*(?:Execution outcome|Artifact status)\b.{0,120}\b(?:blocked|failed|not created)\b/i.test(cleaned)) return false;
+  return true;
+}
+
 export function phaseRequirementEvidenceGaps(
   plan: Plan,
   phaseId: string,
@@ -531,18 +552,19 @@ export function missionExecutionEvidenceGaps(plan: Plan, phases: MissionPhaseEvi
         const recovered = names.length > 0
           && !plannedTask.requiresExternalAction
           && !(plannedTask.requiredActions || []).length
-          && names.every((name) => phases.some((evidencePhase) => evidencePhase.tasks.some((evidenceTask) =>
-            evidenceTask.status === 'completed' && evidenceTask.artifacts.some((artifact) =>
-              artifact.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase()
-              && artifact.purpose !== 'execution-outcome'
-              && artifact.status !== 'blocked'
-              && ((typeof artifact.content === 'string' && artifact.content.trim().length > 0
-                && !/^\s*(?:\*\*)?Blocker(?:\*\*)?\s*:/i.test(artifact.content)
-                && !/^\s*(?:Execution outcome|Artifact status)\b.{0,120}\b(?:blocked|failed|not created)\b/i.test(artifact.content))
-                || (typeof artifact.url === 'string' && artifact.url.trim().length > 0)
-                || artifact.data !== undefined),
+          && names.every((name) =>
+            phases.some((evidencePhase) =>
+              evidencePhase.tasks.some((evidenceTask) =>
+                evidenceTask.status === 'completed'
+                && evidenceTask.artifacts.some((artifact) =>
+                  artifact.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase()
+                  && artifact.purpose !== 'execution-outcome'
+                  && artifact.status !== 'blocked'
+                  && substantiveArtifactContent(artifact),
+                ),
+              ),
             ),
-          )));
+          );
         if (!recovered) {
           phaseHadTaskGap = true;
           gaps.push(`Task "${plannedTask.title}" (${plannedTask.id}) has no execution result in phase "${plannedPhase.name}".`);
@@ -652,7 +674,7 @@ export function missionExecutionEvidenceGaps(plan: Plan, phases: MissionPhaseEvi
           && artifact.purpose !== 'execution-outcome'
           && artifact.status !== 'blocked'
           && !isBlocker
-          && (artifactContent.length > 0 || artifact.url !== undefined || artifact.data !== undefined);
+          && substantiveArtifactContent(artifact);
         if (isDeliverable) continue;
 
         const reason = isBlocker

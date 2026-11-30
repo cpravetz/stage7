@@ -1075,7 +1075,10 @@ export class MissionClient {
         throw new Error(`${execution?.error || `Credential submission failed (${response.status})`}${detail}`);
       }
       } catch (error) {
-        logger.warn({ executionId: credentialRequest.executionId, error: error instanceof Error ? error.message : String(error) }, 'Credential submission failed; continuing without resolved credentials');
+        logger.warn({ executionId: credentialRequest.executionId, error: error instanceof Error ? error.message : String(error) }, 'Credential submission failed; leaving the mission interrupted');
+        throw error instanceof Error
+          ? error
+          : new Error(`Credential submission failed for execution ${credentialRequest.executionId}`);
       }
       if (execution) {
         const actionReceipt = (pendingInteraction.actionReceipts || []).find(
