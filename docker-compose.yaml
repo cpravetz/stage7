@@ -19,6 +19,13 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
 
   gateway:
     image: stage7-gateway
@@ -29,6 +36,12 @@ services:
       - "3900:3000"
     env_file:
       - .env
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/gateway/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
     restart: unless-stopped
 
   brain:
@@ -43,6 +56,14 @@ services:
     depends_on:
       artifacts:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3100/api/brain/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
     restart: unless-stopped
 
   worker-pool:
@@ -66,7 +87,7 @@ services:
     # volatile in-memory store and refuse to start.
     depends_on:
       redis:
-        condition: service_started
+        condition: service_healthy
       mongo:
         condition: service_healthy
     restart: unless-stopped
@@ -81,8 +102,16 @@ services:
     env_file:
       - .env
     depends_on:
-      - artifacts
-      - gateway
+      artifacts:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4100/api/temporal/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
     restart: unless-stopped
 
   vault:
@@ -126,7 +155,8 @@ services:
     env_file:
       - .env
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
     restart: unless-stopped
 
   agent-runtime:
@@ -139,8 +169,16 @@ services:
     env_file:
       - .env
     depends_on:
-      - redis
-      - artifacts
+      redis:
+        condition: service_healthy
+      artifacts:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3400/api/agent-runtime/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
     restart: unless-stopped
 
   tool-executor:
@@ -167,19 +205,22 @@ services:
     volumes:
       - tool_executor_data:/var/lib/stage7/tool-executor
     depends_on:
-      - redis
-      - artifacts
+      redis:
+        condition: service_healthy
+      artifacts:
+        condition: service_healthy
     restart: unless-stopped
 
   frontend:
     image: stage7-frontend
     build:
       context: .
-      dockerfile: frontend/dockerfile
+      dockerfile: frontend-nextgen/dockerfile
     ports:
       - "8080:8080"
     depends_on:
-      - gateway
+      gateway:
+        condition: service_healthy
     restart: unless-stopped
 
   # OpenWebUI is using an external server, not a local container
