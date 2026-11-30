@@ -361,9 +361,9 @@ npm test
 1. **Authentication and Authorization**
    - The `auth` service issues HS256 JWTs for users and service accounts, and the frontend stores the
      resulting token to call the gateway.
-   - **Known gap**: the signing secret is a hardcoded default (`dev-secret-key`) with no environment
-     override wired up. Treat the current auth flow as unsuitable for anything but local
-     development until that secret is sourced from configuration.
+   - When `JWT_SECRET` is unset, the auth service uses a process-random development secret. This
+     removes the known signing-key risk, but restarts invalidate existing sessions until the secret
+     is configured. Set `JWT_SECRET` for persistent deployments and normal session continuity.
    - Internal service-to-service calls on the compose network are not authenticated; they rely on
      network isolation.
    - Never commit `.env`, provider API keys, or the `MASTER_KEY` for the vault.

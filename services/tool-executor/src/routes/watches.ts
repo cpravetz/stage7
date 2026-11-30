@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express'
 import { z } from 'zod'
 import { asyncHandler, httpRequest, interServiceTimeoutMs } from '@stage7/shared'
 import logger from '../utils/logger'
+import { randomUUID } from 'node:crypto'
 
 const router: Router = Router()
 
@@ -54,7 +55,7 @@ router.post('/', asyncHandler(async (req: Request, res: Response) => {
   const companies = Array.isArray(parsed.companies) && parsed.companies.length > 0 ? parsed.companies : undefined
 
   const watch = {
-    id: parsed.id || `watch-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    id: parsed.id || `watch-${randomUUID()}`,
     tenantId: 'default',
     collection: WATCH_COLLECTION,
     data: {

@@ -1,5 +1,5 @@
 import { logger, httpRequest, interServiceTimeoutMs, llmCallTimeoutMs } from '@stage7/shared'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 /** Where watch run records are stored. */
 export const WATCH_RESULTS_COLLECTION = 'watch-results'
@@ -171,7 +171,7 @@ export async function runWatchActivity(input: { watchId: string }) {
 
   logger.info({ watchId, skill, assistantId }, 'Running watch via tool-executor')
 
-  const runId = `watch-run-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+  const runId = `watch-run-${randomUUID()}`
   // One timestamp for both the run record and the watch, so the two are always comparable.
   const runAt = new Date().toISOString()
 

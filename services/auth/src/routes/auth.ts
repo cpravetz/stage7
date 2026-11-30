@@ -1,4 +1,3 @@
-import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -7,6 +6,7 @@ import { TokenService } from '../services/TokenService';
 import { RBACService } from '../services/RBACService';
 import { LoginRequest, RegisterRequest, ServiceAuthRequest, AuthResult, User, ServiceAccount, TokenPayload } from '../types';
 import { PersistentUserStore, PersistentServiceAccountStore } from '../data/stores';
+import { randomUUID } from 'node:crypto';
 
 const router: Router = Router();
 const tokenService = new TokenService(process.env.JWT_SECRET);
@@ -50,7 +50,21 @@ const stripPasswordHash = (user: User): Omit<User, 'passwordHash'> => {
 
 async function ensureDefaultAdmin(): Promise<User> {
   const existing = await userStore.findByEmail(DEFAULT_ADMIN_EMAIL);
-  if (existing) return existing;
+  if (existing) {
+    const adminPassword = process.env.ADMIN_PASSWORD;
+    if (adminPassword) {
+      const passwordMatches = existing.passwordHash
+        ? await bcrypt.compare(adminPassword, existing.passwordHash)
+        : false;
+      if (!passwordMatches) {
+        return userStore.create({
+          ...existing,
+          passwordHash: await bcrypt.hash(adminPassword, BCRYPT_COST),
+        });
+      }
+    }
+    return existing;
+  }
 
   // Deliberately fail closed: an admin seeded without ADMIN_PASSWORD has no
   // usable credential (login refuses hash-less accounts) rather than a
@@ -152,7 +166,7 @@ router.post('/register', credentialLimiter, asyncHandler(async (req: Request, re
   }
 
   const user = await userStore.create({
-    id: `user-${Date.now()}`,
+    id: `user-${randomUUID()}`,
     tenantId: typeof tenantId === 'string' && tenantId.trim() ? tenantId.trim() : 'tenant-1',
     orgId: typeof orgId === 'string' && orgId.trim() ? orgId.trim() : (typeof tenantId === 'string' && tenantId.trim() ? tenantId.trim() : 'org-1'),
     email,
@@ -195,20 +209,7 @@ router.post('/service/auth', credentialLimiter, asyncHandler(async (req: Request
 // issuance, matching the access-token lifetime. Old or malformed tokens and
 // service tokens are rejected instead of minting another session.
 const decodeExpiredToken = (token: string): TokenPayload | null => {
-  try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET || 'dev-secret-key', { ignoreExpiration: true }) as TokenPayload;
-    if (
-      payload.type !== 'user'
-      || typeof payload.iat !== 'number'
-      || typeof payload.exp !== 'number'
-      || payload.iat < Math.floor(Date.now() / 1000) - USER_REFRESH_WINDOW_SECONDS
-    ) {
-      return null;
-    }
-    return payload;
-  } catch {
-    return null;
-  }
+  return tokenService.verifyExpiredTokenWithinWindow(token, USER_REFRESH_WINDOW_SECONDS);
 };
 
 router.post('/refresh', tokenLimiter, asyncHandler(async (req: Request, res: Response) => {
@@ -302,7 +303,7 @@ router.post('/services', asyncHandler(async (req: Request, res: Response) => {
     throw Stage7Error.badRequest('Service already exists');
   }
 
-  const keyHash = tokenService.hashApiKey(apiKey || `sk-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`);
+  const keyHash = tokenService.hashApiKey(apiKey || `sk-${randomUUID()}`);
 
   const service: ServiceAccount = {
     id: `service-${Date.now()}`,

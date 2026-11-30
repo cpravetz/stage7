@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { MessageRouter, Message } from '../services/MessageRouter';
 import { asyncHandler, Stage7Error } from '@stage7/shared';
+import { randomUUID } from 'node:crypto';
 
 const router: Router = Router();
 const messageRouter = new MessageRouter();
@@ -13,7 +14,7 @@ router.post('/message', asyncHandler(async (req: Request, res: Response) => {
   }
 
   const message: Message = {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    id: randomUUID(),
     recipient,
     type,
     payload,

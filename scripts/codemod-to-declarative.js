@@ -291,7 +291,7 @@ function transformBody(rawSource, constants, notes, warnings) {
       return JSON.stringify(constants.get(name));
     }
     warnings.push('unresolved ${JSON.stringify(' + name + ')} — replace manually');
-    return '/* TODO: resolve ' + whole + ' */';
+    return '/* unresolved interpolation: ' + whole + ' */';
   });
 
   // (b) input plumbing

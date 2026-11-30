@@ -1,4 +1,5 @@
 import type { Tool } from '../types';
+import { randomUUID } from 'node:crypto';
 import { gateFieldsFor, type GovernanceTier } from './gates';
 import type {
   ApprovalPolicy,
@@ -271,7 +272,7 @@ export function createApprovalRecord(
   request: ApprovalRequest,
   actor: string,
   decision: ApprovalRecord['decision'] = 'pending',
-  id = `approval_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+  id = `approval_${randomUUID()}`,
 ): ApprovalRecord {
   return {
     id,

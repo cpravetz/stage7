@@ -1,5 +1,6 @@
 import { MissionArtifact, MissionArtifactSchema, type Task, AgentTask, logger, sanitizeAgentMessage } from '@stage7/shared';
 import type { TaskExecutionResult } from './TaskExecutionResult';
+import { randomUUID } from 'node:crypto';
 
 const ASK_USER_MARKER = '__ASK_USER__:';
 const PERMISSION_MARKER = '__MISSION_PERMISSION__:';
@@ -209,7 +210,7 @@ export function withActionReceiptArtifact(
 }
 
 function generateArtifactId(): string {
-  return `artifact-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  return `artifact-${randomUUID()}`;
 }
 
 function normalizeArtifactName(name: string): string {

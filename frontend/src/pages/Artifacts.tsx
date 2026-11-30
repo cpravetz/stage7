@@ -163,7 +163,7 @@ const Persistence = () => {
     try {
       const parsed = JSON.parse(data);
       await postJSON('/api/artifacts/documents', {
-        id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        id: `doc-${crypto.randomUUID()}`,
          tenantId: getAuthTenantId() ?? undefined,
         collection,
         data: parsed,
