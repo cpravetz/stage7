@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import { artifactsService as service } from '../services/ArtifactsService';
-import { asyncHandler, NextGenError } from '@stage7-nextgen/shared';
+import { asyncHandler, Stage7Error } from '@stage7/shared';
 import { z } from 'zod';
 
 const router: Router = Router();
 router.use(asyncHandler(async (_req, _res, next) => {
   await service.ready();
   if (!service.isPersistenceAvailable()) {
-    throw new NextGenError('Artifacts persistence is unavailable; refusing volatile storage', 503);
+    throw new Stage7Error('Artifacts persistence is unavailable; refusing volatile storage', 503);
   }
   next();
 }));
@@ -35,7 +35,7 @@ router.post('/', asyncHandler(async (req, res) => {
 router.get('/:id', asyncHandler(async (req, res) => {
   const doc = await service.getDocument(req.params.id as string);
   if (!doc) {
-    throw NextGenError.notFound('Document not found');
+    throw Stage7Error.notFound('Document not found');
   }
   res.json(doc);
 }));
@@ -44,7 +44,7 @@ router.put('/:id', asyncHandler(async (req, res) => {
   const parsed = UpdateDocumentSchema.parse(req.body);
   const doc = await service.updateDocument(req.params.id as string, parsed);
   if (!doc) {
-    throw NextGenError.notFound('Document not found');
+    throw Stage7Error.notFound('Document not found');
   }
   res.json(doc);
 }));
@@ -52,7 +52,7 @@ router.put('/:id', asyncHandler(async (req, res) => {
 router.delete('/:id', asyncHandler(async (req, res) => {
   const existed = await service.deleteDocument(req.params.id as string);
   if (!existed) {
-    throw NextGenError.notFound('Document not found');
+    throw Stage7Error.notFound('Document not found');
   }
   res.status(204).send();
 }));

@@ -1,8 +1,8 @@
 import { AgentRuntime } from '../services/AgentRuntime';
 import { PersistentAgentRuntime } from '../services/PersistentAgentRuntime';
-import { ArtifactsService } from '@stage7-nextgen/artifacts';
+import { ArtifactsService } from '@stage7/artifacts';
 import { AgentDefinition } from '../types';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 
 const artifactsService = new ArtifactsService();
 export const runtime = new PersistentAgentRuntime(artifactsService);

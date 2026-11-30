@@ -1,4 +1,4 @@
-import { ArtifactsService } from '@stage7-nextgen/artifacts';
+import { ArtifactsService } from '@stage7/artifacts';
 import {
   AssistantKnowledgeEntry,
   StoredKnowledgeEntry,
@@ -6,7 +6,7 @@ import {
   EmbeddingResult,
   embeddableContentHash,
   logger,
-} from '@stage7-nextgen/shared';
+} from '@stage7/shared';
 import type { KnowledgeEntryWithMeta } from './knowledgeBudget';
 
 const COLLECTION = 'knowledge';

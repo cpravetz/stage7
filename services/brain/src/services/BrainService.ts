@@ -11,8 +11,8 @@ import * as crypto from 'crypto';
 import {
   BRAIN_MODEL_SELECTION_EXHAUSTED,
   BRAIN_MODEL_SELECTION_RETRY,
-} from '@stage7-nextgen/shared';
-import { NextGenError, httpRequest, interServiceTimeoutMs, spendLimitsSettings } from '@stage7-nextgen/shared';
+} from '@stage7/shared';
+import { Stage7Error, httpRequest, interServiceTimeoutMs, spendLimitsSettings } from '@stage7/shared';
 import { providerTimeoutMs } from '../utils/providerFetch';
 import { EntityMemoryStore } from './EntityMemoryStore';
 import { SpendGate, SpendLimitReachedError, getSpendGate } from './SpendGate';
@@ -475,7 +475,7 @@ async complete(prompt: string, options: CompletionOptions = {}): Promise<Complet
           ? 'No models are eligible under the current Brain settings'
           : `All ${eligibleCandidates.length} eligible models have already been tried`;
         if (spendReservation) this.spendGate.refund(spendReservation);
-        const error = new NextGenError(`${reason}${settings?.freeModelsOnly ? ' (free models only is enabled)' : ''}.`, 503, {
+        const error = new Stage7Error(`${reason}${settings?.freeModelsOnly ? ' (free models only is enabled)' : ''}.`, 503, {
           code: BRAIN_MODEL_SELECTION_EXHAUSTED,
           eligibleModelCount: eligibleCandidates.length,
           attemptedModelCount: attemptedEligibleModelCount,
@@ -895,7 +895,7 @@ async complete(prompt: string, options: CompletionOptions = {}): Promise<Complet
       // has not been tried yet, and the next call gets a fresh deadline. Only
       // an exhausted model set is reported as a terminal failure.
       if (spendReservation) this.spendGate.refund(spendReservation);
-      throw new NextGenError(message, 503, {
+      throw new Stage7Error(message, 503, {
         code,
         eligibleModelCount: eligibleCandidates.length,
         attemptedModelCount: attemptedEligibleModelCount,

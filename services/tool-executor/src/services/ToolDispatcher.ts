@@ -1,6 +1,6 @@
 import { Tool } from '../types';
 import logger from '../utils/logger';
-import { httpRequest, llmCallTimeoutMs } from '@stage7-nextgen/shared';
+import { httpRequest, llmCallTimeoutMs } from '@stage7/shared';
 import { ErrorHandler } from '../utils/ErrorHandler';
 import path from 'path';
 import type { CodeExecutorCredentials } from '../executors/CodeExecutor';

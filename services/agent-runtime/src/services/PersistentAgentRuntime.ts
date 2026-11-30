@@ -1,6 +1,6 @@
 import { AgentRuntime } from './AgentRuntime';
-import { ArtifactsService } from '@stage7-nextgen/artifacts';
-import { logger } from '@stage7-nextgen/shared';
+import { ArtifactsService } from '@stage7/artifacts';
+import { logger } from '@stage7/shared';
 import { createHash } from 'crypto';
 import {
   AgentLearning,
@@ -11,7 +11,7 @@ import {
   AgentCollaboration,
   AgentSpecialization,
 } from '../types';
-import { NextGenError } from '@stage7-nextgen/shared';
+import { Stage7Error } from '@stage7/shared';
 import {
   AgentExecutor,
   isResumableDelegationCheckpoint,
@@ -150,7 +150,7 @@ export class PersistentAgentRuntime {
     retryGuidance?: string,
   ): Promise<AgentTask> {
     if (retryGuidance !== undefined && (typeof retryGuidance !== 'string' || retryGuidance.length > 4_000)) {
-      throw NextGenError.badRequest('Retry guidance must be a string of at most 4000 characters');
+      throw Stage7Error.badRequest('Retry guidance must be a string of at most 4000 characters');
     }
     const state = this.runtime.getAgentState(agentId);
     if (!state) throw new Error(`Agent ${agentId} has not been started`);
@@ -301,7 +301,7 @@ export class PersistentAgentRuntime {
       || input.confidence < 0
       || input.confidence > 1
     ) {
-      throw NextGenError.badRequest('Agent learning requires bounded guidance and explicit, scoped provenance');
+      throw Stage7Error.badRequest('Agent learning requires bounded guidance and explicit, scoped provenance');
     }
 
     await this.persistence.ready();
@@ -311,7 +311,7 @@ export class PersistentAgentRuntime {
     const existing = await this.persistence.getDocument(id);
     if (existing) {
       if (existing.tenantId !== state.tenantId || existing.collection !== 'agent-learnings') {
-        throw new NextGenError(`Agent learning provenance key ${input.sourceRef} is already owned by another scope`, 409);
+        throw new Stage7Error(`Agent learning provenance key ${input.sourceRef} is already owned by another scope`, 409);
       }
       const stored = existing.data as unknown as AgentLearning;
       if (
@@ -324,7 +324,7 @@ export class PersistentAgentRuntime {
         || stored.recordedBy !== input.recordedBy.trim()
         || stored.confidence !== input.confidence
       ) {
-        throw new NextGenError(`Agent learning provenance key ${input.sourceRef} cannot be reused with different content`, 409);
+        throw new Stage7Error(`Agent learning provenance key ${input.sourceRef} cannot be reused with different content`, 409);
       }
       return stored;
     }
@@ -382,7 +382,7 @@ export class PersistentAgentRuntime {
     const definition = this.runtime.getAgent(agentId);
     const state = this.runtime.getAgentState(agentId);
     if (!definition || !state || state.missionId !== missionId || definition.tenantId !== state.tenantId) {
-      throw NextGenError.notFound('Mission agent not found');
+      throw Stage7Error.notFound('Mission agent not found');
     }
     return { state, definition };
   }

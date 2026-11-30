@@ -1,4 +1,4 @@
-import { httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared';
+import { httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 
 /**
  * Service-token client: mints and caches a bearer token from the auth

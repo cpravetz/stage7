@@ -1,5 +1,5 @@
 import { Collection } from 'mongodb';
-import { MongoBaseStore, stripMongoId, logger } from '@stage7-nextgen/shared';
+import { MongoBaseStore, stripMongoId, logger } from '@stage7/shared';
 import { StoredSecret, SecretMetadata } from '../services/SecretStore';
 
 export class MongoSecretStore extends MongoBaseStore {

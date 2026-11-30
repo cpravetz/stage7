@@ -1,4 +1,4 @@
-import { logger, httpRequest, llmCallTimeoutMs } from '@stage7-nextgen/shared';
+import { logger, httpRequest, llmCallTimeoutMs } from '@stage7/shared';
 import { PluginGenerationRequest, PluginGenerationResult, Tool } from '../types';
 import { CredentialProvider } from '../services/CredentialProvider';
 import { ToolRegistry } from '../services/ToolRegistry';

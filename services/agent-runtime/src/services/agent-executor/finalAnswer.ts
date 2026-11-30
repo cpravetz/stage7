@@ -9,6 +9,7 @@ import { containsToolAction, interpretReply } from './actionParser'
 import { ASK_USER_MARKER, MAX_ARTIFACT_CORRECTION_ATTEMPTS } from './constants'
 import { assessCompletion, composeCorrection, FILE_NAME_ALIASES, type CompletionGaps } from './requirements'
 import { NEXT_TURN, STOP_LOOP, returnWith, type RunContext, type TurnEnd } from './RunContext'
+import { classifyAskPolicy } from './askPolicy'
 import type { AgentExecutionResult, BrainReply } from './types'
 
 function artifactBlocker(missingArtifacts: string[]): string {
@@ -180,7 +181,7 @@ export async function handleReplyWithoutAction(rc: RunContext, reply: BrainReply
 }
 
 async function handleAskUserReply(rc: RunContext, { content, reasoning }: BrainReply): Promise<TurnEnd> {
-  const { state, spec } = rc
+  const { state, spec, deps, definition, context } = rc
   const relevant = extractAskUserQuestion(content)
   if (!relevant) {
     state.tell(`Your response contained no usable question. If you are blocked, reply with exactly one line: ${ASK_USER_MARKER} <your question about one specific missing value>. Otherwise continue the task with a single JSON action. Do not repeat instructions or write your own receipts.`)
@@ -188,15 +189,40 @@ async function handleAskUserReply(rc: RunContext, { content, reasoning }: BrainR
     return NEXT_TURN
   }
   let question = relevant.slice(ASK_USER_MARKER.length)
+  let askKind: string | undefined
   if (question.startsWith('{')) {
     try {
       const payload: unknown = JSON.parse(question)
       if (payload && typeof payload === 'object' && 'question' in payload && typeof payload.question === 'string') {
         question = payload.question
+        askKind = typeof (payload as Record<string, unknown>).kind === 'string'
+          ? (payload as Record<string, unknown>).kind as string
+          : undefined
       }
     } catch {
       // The interruption parser reports malformed structured requests.
     }
+  }
+  if (spec.taskContext.missionOwned === true
+    && (!['literal_fact', 'authorization'].includes(askKind || ''))) {
+    state.tell(
+      'Mission ownership policy: do not pause for an unspecified or mission-owned choice. Choose a defensible default and continue. For a genuinely indispensable external fact or authorization, resume with a structured ask containing kind "literal_fact" or "authorization" and one specific question.',
+    )
+    await state.save()
+    return NEXT_TURN
+  }
+  const policy = await classifyAskPolicy(
+    deps.brain,
+    definition,
+    context.missionId,
+    spec,
+    question,
+    spec.taskContext.priorUserResponse,
+  )
+  if (!policy || policy.kind === 'mission_choice' || !policy.allowed) {
+    state.tell(`Ask-policy rejected this interruption. ${policy?.reason || 'The policy judge could not verify a genuinely indispensable external fact or authorization.'} Choose a defensible mission-owned default or return a specific internal blocker. Do not ask again for this decision.`)
+    await state.save()
+    return NEXT_TURN
   }
   if (isVagueQuestion(question)) {
     state.tell(`Your question is too vague. You must name the exact missing factual value or authorization and why it is required. Bad: "Please provide the missing value." Good: "Please provide the recipient's email address so I can send the report."`)

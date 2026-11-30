@@ -12,7 +12,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { httpRequest } from '@stage7-nextgen/shared';
+import { httpRequest } from '@stage7/shared';
 import logger from '../utils/logger';
 import type { ExecutionRecord } from '../types';
 

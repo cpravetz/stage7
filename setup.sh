@@ -16,7 +16,7 @@ generate_secret() {
 echo "🚀 Stage7 Setup and Launch Script 🚀"
 echo ""
 echo "Profile Structure:"
-echo "  - NextGen services are the default and always run"
+echo "  - Stage7 services are the default and always run"
 echo "  - All services are managed via Docker Compose"
 echo "  - Assistant selection: STAGE7_ASSISTANTS controls which assistants load"
 echo "  - Use --assistants to select one, many, or custom assistants"
@@ -109,6 +109,18 @@ if grep -q "^ADMIN_SECRET=" "$ENV_FILE" && [ -z "$(grep '^ADMIN_SECRET=' "$ENV_F
   echo "ADMIN_SECRET set in .env"
 else
   echo "ADMIN_SECRET already set or has a value in .env. Skipping generation."
+fi
+
+# JWT_SECRET authenticates all user sessions. Generate it once and preserve it
+# across rebuilds; changing it invalidates every existing browser session.
+if grep -q "^JWT_SECRET=" "$ENV_FILE" && [ -z "$(grep '^JWT_SECRET=' "$ENV_FILE" | cut -d '=' -f2-)" ]; then
+  echo "Generating JWT_SECRET..."
+  GENERATED_JWT_SECRET=$(generate_secret)
+  sed -i '' -e "s/^JWT_SECRET=.*/JWT_SECRET=${GENERATED_JWT_SECRET}/" "$ENV_FILE" 2>/dev/null || \
+  sed -i "s/^JWT_SECRET=.*/JWT_SECRET=${GENERATED_JWT_SECRET}/" "$ENV_FILE"
+  echo "JWT_SECRET set in .env"
+else
+  echo "JWT_SECRET already set or has a value in .env. Skipping generation."
 fi
 
 echo ".env file setup complete. ✅"

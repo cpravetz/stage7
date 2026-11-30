@@ -27,7 +27,7 @@
         "Out-Null": true,
         "Copy-Item": true,
         "npm run build": true,
-        "npm --prefix frontend-nextgen": true,
+        "npm --prefix frontend": true,
         "npm test": true,
         "command": true,
         "true": true

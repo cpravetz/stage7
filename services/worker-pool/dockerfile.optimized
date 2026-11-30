@@ -7,20 +7,20 @@ WORKDIR /usr/src/app
 # Copy package files first for better layer caching
 COPY package*.json ./
 COPY tsconfig.base.json ./
-COPY shared-nextgen/package*.json ./shared-nextgen/
+COPY shared/package*.json ./shared/
 COPY services/worker-pool/package*.json ./services/worker-pool/
 COPY services/artifacts/package*.json ./services/artifacts/
 COPY services/worker-pool/tsconfig.json ./services/worker-pool/
 COPY services/artifacts/tsconfig.json ./services/artifacts/
-COPY shared-nextgen/tsconfig.json ./shared-nextgen/
+COPY shared/tsconfig.json ./shared/
 
 # Install deps with cache
 RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts
 
 # Copy source and build
-COPY shared-nextgen/src ./shared-nextgen/src/
-RUN --mount=type=cache,target=/usr/src/app/shared-nextgen/node_modules/.cache \
-    cd shared-nextgen && npx tsc --incremental
+COPY shared/src ./shared/src/
+RUN --mount=type=cache,target=/usr/src/app/shared/node_modules/.cache \
+    cd shared && npx tsc --incremental
 
 COPY services/artifacts/src ./services/artifacts/src/
 RUN --mount=type=cache,target=/usr/src/app/services/artifacts/node_modules/.cache \

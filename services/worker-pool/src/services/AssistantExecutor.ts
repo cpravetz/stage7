@@ -8,8 +8,8 @@ import {
   MCPToolCall,
   MCPToolResult,
   parseSpendLimitRefusalPayload,
-} from '@stage7-nextgen/shared';
-import type { SpendLimitRefusalPayload } from '@stage7-nextgen/shared';
+} from '@stage7/shared';
+import type { SpendLimitRefusalPayload } from '@stage7/shared';
 import { KnowledgeService } from './KnowledgeService';
 import {
   applyKnowledgeBudget,

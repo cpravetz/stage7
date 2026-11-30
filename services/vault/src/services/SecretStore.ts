@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { EncryptedSecret } from '../types/vault';
 import { EnvelopeEncryption } from '../encryption/envelopeEncryption';
 import { MongoSecretStore } from '../data/mongoStore';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 
 export interface StoredSecret {
   id: string;

@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import { asyncHandler, healthRouter, NextGenError, logger } from '@stage7-nextgen/shared';
+import { asyncHandler, healthRouter, Stage7Error, logger } from '@stage7/shared';
 import { TokenService } from '../services/TokenService';
 import { RBACService } from '../services/RBACService';
 import { LoginRequest, RegisterRequest, ServiceAuthRequest, AuthResult, User, ServiceAccount, TokenPayload } from '../types';
@@ -10,6 +10,7 @@ import { PersistentUserStore, PersistentServiceAccountStore } from '../data/stor
 
 const router: Router = Router();
 const tokenService = new TokenService(process.env.JWT_SECRET);
+const USER_REFRESH_WINDOW_SECONDS = 7 * 24 * 60 * 60;
 const rbacService = new RBACService();
 
 const userStore = new PersistentUserStore();
@@ -94,16 +95,16 @@ router.post('/login', credentialLimiter, asyncHandler(async (req: Request, res: 
   // Mongo filters must never see a non-string field (operator-injection
   // class, e.g. { email: { $ne: null } } from a JSON body).
   if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
-    throw NextGenError.badRequest('Email and password are required');
+    throw Stage7Error.badRequest('Email and password are required');
   }
 
   const user = await userStore.findByEmail(email);
   if (!user) {
-    throw NextGenError.unauthorized('Invalid credentials');
+    throw Stage7Error.unauthorized('Invalid credentials');
   }
 
   if (tenantId && user.tenantId !== tenantId) {
-    throw NextGenError.unauthorized('Invalid tenant');
+    throw Stage7Error.unauthorized('Invalid tenant');
   }
 
   // Fail closed: an account without a stored hash (e.g. seeded without
@@ -112,12 +113,12 @@ router.post('/login', credentialLimiter, asyncHandler(async (req: Request, res: 
   // response never discloses account state.
   if (!user.passwordHash) {
     logger.error({ email }, 'Login failed: account has no passwordHash set');
-    throw NextGenError.unauthorized('Invalid credentials');
+    throw Stage7Error.unauthorized('Invalid credentials');
   }
 
   if (!(await bcrypt.compare(password, user.passwordHash))) {
     logger.error({ email }, 'Login failed: password does not match');
-    throw NextGenError.unauthorized('Invalid credentials');
+    throw Stage7Error.unauthorized('Invalid credentials');
   }
 
   const token = tokenService.generateUserToken(user);
@@ -143,11 +144,11 @@ router.post('/register', credentialLimiter, asyncHandler(async (req: Request, re
     !email || !password || password.length < 8 ||
     typeof email !== 'string' || typeof password !== 'string'
   ) {
-    throw NextGenError.badRequest('Email and a password of at least 8 characters are required');
+    throw Stage7Error.badRequest('Email and a password of at least 8 characters are required');
   }
 
   if (await userStore.findByEmail(email)) {
-    throw new NextGenError('Email already registered', 409);
+    throw new Stage7Error('Email already registered', 409);
   }
 
   const user = await userStore.create({
@@ -172,12 +173,12 @@ router.post('/service/auth', credentialLimiter, asyncHandler(async (req: Request
   const { serviceId, apiKey } = req.body as ServiceAuthRequest;
 
   if (!serviceId || !apiKey) {
-    throw NextGenError.badRequest('serviceId and apiKey are required');
+    throw Stage7Error.badRequest('serviceId and apiKey are required');
   }
 
   const service = await serviceStore.findByServiceId(serviceId);
   if (!service || !tokenService.compareApiKey(apiKey, service.apiKeyHash)) {
-    throw NextGenError.unauthorized('Invalid service credentials');
+    throw Stage7Error.unauthorized('Invalid service credentials');
   }
 
   const token = tokenService.generateServiceToken(service);
@@ -190,12 +191,21 @@ router.post('/service/auth', credentialLimiter, asyncHandler(async (req: Request
   res.status(200).json(result);
 }));
 
-// Expired-but-well-signed tokens are accepted (deliberate: no rotation yet,
-// OD-9 trade-off); anything the JWT cannot verify at all — malformed or bad
-// signature — is a plain 401, never a 500.
+// Expired-but-well-signed user tokens remain refreshable for seven days after
+// issuance, matching the access-token lifetime. Old or malformed tokens and
+// service tokens are rejected instead of minting another session.
 const decodeExpiredToken = (token: string): TokenPayload | null => {
   try {
-    return jwt.verify(token, process.env.JWT_SECRET || 'dev-secret-key', { ignoreExpiration: true }) as TokenPayload;
+    const payload = jwt.verify(token, process.env.JWT_SECRET || 'dev-secret-key', { ignoreExpiration: true }) as TokenPayload;
+    if (
+      payload.type !== 'user'
+      || typeof payload.iat !== 'number'
+      || typeof payload.exp !== 'number'
+      || payload.iat < Math.floor(Date.now() / 1000) - USER_REFRESH_WINDOW_SECONDS
+    ) {
+      return null;
+    }
+    return payload;
   } catch {
     return null;
   }
@@ -205,17 +215,17 @@ router.post('/refresh', tokenLimiter, asyncHandler(async (req: Request, res: Res
   const { token } = req.body;
 
   if (!token) {
-    throw NextGenError.badRequest('Token is required');
+    throw Stage7Error.badRequest('Token is required');
   }
 
   const payload = tokenService.verifyToken(token) || decodeExpiredToken(token);
   if (!payload) {
-    throw NextGenError.unauthorized('Invalid or expired token');
+    throw Stage7Error.unauthorized('Invalid or expired token');
   }
 
   const user = await userStore.findById(payload.sub);
   if (!user) {
-    throw NextGenError.unauthorized('User not found');
+    throw Stage7Error.unauthorized('User not found');
   }
 
   const newToken = tokenService.generateUserToken(user);
@@ -225,13 +235,13 @@ router.post('/refresh', tokenLimiter, asyncHandler(async (req: Request, res: Res
 router.get('/verify', tokenLimiter, asyncHandler(async (req: Request, res: Response) => {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
-    throw NextGenError.unauthorized('Missing token');
+    throw Stage7Error.unauthorized('Missing token');
   }
 
   const token = authHeader.slice(7);
   const payload = tokenService.verifyToken(token);
   if (!payload) {
-    throw NextGenError.unauthorized('Invalid or expired token');
+    throw Stage7Error.unauthorized('Invalid or expired token');
   }
 
   res.status(200).json({ success: true, payload });
@@ -242,7 +252,7 @@ router.post('/users/:id/roles', asyncHandler(async (req: Request, res: Response)
   const { role } = req.body;
 
   if (!role) {
-    throw NextGenError.badRequest('Role is required');
+    throw Stage7Error.badRequest('Role is required');
   }
 
   rbacService.assignRole(userId, role);
@@ -253,12 +263,12 @@ router.post('/users', asyncHandler(async (req: Request, res: Response) => {
   const { email, password, name, tenantId, roles, permissions } = req.body;
 
   if (!email || !password) {
-    throw NextGenError.badRequest('Email and password are required');
+    throw Stage7Error.badRequest('Email and password are required');
   }
 
   const existing = await userStore.findByEmail(email);
   if (existing) {
-    throw NextGenError.badRequest('User already exists');
+    throw Stage7Error.badRequest('User already exists');
   }
 
   const user = await userStore.create({
@@ -284,12 +294,12 @@ router.post('/services', asyncHandler(async (req: Request, res: Response) => {
   const { name, serviceId, scopes, apiKey, tenantId } = req.body;
 
   if (!name || !serviceId) {
-    throw NextGenError.badRequest('name and serviceId are required');
+    throw Stage7Error.badRequest('name and serviceId are required');
   }
 
   const existing = await serviceStore.findByServiceId(serviceId);
   if (existing) {
-    throw NextGenError.badRequest('Service already exists');
+    throw Stage7Error.badRequest('Service already exists');
   }
 
   const keyHash = tokenService.hashApiKey(apiKey || `sk-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`);

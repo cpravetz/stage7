@@ -1,8 +1,8 @@
 import { KnowledgeService } from '../services/KnowledgeService';
 import { AssistantExecutor } from '../services/AssistantExecutor';
 import { toStoredAuthoredEntry } from '../data/assistantKnowledge';
-import type { AssistantDefinition, StoredKnowledgeEntry, EmbeddingsClient } from '@stage7-nextgen/shared';
-import { embeddableContentHash } from '@stage7-nextgen/shared';
+import type { AssistantDefinition, StoredKnowledgeEntry, EmbeddingsClient } from '@stage7/shared';
+import { embeddableContentHash } from '@stage7/shared';
 import { createTestArtifactsService } from './testArtifactsService';
 
 async function makeService(): Promise<KnowledgeService> {

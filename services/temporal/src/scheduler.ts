@@ -1,5 +1,5 @@
 import { MissionClient } from './client/MissionClient'
-import { logger, httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared'
+import { logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared'
 
 const ARTIFACTS_URL = process.env.ARTIFACTS_URL || ''
 const POLL_MS = Number(process.env.WATCH_SCHEDULER_POLL_MS || '60000')

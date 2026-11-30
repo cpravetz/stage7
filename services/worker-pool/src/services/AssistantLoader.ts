@@ -1,6 +1,6 @@
-import { AssistantDefinition, AssistantRuntimeConfig } from '@stage7-nextgen/shared';
-import { ArtifactsService } from '@stage7-nextgen/artifacts';
-import { logger } from '@stage7-nextgen/shared';
+import { AssistantDefinition, AssistantRuntimeConfig } from '@stage7/shared';
+import { ArtifactsService } from '@stage7/artifacts';
+import { logger } from '@stage7/shared';
 import { buildAssistantManifest, validateManifest } from '../data/assistantManifest';
 
 export class AssistantLoader {

@@ -23,4 +23,4 @@ jobs:
       - name: Install workspaces
         run: npm ci
       - name: Validate Assistant blueprints
-        run: npm run adk:validate -w @stage7-nextgen/tool-executor
+        run: npm run adk:validate -w @stage7/tool-executor

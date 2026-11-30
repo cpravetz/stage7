@@ -2,7 +2,7 @@ import express from 'express';
 import request from 'supertest';
 import assistantRouter from '../routes/assistants';
 import { assistantLoader, assistantExecutor } from '../utils/sharedInstance';
-import type { AssistantDefinition, SpendLimitRefusalPayload } from '@stage7-nextgen/shared';
+import type { AssistantDefinition, SpendLimitRefusalPayload } from '@stage7/shared';
 
 /**
  * Finding B of the OD-5 rework — the execute route maps an assistant run

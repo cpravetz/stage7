@@ -1,4 +1,4 @@
-import { AgentDefinition, AgentToolPolicy } from '@stage7-nextgen/shared';
+import { AgentDefinition, AgentToolPolicy } from '@stage7/shared';
 import {
   MissionAgentToolGrant,
   missionAgentRoleKey,

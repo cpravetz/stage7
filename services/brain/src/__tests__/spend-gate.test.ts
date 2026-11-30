@@ -1,4 +1,4 @@
-import { NextGenError } from '@stage7-nextgen/shared';
+import { Stage7Error } from '@stage7/shared';
 import { brainInstance } from '../utils/sharedInstance';
 import { BrainService, CompletionResult } from '../services/BrainService';
 import { SpendGate, SpendLimitReachedError, periodWindow, resolveAttribution } from '../services/SpendGate';
@@ -13,7 +13,7 @@ import type { LLMProvider, CompletionRequest, CompletionResponse } from '../prov
  * provider failure, fire-and-forget reconcile.
  */
 
-jest.mock('../../../../shared-nextgen/src/utils/httpClient', () => ({
+jest.mock('../../../../shared/src/utils/httpClient', () => ({
   httpRequest: jest.fn().mockRejectedValue(new Error('offline in test')),
   interServiceTimeoutMs: jest.fn(() => 1_000),
 }));
@@ -98,7 +98,7 @@ describe('SpendGate (unit, fake stores)', () => {
         spent: 5,
         periodEnd: '2026-04-01T00:00:00.000Z',
       });
-      expect((refusal as NextGenError).statusCode).toBe(429);
+      expect((refusal as Stage7Error).statusCode).toBe(429);
     }
   });
 
@@ -108,8 +108,8 @@ describe('SpendGate (unit, fake stores)', () => {
       await gate.enforce('usr_any', 1);
       throw new Error('expected enforce to throw');
     } catch (err) {
-      expect(err).toBeInstanceOf(NextGenError);
-      expect((err as NextGenError).statusCode).toBe(503);
+      expect(err).toBeInstanceOf(Stage7Error);
+      expect((err as Stage7Error).statusCode).toBe(503);
     }
   });
 
@@ -120,8 +120,8 @@ describe('SpendGate (unit, fake stores)', () => {
       await downGate.enforce('usr_ledger_down', 1);
       throw new Error('expected enforce to throw');
     } catch (err) {
-      expect(err).toBeInstanceOf(NextGenError);
-      expect((err as NextGenError).statusCode).toBe(503);
+      expect(err).toBeInstanceOf(Stage7Error);
+      expect((err as Stage7Error).statusCode).toBe(503);
     }
   });
 
@@ -276,8 +276,8 @@ describe('BrainService.complete spend gate (D2/D3)', () => {
       await brain.complete(uniquePrompt('down'), { userId: 'usr_down' });
       throw new Error('expected complete to throw');
     } catch (err) {
-      expect(err).toBeInstanceOf(NextGenError);
-      expect((err as NextGenError).statusCode).toBe(503);
+      expect(err).toBeInstanceOf(Stage7Error);
+      expect((err as Stage7Error).statusCode).toBe(503);
     }
     expect(provider.complete).not.toHaveBeenCalled();
   });

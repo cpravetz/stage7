@@ -1,7 +1,5 @@
 import {
   asksUserToRepeatQuestion,
-  asksUserToChooseTool,
-  asksUserForRawCredential,
   REPEATED_QUESTION_GUIDANCE,
 } from './askUser'
 import { CREATE_TOOL_ACTION, DELEGATE_ACTION, LIST_TOOLS_ACTION, isAskUserTool } from './constants'
@@ -9,6 +7,7 @@ import { recoverFromRepeatedAction } from './capabilityRecovery'
 import { enrichReceipt } from './receipts'
 import { NEXT_TURN, STOP_LOOP, type ActionTurn, type RunContext, type TurnEnd } from './RunContext'
 import { findTool } from './toolCatalog'
+import { classifyAskPolicy } from './askPolicy'
 
 /**
  * A guard inspects a proposed action before it runs. It returns a `TurnEnd` to
@@ -19,19 +18,23 @@ export type ActionGuard = (rc: RunContext, turn: ActionTurn) => Promise<TurnEnd 
 const BLOCKER_SUFFIX = 'The phase reviewer should use this blocker to regroup the task.'
 
 /** The agent must find missing capabilities itself, not delegate that work to the user. */
-const refuseToolManagementQuestion: ActionGuard = async ({ state, spec }, { action }) => {
+const refuseToolManagementQuestion: ActionGuard = async (rc, { action }) => {
+  const { state, spec, context, deps, definition } = rc
   if (
     isAskUserTool(action.tool)
     && typeof action.args.question === 'string'
   ) {
     const question = action.args.question
-    if (asksUserToChooseTool(question)) {
-      state.tell('Do not ask the user to choose a tool, provider, integration, or implementation. Inspect the live catalog and capability resolver; choose a defensible default or use __create_tool when the exact capability is missing.')
-      await state.save()
-      return NEXT_TURN
-    }
-    if (asksUserForRawCredential(question)) {
-      state.tell('Do not ask the user for raw API credentials in free text. First register or discover the exact capability, then use the runtime credential/permission flow. Report a concrete credential blocker only after capability resolution has produced a credential request.')
+    const policy = await classifyAskPolicy(
+      deps.brain,
+      definition,
+      context.missionId,
+      spec,
+      question,
+      spec.taskContext.priorUserResponse,
+    )
+    if (!policy || policy.kind === 'mission_choice' || !policy.allowed) {
+      state.tell(`Ask-policy rejected this interruption. ${policy?.reason || 'The policy judge could not verify a genuinely indispensable external fact or authorization.'} Mission-owned choices must be decided by the Agent from the mission context. Continue with a defensible assumption or return a specific internal blocker.`)
       await state.save()
       return NEXT_TURN
     }
@@ -93,10 +96,17 @@ const refuseRepeatOfCompletedAction: ActionGuard = async ({ state, spec, deps, c
 /** Tracks consecutive identical actions; the third in a row is handled as "no progress". */
 const detectNoProgress: ActionGuard = async (rc, turn) => {
   const { state } = rc
-  const { signature } = turn.fingerprint
+  const { signature, semanticSignature } = turn.fingerprint
   state.repeatedActionCount = signature === state.lastAction ? state.repeatedActionCount + 1 : 0
   state.lastAction = signature
-  if (state.repeatedActionCount >= 2) return recoverFromRepeatedAction(rc, turn)
+  state.semanticRepeatedActionCount = semanticSignature === state.lastSemanticAction
+    ? state.semanticRepeatedActionCount + 1
+    : 0
+  state.lastSemanticAction = semanticSignature
+  if (state.repeatedActionCount >= 2 || state.semanticRepeatedActionCount >= 3) {
+    state.runMetrics.stalledTurns++
+    return recoverFromRepeatedAction(rc, turn)
+  }
   return undefined
 }
 
@@ -107,6 +117,18 @@ const reuseResultFromBeforeInterruption: ActionGuard = async ({ state }, { finge
   state.tell(`This exact action already has a persisted result from before the mission interruption and was not repeated. Previous result: ${previousReceipt?.content || 'result unavailable'}. Continue using that result or explain the blocker.`)
   state.lastAction = ''
   state.repeatedActionCount = 0
+  await state.save()
+  return NEXT_TURN
+}
+
+/** Never replay an effect whose previous outcome could not be verified. */
+const refuseUncertainEffect: ActionGuard = async ({ state, deps, context }, { action, fingerprint, reply }) => {
+  const effect = state.effectLedger.get(fingerprint.actionKey)
+  if (effect?.status !== 'uncertain') return undefined
+  const reason = `Tool '${action.tool}' has an earlier execution with an uncertain outcome (effect ${fingerprint.actionKey}). Reconcile or verify the destination before retrying; do not repeat the side effect.`
+  await deps.brain.reportComplaint(reply.completion.requestId, reason, context.missionId)
+  state.markTainted(reason)
+  state.tell(reason)
   await state.save()
   return NEXT_TURN
 }
@@ -202,6 +224,7 @@ export const ACTION_GUARDS: readonly ActionGuard[] = [
   enforceDelegationBudget,
   refuseRepeatOfCompletedAction,
   detectNoProgress,
+  refuseUncertainEffect,
   reuseResultFromBeforeInterruption,
   routeCatalogMissToCapabilityResolution,
   refuseToolThatFailedAfterResolution,

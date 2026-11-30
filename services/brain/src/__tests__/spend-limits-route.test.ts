@@ -13,12 +13,12 @@ import type { UserSpendLimitDoc } from '../data/spendStores';
  * from the bearer token.
  */
 
-jest.mock('../../../../shared-nextgen/src/utils/httpClient', () => ({
+jest.mock('../../../../shared/src/utils/httpClient', () => ({
   httpRequest: jest.fn(),
   interServiceTimeoutMs: jest.fn(() => 1_000),
 }));
 
-import { httpRequest } from '../../../../shared-nextgen/src/utils/httpClient';
+import { httpRequest } from '../../../../shared/src/utils/httpClient';
 const httpRequestMock = httpRequest as jest.Mock;
 
 const app = express();

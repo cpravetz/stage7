@@ -9,6 +9,7 @@ import {
   asksUserToRepeatQuestion,
   extractAskUserQuestion,
 } from '../services/agent-executor/askUser'
+import { parseAskPolicyDecision } from '../services/agent-executor/askPolicy'
 
 const ctx = { missionId: 'm1' } as any
 const def = { id: 'agent-x' } as any
@@ -23,6 +24,14 @@ function executor() {
 }
 
 describe('ask-user intent handling', () => {
+  it('fails closed unless the policy judge returns a usable decision', () => {
+    expect(parseAskPolicyDecision('not json')).toBeUndefined()
+    expect(parseAskPolicyDecision('{"kind":"mission_choice","allowed":false,"reason":"Mission-owned"}')).toEqual({
+      kind: 'mission_choice',
+      allowed: false,
+      reason: 'Mission-owned',
+    })
+  })
   it('recognizes ask-user regardless of casing/spacing', () => {
     for (const name of ['__ASK_USER__', '__ask_user__', 'ask_user', 'ask-user', 'AskUser']) {
       expect(isAskUserTool(name)).toBe(true)
@@ -56,7 +65,7 @@ describe('ask-user intent handling', () => {
       policy,
     )
     expect(result.outcome).toBe('question_asked')
-    expect(result.content).toBe(`${ASK_USER_MARKER}${JSON.stringify({ question: 'Which value should I use?' })}`)
+    expect(result.content).toBe(`${ASK_USER_MARKER}${JSON.stringify({ kind: 'literal_fact', question: 'Which value should I use?' })}`)
     expect(result.content).not.toContain('absent from the live tool catalog')
   })
 

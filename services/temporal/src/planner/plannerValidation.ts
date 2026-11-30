@@ -1,4 +1,4 @@
-import { Task } from '@stage7-nextgen/shared';
+import { Task } from '@stage7/shared';
 
 export function containsIdentifier(text: string, identifier: string) {
   const escaped = identifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

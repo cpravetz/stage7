@@ -33,7 +33,7 @@ The V2 and legacy service documents that once lived in this folder have been rem
 described containers and services that are not part of the current system (PostOffice,
 CapabilitiesManager, Librarian, Engineer, Mission Control, and the security service).
 
-> **Note**: The NextGen architecture is not a proposal. It is the running system described by the
+> **Note**: The Stage7 architecture is not a proposal. It is the running system described by the
 > root [README](../README.md) and [DOCKER_BUILD_GUIDE.md](../DOCKER_BUILD_GUIDE.md). Design history
 > that predates it is kept in [./archive/](./archive/) for reference only.
 
@@ -152,5 +152,5 @@ Design documentation for specific components. Content here is reference material
 - Corrected all broken relative paths after reorganization
 - Removed references to non-existent operational roadmap documents
 - Moved V2 architecture section from active to deprecated/superseded
-- Added deprecation notice linking to NextGen rebuild proposal
+- Added deprecation notice linking to Stage7 rebuild proposal
 - Updated archive reference list to include all archived implementation guides

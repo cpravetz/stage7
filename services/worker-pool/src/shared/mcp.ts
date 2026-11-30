@@ -1,4 +1,4 @@
-import { MCPTool } from '@stage7-nextgen/shared';
+import { MCPTool } from '@stage7/shared';
 import { logger } from '../utils/logger';
 
 /**

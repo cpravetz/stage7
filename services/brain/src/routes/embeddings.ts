@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { asyncHandler } from '@stage7-nextgen/shared';
+import { asyncHandler } from '@stage7/shared';
 import { getBrainInstance } from '../utils/sharedInstance';
 
 const router: Router = Router();

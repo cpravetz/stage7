@@ -1,7 +1,8 @@
 import request from 'supertest';
 import express from 'express';
+import jwt from 'jsonwebtoken';
 import authRoutes, { adminSeedReady } from '../src/routes/auth';
-import { TokenService } from '../src/services/TokenService';
+import { TokenService, USER_TOKEN_TTL_SECONDS } from '../src/services/TokenService';
 import { RBACService } from '../src/services/RBACService';
 
 describe('Auth', () => {
@@ -21,6 +22,24 @@ describe('Auth', () => {
   });
 
   describe('TokenService', () => {
+    it('issues user tokens with a seven-day lifetime', () => {
+      const token = tokenService.generateUserToken({
+        id: 'user-expiry',
+        tenantId: 'tenant-1',
+        orgId: 'org-1',
+        email: 'expiry@example.com',
+        name: 'Expiry User',
+        roles: ['user'],
+        permissions: ['read'],
+        metadata: {},
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      const payload = tokenService.verifyToken(token);
+      expect(payload).not.toBeNull();
+      expect(payload!.exp! - payload!.iat!).toBe(USER_TOKEN_TTL_SECONDS);
+    });
+
     it('should generate and verify user token', () => {
       const token = tokenService.generateUserToken({
         id: 'user-1',
@@ -260,6 +279,26 @@ describe('Auth', () => {
 
       expect(response.status).toBe(401);
       expect(response.body.error).toBe('Invalid or expired token');
+    });
+
+    it('rejects a well-signed user token older than the refresh window', async () => {
+      const now = Math.floor(Date.now() / 1000);
+      const expired = jwt.sign({
+        sub: 'user-admin',
+        tenantId: 'tenant-1',
+        orgId: 'org-1',
+        roles: ['admin'],
+        permissions: ['read', 'write', 'delete'],
+        type: 'user',
+        iat: now - (8 * 24 * 60 * 60),
+        exp: now - (8 * 24 * 60 * 60),
+      }, process.env.JWT_SECRET || 'dev-secret-key');
+
+      const response = await request(app)
+        .post('/api/auth/refresh')
+        .send({ token: expired });
+
+      expect(response.status).toBe(401);
     });
   });
 

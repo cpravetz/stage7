@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { artifactsService as service } from '../services/ArtifactsService';
 import multer from 'multer';
 import Storage from '../services/Storage';
-import { asyncHandler, NextGenError, sanitizeAgentMessage } from '@stage7-nextgen/shared';
+import { asyncHandler, Stage7Error, sanitizeAgentMessage } from '@stage7/shared';
 import { z } from 'zod';
 import { MissionState } from '../types';
 import path from 'path';
@@ -11,7 +11,7 @@ const router: Router = Router();
 router.use(asyncHandler(async (_req, _res, next) => {
   await service.ready();
   if (!service.isPersistenceAvailable()) {
-    throw new NextGenError('Artifacts persistence is unavailable; refusing volatile storage', 503);
+    throw new Stage7Error('Artifacts persistence is unavailable; refusing volatile storage', 503);
   }
   next();
 }));
@@ -38,7 +38,7 @@ const MissionStateSchema = z.object({
 router.post('/', asyncHandler(async (req, res) => {
   const parsed = MissionStateSchema.parse(req.body);
   if (!parsed.tenantId) {
-    throw NextGenError.badRequest('tenantId is required');
+    throw Stage7Error.badRequest('tenantId is required');
   }
   await service.saveMissionState(parsed as MissionState);
   res.status(201).json(parsed);
@@ -58,7 +58,7 @@ router.get('/approvals', asyncHandler(async (_req, res) => {
 router.get('/:missionId', asyncHandler(async (req, res) => {
   const state = await service.getMissionState(req.params.missionId as string);
   if (!state) {
-    throw NextGenError.notFound('Mission not found');
+    throw Stage7Error.notFound('Mission not found');
   }
   res.json(state);
 }));
@@ -159,7 +159,7 @@ router.post('/:missionId/recovery-lease', asyncHandler(async (req, res) => {
 router.put('/:missionId', asyncHandler(async (req, res) => {
   const existing = await service.getMissionState(req.params.missionId as string);
   if (!existing) {
-    throw NextGenError.notFound('Mission not found');
+    throw Stage7Error.notFound('Mission not found');
   }
   const parsed = MissionStateSchema.partial().parse(req.body);
   const merged = { ...existing, ...parsed, updatedAt: new Date() } as MissionState;
@@ -187,7 +187,7 @@ router.get('/:missionId/plan', asyncHandler(async (req, res) => {
       }
     }
   }
-  if (!plan) throw NextGenError.notFound('Plan not found');
+  if (!plan) throw Stage7Error.notFound('Plan not found');
   res.json(plan);
 }));
 
@@ -198,7 +198,7 @@ router.put('/:missionId/plan', asyncHandler(async (req, res) => {
 
 router.get('/:missionId/phases/:phaseId', asyncHandler(async (req, res) => {
   const phase = await service.getMissionPhase(req.params.missionId as string, req.params.phaseId as string);
-  if (!phase) throw NextGenError.notFound('Phase not found');
+  if (!phase) throw Stage7Error.notFound('Phase not found');
   res.json(phase);
 }));
 
@@ -209,7 +209,7 @@ router.put('/:missionId/phases/:phaseId', asyncHandler(async (req, res) => {
 
 router.get('/:missionId/tasks/:taskId', asyncHandler(async (req, res) => {
   const task = await service.getMissionTask(req.params.missionId as string, req.params.taskId as string);
-  if (!task) throw NextGenError.notFound('Task not found');
+  if (!task) throw Stage7Error.notFound('Task not found');
   res.json(task);
 }));
 
@@ -579,7 +579,7 @@ router.get('/:missionId/artifacts/:artifactId', asyncHandler(async (req, res) =>
       if (found) break;
     }
   }
-  if (!found) throw NextGenError.notFound('Artifact not found');
+  if (!found) throw Stage7Error.notFound('Artifact not found');
   res.json({ artifact: found });
 }));
 
@@ -642,7 +642,7 @@ router.delete('/:missionId/artifacts/:artifactId', asyncHandler(async (req, res)
   }
 
   if (!deleted) {
-    throw NextGenError.notFound('Artifact not found');
+    throw Stage7Error.notFound('Artifact not found');
   }
 
   res.status(204).send();
@@ -868,22 +868,22 @@ router.post('/:missionId/phases/:phaseId/approve', asyncHandler(async (req, res)
   const plan = await service.getMissionPlan(missionId);
   const planPhase = (plan as { phases?: Array<Record<string, any>> } | undefined)?.phases
     ?.find((candidate) => candidate.id === phaseId);
-  if (!planPhase) throw NextGenError.notFound('Phase plan not found');
+  if (!planPhase) throw Stage7Error.notFound('Phase plan not found');
 
   const persistedPhase = await service.getMissionPhase(missionId, phaseId);
   if ((persistedPhase?.status || planPhase.status) !== 'awaiting_approval') {
-    throw new NextGenError('Phase is not awaiting approval', 409, { phaseId });
+    throw new Stage7Error('Phase is not awaiting approval', 409, { phaseId });
   }
 
   const tasks = Array.isArray(planPhase.tasks) ? planPhase.tasks : [];
   if (tasks.length === 0) {
-    throw new NextGenError('Cannot approve a phase without completed tasks', 409, { phaseId });
+    throw new Stage7Error('Cannot approve a phase without completed tasks', 409, { phaseId });
   }
   const incompleteTasks: string[] = [];
   const missingArtifactTasks: string[] = [];
   for (const task of tasks) {
     const taskId = typeof task.id === 'string' ? task.id : '';
-    if (!taskId) throw NextGenError.badRequest('Phase contains a task without an id', { phaseId });
+    if (!taskId) throw Stage7Error.badRequest('Phase contains a task without an id', { phaseId });
     const persistedTask = await service.getMissionTask(missionId, taskId);
     if ((persistedTask?.status || task.status) !== 'completed') {
       incompleteTasks.push(taskId);
@@ -897,7 +897,7 @@ router.post('/:missionId/phases/:phaseId/approve', asyncHandler(async (req, res)
     }
   }
   if (incompleteTasks.length > 0 || missingArtifactTasks.length > 0) {
-    throw new NextGenError(
+    throw new Stage7Error(
       'Cannot approve phase until all tasks are complete and expected deliverables are published',
       409,
       { phaseId, incompleteTasks, missingArtifactTasks },

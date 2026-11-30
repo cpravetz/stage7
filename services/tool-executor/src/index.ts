@@ -14,7 +14,7 @@ import batchExecutionRoutes from './routes/batch-execution';
 import { Tool } from './types';
 import { toolRegistry, toolStore, triggerScheduler } from './utils/sharedInstance';
 import logger from './utils/logger';
-import { healthRouter } from '@stage7-nextgen/shared';
+import { healthRouter } from '@stage7/shared';
 import { toolExecutorErrorMiddleware } from './utils/errorMiddleware';
 import { PluginGenerator } from './services/PluginGenerator';
 

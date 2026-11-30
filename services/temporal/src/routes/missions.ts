@@ -3,7 +3,7 @@ import { MissionOrchestrator } from '../planner/MissionOrchestrator';
 import { Router, Request, Response } from 'express';
 import { MissionClient, isMissionAwaitingInputError } from '../client/MissionClient';
 import { WorkflowInput, MissionTaskCheckpoint, MissionPendingInteraction } from '../types/workflow';
-import { asyncHandler, NextGenError, PlanSchema, logger, httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared';
+import { asyncHandler, Stage7Error, PlanSchema, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import { getMissionResumeProgress } from '../recovery/missionProgress';
 import { missionRecurrenceSchema } from '../schedules/missionRecurrence';
 import {
@@ -59,16 +59,16 @@ router.post(
     } = req.body;
 
     if (!missionId || !prompt) {
-      throw NextGenError.badRequest('missionId and prompt are required');
+      throw Stage7Error.badRequest('missionId and prompt are required');
     }
     if (requestedCronSchedule !== undefined) {
-      throw NextGenError.badRequest('Use recurrence settings instead of a cronSchedule string.');
+      throw Stage7Error.badRequest('Use recurrence settings instead of a cronSchedule string.');
     }
     let parsedRecurrence;
     if (recurrence !== undefined) {
       const result = missionRecurrenceSchema.safeParse(recurrence);
       if (!result.success) {
-        throw NextGenError.badRequest('recurrence must specify a valid daily, weekly, or monthly schedule.');
+        throw Stage7Error.badRequest('recurrence must specify a valid daily, weekly, or monthly schedule.');
       }
       parsedRecurrence = result.data;
     }
@@ -119,10 +119,10 @@ router.post(
 
     const original = await client.getMissionResult(workflowId);
     if (!original) {
-      throw NextGenError.notFound('Mission not found');
+      throw Stage7Error.notFound('Mission not found');
     }
     if (original.status !== 'failed' && original.status !== 'incomplete' && original.status !== 'canceled') {
-      throw NextGenError.badRequest(`Cannot retry mission with status: ${original.status}`);
+      throw Stage7Error.badRequest(`Cannot retry mission with status: ${original.status}`);
     }
 
     const originalPrompt = (original.input?.prompt || '')
@@ -133,7 +133,7 @@ router.post(
     // A retry must know completed work so it does not replay side effects.
     const missionId = original.missionId;
     if (!artifactsBase) {
-      throw new NextGenError('Cannot safely retry without the Artifacts persistence service.', 503, { missionId });
+      throw new Stage7Error('Cannot safely retry without the Artifacts persistence service.', 503, { missionId });
     }
     let progress;
     try {
@@ -156,7 +156,7 @@ router.post(
     } catch (error) {
       const details = error instanceof Error ? error.message : String(error);
       logger.error({ missionId, error: details }, 'Cannot load persisted mission progress for retry');
-      throw new NextGenError(
+      throw new Stage7Error(
         'Cannot safely retry mission because its persisted plan and completed work could not be loaded.',
         503,
         { missionId },
@@ -209,7 +209,7 @@ router.post(
   '/watches/:watchId/run',
   asyncHandler(async (req: Request, res: Response) => {
     const watchId = req.params.watchId as string
-    if (!watchId) throw NextGenError.badRequest('watchId required')
+    if (!watchId) throw Stage7Error.badRequest('watchId required')
     const workflowId = await client.startWatch(watchId)
     res.status(202).json({ workflowId, status: 'started' })
   }),
@@ -235,7 +235,7 @@ router.post(
   '/missions/recurring/:scheduleId/stop',
   asyncHandler(async (req: Request, res: Response) => {
     const stopped = await stopMissionSchedule(req.params.scheduleId as string);
-    if (!stopped) throw NextGenError.notFound('Recurring mission schedule not found');
+    if (!stopped) throw Stage7Error.notFound('Recurring mission schedule not found');
     res.json({ status: 'stopped' });
   }),
 );
@@ -248,7 +248,7 @@ router.get(
     const result = await client.getMissionResult(workflowId);
 
     if (!result) {
-      throw NextGenError.notFound('Workflow not found');
+      throw Stage7Error.notFound('Workflow not found');
     }
 
     res.json(result);
@@ -284,19 +284,19 @@ router.post(
         || clarificationAnswers.length === 0
         || clarificationAnswers.some((answer: unknown) => typeof answer !== 'string' || !answer.trim()))
     ) {
-      throw NextGenError.badRequest('clarificationAnswers must be a non-empty array of strings');
+      throw Stage7Error.badRequest('clarificationAnswers must be a non-empty array of strings');
     }
     if (interactionResponse !== undefined && (typeof interactionResponse !== 'string' || !interactionResponse.trim())) {
-      throw NextGenError.badRequest('interactionResponse must be a non-empty string');
+      throw Stage7Error.badRequest('interactionResponse must be a non-empty string');
     }
     if (useConfiguredCredentials !== undefined && typeof useConfiguredCredentials !== 'boolean') {
-      throw NextGenError.badRequest('useConfiguredCredentials must be a boolean');
+      throw Stage7Error.badRequest('useConfiguredCredentials must be a boolean');
     }
     if (permissionDecision !== undefined && permissionDecision !== 'granted' && permissionDecision !== 'denied') {
-      throw NextGenError.badRequest('permissionDecision must be granted or denied');
+      throw Stage7Error.badRequest('permissionDecision must be granted or denied');
     }
     if (permissionScope !== undefined && !['task', 'assistant', 'all_agents'].includes(permissionScope)) {
-      throw NextGenError.badRequest('permissionScope must be task, assistant, or all_agents');
+      throw Stage7Error.badRequest('permissionScope must be task, assistant, or all_agents');
     }
     let status: 'running' | 'resuming';
     try {
@@ -309,7 +309,7 @@ router.post(
       });
     } catch (error) {
       if (error instanceof Error && /another process still owns its execution lease/i.test(error.message)) {
-        throw new NextGenError(
+        throw new Stage7Error(
           'The mission is still owned by another execution process; retry shortly',
           409,
           { status: 'resuming', retryable: true },
@@ -324,7 +324,7 @@ router.post(
         const pendingInteraction = (await client.getMissionResult(workflowId))?.output as
           | { outputs?: { pendingInteraction?: { question?: string } } }
           | undefined;
-        throw new NextGenError(
+        throw new Stage7Error(
           'A response is required before this mission can resume',
           409,
           {
@@ -382,7 +382,7 @@ router.post(
     const missionId = workflowId.startsWith('mission-') ? workflowId.slice(8) : workflowId;
 
     if (!content || typeof content !== 'string') {
-      throw NextGenError.badRequest('content is required');
+      throw Stage7Error.badRequest('content is required');
     }
 
     const event = {

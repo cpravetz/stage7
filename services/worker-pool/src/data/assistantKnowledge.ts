@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AssistantKnowledgeEntry, StoredKnowledgeEntry } from '@stage7-nextgen/shared';
-import { logger } from '@stage7-nextgen/shared';
+import type { AssistantKnowledgeEntry, StoredKnowledgeEntry } from '@stage7/shared';
+import { logger } from '@stage7/shared';
 
 /**
  * Each assistant's authored knowledge lives in a plain text file under

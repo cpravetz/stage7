@@ -1,4 +1,4 @@
-import { NextGenError } from '@stage7-nextgen/shared';
+import { Stage7Error } from '@stage7/shared';
 
 /**
  * Schema property definition with full UI metadata support.
@@ -426,7 +426,7 @@ export class CrossObjectHandoffError extends Error {
  * The caller presents the request to the user; on grant, the tool is
  * integrated automatically and the execution can be retried.
  */
-export class MCPToolDiscoveryRequiredError extends NextGenError {
+export class MCPToolDiscoveryRequiredError extends Stage7Error {
   readonly toolId: string;
   readonly toolName: string;
   readonly capability: string;

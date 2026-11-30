@@ -30,7 +30,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 
 export type ProbeLanguage = 'javascript' | 'typescript' | 'python' | 'shell';
 

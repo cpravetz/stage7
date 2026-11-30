@@ -1,9 +1,9 @@
 import {
-  NextGenError,
+  Stage7Error,
   MAX_BRAIN_SPEND_LIMIT_USD,
   spendLimitsSettings,
-} from '@stage7-nextgen/shared';
-import type { SpendLimitConfig, SpendLimitPeriod, SpendLimitRefusalPayload } from '@stage7-nextgen/shared';
+} from '@stage7/shared';
+import type { SpendLimitConfig, SpendLimitPeriod, SpendLimitRefusalPayload } from '@stage7/shared';
 import { SpendLedgerStore, UserSpendLimitStore } from '../data/spendStores';
 import type { SpendLedger, SpendWindow, UserLimitStore, UserSpendLimitDoc } from '../data/spendStores';
 import { logger } from '../utils/logger';
@@ -59,7 +59,7 @@ export type SpendLimitReachedPayload = SpendLimitRefusalPayload;
  * The typed refusal thrown by the gate and mapped by the completion route to
  * an HTTP 429 whose body is exactly the spec's contract.
  */
-export class SpendLimitReachedError extends NextGenError {
+export class SpendLimitReachedError extends Stage7Error {
   readonly payload: SpendLimitReachedPayload;
 
   constructor(payload: SpendLimitReachedPayload) {
@@ -122,7 +122,7 @@ export class SpendGate {
   /**
    * Checks and reserves budget for one completion. Returns null when the
    * attribution is uncapped; throws SpendLimitReachedError at the cap and a
-   * 503-class NextGenError when the limit or ledger state is unreadable
+   * 503-class Stage7Error when the limit or ledger state is unreadable
    * (fail closed).
    */
   async enforce(attribution: string | undefined, estimateUsd: number): Promise<SpendReservation | null> {
@@ -132,7 +132,7 @@ export class SpendGate {
       limit = await this.limitFor(userId);
     } catch (err) {
       logger.error({ err: err instanceof Error ? err.message : String(err), userId }, 'Spend limit state unreadable; refusing the call (fail closed)');
-      throw new NextGenError('Spending limit state is unavailable; the LLM call was refused', 503, {
+      throw new Stage7Error('Spending limit state is unavailable; the LLM call was refused', 503, {
         code: 'SPEND_LIMIT_STATE_UNAVAILABLE',
         userId,
       });
@@ -145,7 +145,7 @@ export class SpendGate {
       outcome = await this.ledger.reserve(userId, window, limit.limit, estimateUsd);
     } catch (err) {
       logger.error({ err: err instanceof Error ? err.message : String(err), userId }, 'Spend ledger unavailable; refusing the call (fail closed)');
-      throw new NextGenError('Spending ledger is unavailable; the LLM call was refused', 503, {
+      throw new Stage7Error('Spending ledger is unavailable; the LLM call was refused', 503, {
         code: 'SPEND_LEDGER_UNAVAILABLE',
         userId,
       });

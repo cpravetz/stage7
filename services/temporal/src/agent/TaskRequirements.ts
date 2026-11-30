@@ -1,4 +1,4 @@
-import type { Task } from '@stage7-nextgen/shared';
+import type { Task } from '@stage7/shared';
 
 export function applyRuntimeTaskRequirements(task: Task, missionGoal?: string): void {
   const requiredActions = task.requiredActions || [];

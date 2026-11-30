@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 /**
  * Diagnostic only. Reproduces the exact OverviewPanel visibility predicate
- * (frontend-nextgen/src/panels/OverviewPanel.tsx:135-151) for every bound skill.
+ * (frontend/src/panels/OverviewPanel.tsx:135-151) for every bound skill.
  *
  * Renders only when:  inAvailableSkills && hasInputProps && hasUserTrigger
  *   inAvailableSkills <- EntityWorkspace.tsx:110-115 isSkillTool()

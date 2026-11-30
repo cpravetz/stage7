@@ -21,13 +21,13 @@
  */
 
 import { createHash } from 'node:crypto';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import type {
   AssistantHarness,
   HeuristicEntry,
   MCPTool,
   SynthesizedSkillRef,
-} from '@stage7-nextgen/shared';
+} from '@stage7/shared';
 import { assertNoGateOptOutConfig, assertNoManualGate, effectiveGate, gateOf } from './gates';
 import type { ToolManifest } from '../types';
 import type { GovernanceTier } from './types';

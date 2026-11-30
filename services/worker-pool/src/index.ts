@@ -4,7 +4,7 @@ import assistantRoutes from './routes/assistants';
 import { assistantLoader, knowledgeService, persistence } from './utils/sharedInstance';
 import { buildAssistantManifest, hasManifestSelection, getManifestValidationError } from './data/assistantManifest';
 import { toStoredAuthoredEntry } from './data/assistantKnowledge';
-import type { AssistantDefinition } from '@stage7-nextgen/shared';
+import type { AssistantDefinition } from '@stage7/shared';
 import { logger } from './utils/logger';
 import { registerAssistantTools } from './shared/mcp';
 

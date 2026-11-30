@@ -1,4 +1,4 @@
-import { BRAIN_MODEL_SELECTION_RETRY, logger, NextGenError } from '@stage7-nextgen/shared'
+import { BRAIN_MODEL_SELECTION_RETRY, logger, Stage7Error } from '@stage7/shared'
 import { MAX_MODEL_SELECTION_RETRIES } from './constants'
 import { maxTokensForCall } from './policy'
 import { buildSystemPrompt } from './prompt'
@@ -6,10 +6,10 @@ import { NEXT_TURN, type RunContext, type TurnEnd } from './RunContext'
 
 /**
  * Classified Brain failure carried to the HTTP layer. The shared asyncHandler
- * serializes NextGenError through toJson(), so the failureCode the mission
+ * serializes Stage7Error through toJson(), so the failureCode the mission
  * orchestrator adapts on must ride in the response body itself.
  */
-export class ClassifiedBrainError extends NextGenError {
+export class ClassifiedBrainError extends Stage7Error {
   constructor(message: string, readonly failureCode: string) {
     super(message, 500);
   }
@@ -65,6 +65,8 @@ export async function prepareTurn(rc: RunContext): Promise<PreparedTurn> {
     remainingActions: policy.maxActions - state.toolCalls,
     remainingCompletionTokens,
     remainingDelegations: policy.maxDelegations - state.delegations,
+    tainted: state.tainted,
+    taintReasons: state.taintReasons,
   })
   const maxTokens = maxTokensForCall(policy, remainingCompletionTokens)
   await state.save()

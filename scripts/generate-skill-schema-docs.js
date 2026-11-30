@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Generate docs/NEXTGEN_MISSING_SKILLS.md skill-schema appendix.
+// Generate docs/MISSING_MISSING_SKILLS.md skill-schema appendix.
 // Run with: node scripts/generate-skill-schema-docs.js
 // No ts-node dependency required.
 
@@ -12,7 +12,7 @@ const ts = require('typescript');
 
 const ROOT = path.resolve(__dirname, '..');
 const SKILLS_DIR = path.join(ROOT, 'services', 'tool-executor', 'src', 'data', 'skills');
-const DOC_PATH = path.join(ROOT, 'docs', 'NEXTGEN_MISSING_SKILLS.md');
+const DOC_PATH = path.join(ROOT, 'docs', 'MISSING_MISSING_SKILLS.md');
 
 const CATEGORIES = [
   'analytics', 'career', 'content', 'cto', 'education', 'event',

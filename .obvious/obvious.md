@@ -1,6 +1,6 @@
 # obvious.md — stage7 (cpravetz/stage7)
 
-Self-hosted, microservices-based AI agent platform (NextGen architecture). Node.js 20 +
+Self-hosted, microservices-based AI agent platform (Stage7 architecture). Node.js 20 +
 TypeScript npm-workspaces monorepo with a Vite/React frontend, orchestrated by Docker
 Compose in production-style deployments. MongoDB (documents/persistence) and Redis
 (cache/queue) are the required infrastructure services.
@@ -8,7 +8,7 @@ Compose in production-style deployments. MongoDB (documents/persistence) and Red
 ## Stack
 
 - **Runtime:** Node.js 20, TypeScript 5 (strict), CommonJS
-- **Package manager:** npm workspaces (`shared-nextgen`, `services/*`); `frontend-nextgen` has its own lockfile and must be installed separately
+- **Package manager:** npm workspaces (`shared`, `services/*`); `frontend` has its own lockfile and must be installed separately
 - **Infra:** MongoDB 8 (port 27017), Redis (port 6379)
 - **Frontend:** React 18 + Vite 6 (dev server port 8080, proxies `/api/*` to backend services)
 - **Container path:** full stack via `docker-compose.yaml` (12 built services + mongo + redis); interactive setup: `./setup.sh`
@@ -26,7 +26,7 @@ Compose in production-style deployments. MongoDB (documents/persistence) and Red
 | temporal | 4100 | `services/temporal` |
 | artifacts | 4200 | `services/artifacts` |
 | auth | 4300 | `services/auth` |
-| frontend (vite dev) | 8080 | `frontend-nextgen` |
+| frontend (vite dev) | 8080 | `frontend` |
 
 Each service listens on `process.env.PORT` with the port above as its default.
 
@@ -34,19 +34,19 @@ Each service listens on `process.env.PORT` with the port above as its default.
 
 ```bash
 npm ci                                 # install root workspaces
-(cd frontend-nextgen && npm ci)        # frontend deps (separate lockfile)
+(cd frontend && npm ci)        # frontend deps (separate lockfile)
 npm run build                         # dependency-ordered build (shared → artifacts → services)
-npm run lint                           # eslint (tool-executor, worker-pool, shared-nextgen)
+npm run lint                           # eslint (tool-executor, worker-pool, shared)
 npm test                               # jest unit + integration tests (requires bubblewrap — see Local verification)
-cd frontend-nextgen && npm run dev     # vite dev server on :8080
+cd frontend && npm run dev     # vite dev server on :8080
 ```
 
-Per-service builds: `npm run build -w @stage7-nextgen/<name>`. All services emit `dist/index.js`
+Per-service builds: `npm run build -w @stage7/<name>`. All services emit `dist/index.js`
 (each tsconfig sets `rootDir: src` and excludes tests from the build emit; tests type-check under
-ts-jest instead), while `shared-nextgen` emits `dist/src/` (its `main` points there). Plain
+ts-jest instead), while `shared` emits `dist/src/` (its `main` points there). Plain
 `npm run build --workspaces` is NOT dependency-ordered under npm 10 — `agent-runtime` and
 `worker-pool` fail if `artifacts` has no `dist` yet — so use the root `npm run build`, which
-builds `shared-nextgen` and `artifacts` first. Every tsconfig extends the root
+builds `shared` and `artifacts` first. Every tsconfig extends the root
 `tsconfig.base.json`; dockerfiles that copy a service tsconfig also copy `tsconfig.base.json`.
 
 ## Local dev without Docker (verified recipe)
@@ -59,7 +59,7 @@ builds `shared-nextgen` and `artifacts` first. Every tsconfig extends the root
    random hex. No LLM provider key is required to boot; providers degrade gracefully.
 4. Build, then run each service with `.env` sourced (`services` do NOT load dotenv): `set -a; source .env; set +a; node services/<svc>/dist/index.js`.
    Entry points are `dist/index.js` except `agent-runtime` and `auth`, which emit `dist/src/index.js`.
-5. Start the frontend: `cd frontend-nextgen && npm run dev` (proxies `/api/*` to localhost backends).
+5. Start the frontend: `cd frontend && npm run dev` (proxies `/api/*` to localhost backends).
 6. Set writable tool-executor dirs: `TOOL_STORE_DIR` and `PLUGIN_DEPLOY_DIR`.
 
 ## Health checks

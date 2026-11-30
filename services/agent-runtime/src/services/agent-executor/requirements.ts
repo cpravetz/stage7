@@ -1,4 +1,4 @@
-import { BRAIN_OPTIMIZE_FOR_CONTEXT_KEY, BRAIN_ROUTING_SESSION_CONTEXT_KEY, receiptMatchesRequiredAction } from '@stage7-nextgen/shared'
+import { BRAIN_OPTIMIZE_FOR_CONTEXT_KEY, BRAIN_ROUTING_SESSION_CONTEXT_KEY, receiptMatchesRequiredAction } from '@stage7/shared'
 import { CREATE_TOOL_ACTION, DELEGATE_ACTION, LIST_TOOLS_ACTION } from './constants'
 import type { AgentActionOutcome, AgentActionReceipt, RequiredAction } from './types'
 import { asRecord } from './util'

@@ -1,7 +1,7 @@
 {
-  "name": "@stage7-nextgen/vault",
+  "name": "@stage7/vault",
   "version": "1.0.0",
-  "description": "Stage7 NextGen Vault Envelope Encryption",
+  "description": "Stage7 Vault Envelope Encryption",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
@@ -9,7 +9,7 @@
     "lint": "eslint src --ext .ts"
   },
   "dependencies": {
-    "@stage7-nextgen/shared": "*",
+    "@stage7/shared": "*",
     "express": "^4.18.2",
     "mongodb": "^6.21.0",
     "pino": "^8.16.2",

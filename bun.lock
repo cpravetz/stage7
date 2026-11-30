@@ -39,11 +39,11 @@
       },
     },
     "services/agent-runtime": {
-      "name": "@stage7-nextgen/agent-runtime",
+      "name": "@stage7/agent-runtime",
       "version": "1.0.0",
       "dependencies": {
-        "@stage7-nextgen/artifacts": "*",
-        "@stage7-nextgen/shared": "*",
+        "@stage7/artifacts": "*",
+        "@stage7/shared": "*",
         "express": "^4.18.2",
         "jsonwebtoken": "^9.0.2",
         "pino": "^8.16.2",
@@ -65,7 +65,7 @@
       },
     },
     "services/artifacts": {
-      "name": "@stage7-nextgen/artifacts",
+      "name": "@stage7/artifacts",
       "version": "1.0.0",
       "dependencies": {
         "@aws-sdk/client-s3": "^3.366.0",
@@ -89,10 +89,10 @@
       },
     },
     "services/auth": {
-      "name": "@stage7-nextgen/auth",
+      "name": "@stage7/auth",
       "version": "1.0.0",
       "dependencies": {
-        "@stage7-nextgen/shared": "*",
+        "@stage7/shared": "*",
         "bcryptjs": "^2.4.3",
         "express": "^4.18.2",
         "jsonwebtoken": "^9.0.2",
@@ -114,10 +114,10 @@
       },
     },
     "services/brain": {
-      "name": "@stage7-nextgen/brain",
+      "name": "@stage7/brain",
       "version": "1.0.0",
       "dependencies": {
-        "@stage7-nextgen/shared": "*",
+        "@stage7/shared": "*",
         "express": "^4.18.2",
         "ioredis": "^5.4.1",
         "pino": "^8.16.2",
@@ -135,10 +135,10 @@
       },
     },
     "services/gateway": {
-      "name": "@stage7-nextgen/gateway",
+      "name": "@stage7/gateway",
       "version": "1.0.0",
       "dependencies": {
-        "@stage7-nextgen/shared": "*",
+        "@stage7/shared": "*",
         "express": "^4.18.2",
         "express-rate-limit": "^7.5.1",
         "http-proxy": "^1.18.1",
@@ -162,10 +162,10 @@
       },
     },
     "services/temporal": {
-      "name": "@stage7-nextgen/temporal",
+      "name": "@stage7/temporal",
       "version": "1.0.0",
       "dependencies": {
-        "@stage7-nextgen/shared": "*",
+        "@stage7/shared": "*",
         "@temporalio/activity": "^1.8.0",
         "@temporalio/workflow": "^1.8.0",
         "express": "^4.18.2",
@@ -183,10 +183,10 @@
       },
     },
     "services/tool-executor": {
-      "name": "@stage7-nextgen/tool-executor",
+      "name": "@stage7/tool-executor",
       "version": "1.0.0",
       "dependencies": {
-        "@stage7-nextgen/shared": "*",
+        "@stage7/shared": "*",
         "express": "^4.18.2",
         "express-rate-limit": "^8.7.0",
         "ioredis": "^5.3.2",
@@ -212,10 +212,10 @@
       },
     },
     "services/vault": {
-      "name": "@stage7-nextgen/vault",
+      "name": "@stage7/vault",
       "version": "1.0.0",
       "dependencies": {
-        "@stage7-nextgen/shared": "*",
+        "@stage7/shared": "*",
         "express": "^4.18.2",
         "mongodb": "^6.21.0",
         "pino": "^8.16.2",
@@ -234,11 +234,11 @@
       },
     },
     "services/worker-pool": {
-      "name": "@stage7-nextgen/worker-pool",
+      "name": "@stage7/worker-pool",
       "version": "1.0.0",
       "dependencies": {
-        "@stage7-nextgen/artifacts": "*",
-        "@stage7-nextgen/shared": "*",
+        "@stage7/artifacts": "*",
+        "@stage7/shared": "*",
         "express": "^4.18.2",
         "ioredis": "^5.3.2",
         "pino": "^8.16.2",
@@ -254,8 +254,8 @@
         "typescript": "^5.3.3",
       },
     },
-    "shared-nextgen": {
-      "name": "@stage7-nextgen/shared",
+    "shared": {
+      "name": "@stage7/shared",
       "version": "1.0.0",
       "dependencies": {
         "express": "^4.18.2",
@@ -627,25 +627,25 @@
 
     "@smithy/types": ["@smithy/types@4.20.0", "", { "dependencies": { "tslib": "^2.6.2" } }, "sha512-lCA6QG22dPk9ecHbv91jDQZsmtPUjdS1aE2Il6NNPqe7DrYc0dZQi6DhcESk2KYXH2sp5xbAcGdYMZDFnuzA2A=="],
 
-    "@stage7-nextgen/agent-runtime": ["@stage7-nextgen/agent-runtime@workspace:services/agent-runtime"],
+    "@stage7/agent-runtime": ["@stage7/agent-runtime@workspace:services/agent-runtime"],
 
-    "@stage7-nextgen/artifacts": ["@stage7-nextgen/artifacts@workspace:services/artifacts"],
+    "@stage7/artifacts": ["@stage7/artifacts@workspace:services/artifacts"],
 
-    "@stage7-nextgen/auth": ["@stage7-nextgen/auth@workspace:services/auth"],
+    "@stage7/auth": ["@stage7/auth@workspace:services/auth"],
 
-    "@stage7-nextgen/brain": ["@stage7-nextgen/brain@workspace:services/brain"],
+    "@stage7/brain": ["@stage7/brain@workspace:services/brain"],
 
-    "@stage7-nextgen/gateway": ["@stage7-nextgen/gateway@workspace:services/gateway"],
+    "@stage7/gateway": ["@stage7/gateway@workspace:services/gateway"],
 
-    "@stage7-nextgen/shared": ["@stage7-nextgen/shared@workspace:shared-nextgen"],
+    "@stage7/shared": ["@stage7/shared@workspace:shared"],
 
-    "@stage7-nextgen/temporal": ["@stage7-nextgen/temporal@workspace:services/temporal"],
+    "@stage7/temporal": ["@stage7/temporal@workspace:services/temporal"],
 
-    "@stage7-nextgen/tool-executor": ["@stage7-nextgen/tool-executor@workspace:services/tool-executor"],
+    "@stage7/tool-executor": ["@stage7/tool-executor@workspace:services/tool-executor"],
 
-    "@stage7-nextgen/vault": ["@stage7-nextgen/vault@workspace:services/vault"],
+    "@stage7/vault": ["@stage7/vault@workspace:services/vault"],
 
-    "@stage7-nextgen/worker-pool": ["@stage7-nextgen/worker-pool@workspace:services/worker-pool"],
+    "@stage7/worker-pool": ["@stage7/worker-pool@workspace:services/worker-pool"],
 
     "@temporalio/activity": ["@temporalio/activity@1.25.0", "", { "dependencies": { "@temporalio/client": "1.25.0", "@temporalio/common": "1.25.0" }, "peerDependencies": { "long": "^5.3.2", "protobufjs": "^8.7.1" } }, "sha512-IBz6/pqfwlZpZcw2KBFSQa5iu7B9gH6/RUCI/VCqywP9gfj0KVs6rGVAQj1/48oY63eIU5WcAllWdbaRDWY1+A=="],
 
@@ -1919,17 +1919,17 @@
 
     "@istanbuljs/load-nyc-config/js-yaml": ["js-yaml@3.15.2", "", { "dependencies": { "argparse": "^1.0.7", "esprima": "^4.0.0" }, "bin": "bin/js-yaml.js" }, "sha512-6EuL879VkRA+1Cz578mKMiKvjPNEuk6+r1JaFzoSWejZmtf7xWbIyw1e3KkxlkzTIt9Taw6JBhEppG7utc1P+w=="],
 
-    "@stage7-nextgen/artifacts/@types/supertest": ["@types/supertest@7.2.1", "", { "dependencies": { "@types/methods": "^1.1.4", "@types/superagent": "^8.1.0" } }, "sha512-4CbBvoYVLHL7+yhbYrZET0vsvuyXTC05aRe7dNQkwMzm56auceoy6Yu3K50uZmwfHna1os3CMSgM/3QVkUtPTw=="],
+    "@stage7/artifacts/@types/supertest": ["@types/supertest@7.2.1", "", { "dependencies": { "@types/methods": "^1.1.4", "@types/superagent": "^8.1.0" } }, "sha512-4CbBvoYVLHL7+yhbYrZET0vsvuyXTC05aRe7dNQkwMzm56auceoy6Yu3K50uZmwfHna1os3CMSgM/3QVkUtPTw=="],
 
-    "@stage7-nextgen/auth/@types/supertest": ["@types/supertest@7.2.1", "", { "dependencies": { "@types/methods": "^1.1.4", "@types/superagent": "^8.1.0" } }, "sha512-4CbBvoYVLHL7+yhbYrZET0vsvuyXTC05aRe7dNQkwMzm56auceoy6Yu3K50uZmwfHna1os3CMSgM/3QVkUtPTw=="],
+    "@stage7/auth/@types/supertest": ["@types/supertest@7.2.1", "", { "dependencies": { "@types/methods": "^1.1.4", "@types/superagent": "^8.1.0" } }, "sha512-4CbBvoYVLHL7+yhbYrZET0vsvuyXTC05aRe7dNQkwMzm56auceoy6Yu3K50uZmwfHna1os3CMSgM/3QVkUtPTw=="],
 
-    "@stage7-nextgen/gateway/@types/supertest": ["@types/supertest@7.2.1", "", { "dependencies": { "@types/methods": "^1.1.4", "@types/superagent": "^8.1.0" } }, "sha512-4CbBvoYVLHL7+yhbYrZET0vsvuyXTC05aRe7dNQkwMzm56auceoy6Yu3K50uZmwfHna1os3CMSgM/3QVkUtPTw=="],
+    "@stage7/gateway/@types/supertest": ["@types/supertest@7.2.1", "", { "dependencies": { "@types/methods": "^1.1.4", "@types/superagent": "^8.1.0" } }, "sha512-4CbBvoYVLHL7+yhbYrZET0vsvuyXTC05aRe7dNQkwMzm56auceoy6Yu3K50uZmwfHna1os3CMSgM/3QVkUtPTw=="],
 
-    "@stage7-nextgen/shared/express-rate-limit": ["express-rate-limit@8.7.5", "", { "dependencies": { "debug": "^4.4.3", "ip-address": "^10.2.0" }, "peerDependencies": { "express": ">= 4.11" } }, "sha512-wi+v38cx2EqD0JnhE/e74o5tFqKWUOAPFJIgyEiqJ8v2MNpoOAA3kI2hXYOI+YM+HE5yqbdAlVxm2GqOIeYOgA=="],
+    "@stage7/shared/express-rate-limit": ["express-rate-limit@8.7.5", "", { "dependencies": { "debug": "^4.4.3", "ip-address": "^10.2.0" }, "peerDependencies": { "express": ">= 4.11" } }, "sha512-wi+v38cx2EqD0JnhE/e74o5tFqKWUOAPFJIgyEiqJ8v2MNpoOAA3kI2hXYOI+YM+HE5yqbdAlVxm2GqOIeYOgA=="],
 
-    "@stage7-nextgen/tool-executor/express-rate-limit": ["express-rate-limit@8.7.4", "", { "dependencies": { "debug": "^4.4.3", "ip-address": "^10.2.0" }, "peerDependencies": { "express": ">= 4.11" } }, "sha512-LKBXzX700wz3zAGNNmVnjRI5mEbYkLv7UbMI4+9Xa+JPcg2UZh6AgY/2CZh9RrJjFM5ttC/N1lD+KzyFoZITCw=="],
+    "@stage7/tool-executor/express-rate-limit": ["express-rate-limit@8.7.4", "", { "dependencies": { "debug": "^4.4.3", "ip-address": "^10.2.0" }, "peerDependencies": { "express": ">= 4.11" } }, "sha512-LKBXzX700wz3zAGNNmVnjRI5mEbYkLv7UbMI4+9Xa+JPcg2UZh6AgY/2CZh9RrJjFM5ttC/N1lD+KzyFoZITCw=="],
 
-    "@stage7-nextgen/vault/@types/supertest": ["@types/supertest@7.2.1", "", { "dependencies": { "@types/methods": "^1.1.4", "@types/superagent": "^8.1.0" } }, "sha512-4CbBvoYVLHL7+yhbYrZET0vsvuyXTC05aRe7dNQkwMzm56auceoy6Yu3K50uZmwfHna1os3CMSgM/3QVkUtPTw=="],
+    "@stage7/vault/@types/supertest": ["@types/supertest@7.2.1", "", { "dependencies": { "@types/methods": "^1.1.4", "@types/superagent": "^8.1.0" } }, "sha512-4CbBvoYVLHL7+yhbYrZET0vsvuyXTC05aRe7dNQkwMzm56auceoy6Yu3K50uZmwfHna1os3CMSgM/3QVkUtPTw=="],
 
     "@temporalio/common/ms": ["ms@3.0.0-canary.202508261828", "", {}, "sha512-NotsCoUCIUkojWCzQff4ttdCfIPoA1UGZsyQbi7KmqkNRfKCrvga8JJi2PknHymHOuor0cJSn/ylj52Cbt2IrQ=="],
 
@@ -2031,9 +2031,9 @@
 
     "@istanbuljs/load-nyc-config/js-yaml/argparse": ["argparse@1.0.10", "", { "dependencies": { "sprintf-js": "~1.0.2" } }, "sha512-o5Roy6tNG4SL/FOkCAN6RzjiakZS25RLYFrcMttJqbdd8BWrnA+fGz57iN5Pb06pvBGvl5gQ0B48dJlslXvoTg=="],
 
-    "@stage7-nextgen/shared/express-rate-limit/debug": ["debug@4.4.3", "", { "dependencies": { "ms": "^2.1.3" } }, "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA=="],
+    "@stage7/shared/express-rate-limit/debug": ["debug@4.4.3", "", { "dependencies": { "ms": "^2.1.3" } }, "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA=="],
 
-    "@stage7-nextgen/tool-executor/express-rate-limit/debug": ["debug@4.4.3", "", { "dependencies": { "ms": "^2.1.3" } }, "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA=="],
+    "@stage7/tool-executor/express-rate-limit/debug": ["debug@4.4.3", "", { "dependencies": { "ms": "^2.1.3" } }, "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA=="],
 
     "ajv-formats/ajv/json-schema-traverse": ["json-schema-traverse@1.0.0", "", {}, "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug=="],
 

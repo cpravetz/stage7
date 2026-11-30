@@ -12,8 +12,8 @@ import {
   AgentState,
   AgentExecutionCheckpoint,
 } from '../types';
-import { AssistantDefinition, AssistantTemplate, AssistantRuntimeConfig } from '@stage7-nextgen/shared';
-import { logger } from '@stage7-nextgen/shared';
+import { AssistantDefinition, AssistantTemplate, AssistantRuntimeConfig } from '@stage7/shared';
+import { logger } from '@stage7/shared';
 
 export class ArtifactsService {
   private store: MongoStore | null = null;

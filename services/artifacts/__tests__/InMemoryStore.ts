@@ -12,8 +12,8 @@ import {
   AgentState,
   AgentExecutionCheckpoint,
 } from '../src/types';
-import { AssistantDefinition, AssistantTemplate, AssistantRuntimeConfig } from '@stage7-nextgen/shared';
-import { logger } from '@stage7-nextgen/shared';
+import { AssistantDefinition, AssistantTemplate, AssistantRuntimeConfig } from '@stage7/shared';
+import { logger } from '@stage7/shared';
 import { createHash } from 'node:crypto';
 import { preserveCompletedMissionTaskResults } from '../src/services/missionPlanPersistence';
 

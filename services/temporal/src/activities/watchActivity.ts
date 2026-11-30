@@ -1,4 +1,5 @@
-import { logger, httpRequest, interServiceTimeoutMs, llmCallTimeoutMs } from '@stage7-nextgen/shared'
+import { logger, httpRequest, interServiceTimeoutMs, llmCallTimeoutMs } from '@stage7/shared'
+import { createHash } from 'node:crypto'
 
 /** Where watch run records are stored. */
 export const WATCH_RESULTS_COLLECTION = 'watch-results'
@@ -10,6 +11,22 @@ export const DEFAULT_WATCH_SKILL = 'career-job-discovery'
 const DEFAULT_WATCH_ASSISTANT = 'watch-runner'
 
 const artifactsUrl = (): string => process.env.ARTIFACTS_URL || ''
+
+export function stableWatchFingerprint(value: unknown): string {
+  const canonical = (candidate: unknown): unknown => {
+    if (Array.isArray(candidate)) return candidate.map(canonical)
+    if (candidate && typeof candidate === 'object') {
+      return Object.keys(candidate as Record<string, unknown>)
+        .sort()
+        .reduce<Record<string, unknown>>((out, key) => {
+          out[key] = canonical((candidate as Record<string, unknown>)[key])
+          return out
+        }, {})
+    }
+    return candidate
+  }
+  return createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex')
+}
 
 /** Throws when a call did not produce a 2xx, so a silent 500 cannot be mistaken for success. */
 async function requireOk(res: Response, what: string): Promise<void> {
@@ -109,6 +126,29 @@ export async function runWatchActivity(input: { watchId: string }) {
   const watch = await readWatch(watchId)
   if (!watch) throw new Error(`Watch ${watchId} not found`)
 
+  // Cheap precheck: a caller can publish a current source fingerprint without
+  // invoking the watch skill. It only skips work; it never replaces the skill
+  // when no precheck fingerprint is present.
+  if (
+    watch.precheckEnabled === true
+    && typeof watch.precheckFingerprint === 'string'
+    && typeof watch.lastObservedFingerprint === 'string'
+    && watch.precheckFingerprint === watch.lastObservedFingerprint
+  ) {
+    const runAt = new Date().toISOString()
+    logger.info({ watchId, fingerprint: watch.precheckFingerprint }, 'Watch precheck unchanged; skill not invoked')
+    return {
+      success: true,
+      runId: `watch-precheck-${watchId}-${watch.precheckFingerprint}`,
+      skill: typeof watch.skill === 'string' ? watch.skill : DEFAULT_WATCH_SKILL,
+      runAt,
+      persisted: false,
+      lastRunRecorded: false,
+      skipped: true,
+      fingerprint: watch.precheckFingerprint,
+    }
+  }
+
   const { skill, assistantId, explicit } = resolveSkill(watch)
   if (!explicit) {
     logger.warn(
@@ -198,6 +238,9 @@ export async function runWatchActivity(input: { watchId: string }) {
           lastRunOk: toolError === null,
           // Persist the reason too; `lastRunOk: false` on its own is not actionable.
           lastRunError: toolError,
+          lastObservedFingerprint: typeof watch.precheckFingerprint === 'string'
+            ? watch.precheckFingerprint
+            : stableWatchFingerprint(execResult),
         },
       }),
       timeoutMs: interServiceTimeoutMs(),

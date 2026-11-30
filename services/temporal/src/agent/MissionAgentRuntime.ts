@@ -1,4 +1,4 @@
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import {
   BRAIN_MODEL_SELECTION_EXHAUSTED,
   BRAIN_MODEL_SELECTION_RETRY,
@@ -17,8 +17,8 @@ import {
   sanitizeAgentMessage,
   sanitizeAgentMessageList,
   isAgentConversationPayload,
-} from '@stage7-nextgen/shared';
-import { Plan, Phase, Task } from '@stage7-nextgen/shared';
+} from '@stage7/shared';
+import { Plan, Phase, Task } from '@stage7/shared';
 import { z } from 'zod';
 import { randomBytes } from 'crypto';
 import { BrainClient, BrainValidationError } from '../brain/BrainClient';
@@ -347,6 +347,18 @@ export interface TaskExecutionResult {
   provider?: string;
   requestId?: string;
   reasoning?: string;
+  runMetrics?: {
+    startedAtMs: number;
+    completedAtMs?: number;
+    wallMs?: number;
+    brainCalls: number;
+    toolCalls: number;
+    delegations: number;
+    retries: number;
+    pauses: number;
+    stalledTurns: number;
+    uncertainEffects: number;
+  };
 }
 
 export interface PromptTaskRequest {
@@ -891,7 +903,7 @@ export class MissionAgentRuntime {
         satisfied: false,
         gaps: review.gaps as string[],
         followUpTask: {
-          title: textOr('title', `Resolve phase gap: ${gapText.slice(0, 100)}`),
+          title: textOr('title', 'Address the remaining phase requirement'),
           description: textOr('description', `Address the unmet phase outcome: ${gapText}`),
           agentRole: textOr('agentRole', 'mission-executor'),
           systemPrompt: textOr(
@@ -1320,6 +1332,7 @@ export class MissionAgentRuntime {
       requiresExternalAction: task.requiresExternalAction === true,
       context: {
         ...(missionGoal ? { missionGoal, taskObjective: `${task.title}\n${task.description}` } : {}),
+        missionOwned: true,
         [BRAIN_ROUTING_SESSION_CONTEXT_KEY]: `${this.missionId}:task:${phase.id}:${task.id}`,
         [BRAIN_OPTIMIZE_FOR_CONTEXT_KEY]: resolveTaskOptimizeFor(task),
         ...(continuation?.pendingInteraction.question
@@ -1535,6 +1548,7 @@ export class MissionAgentRuntime {
       provider,
       requestId,
       reasoning,
+      ...(result?.runMetrics ? { runMetrics: result.runMetrics } : {}),
     };
   }
 

@@ -6,12 +6,12 @@ import messagingRoutes from './routes/messaging';
 import workersRoutes from './routes/workers';
 import { gatewayRegistry, gatewayProxy, setWsGateway } from './utils/sharedInstances';
 import { ServiceDefinition } from './utils/serviceRegistry';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { WebSocketGateway } from './services/WebSocketGateway';
 
 const app: express.Application = express();
 
-const NEXTGEN_SERVICES: ServiceDefinition[] = [
+const MISSING_SERVICES: ServiceDefinition[] = [
   { id: 'brain', name: 'Brain / LLM Layer', baseUrl: 'http://brain:3100', healthPath: '/api/brain/health' },
   { id: 'workers', name: 'Worker Pool', baseUrl: 'http://worker-pool:3200', healthPath: '/api/workers/health' },
   { id: 'agent-runtime', name: 'Agent Runtime', baseUrl: 'http://agent-runtime:3400', healthPath: '/api/agent-runtime/health' },
@@ -22,10 +22,10 @@ const NEXTGEN_SERVICES: ServiceDefinition[] = [
   { id: 'auth', name: 'Auth', baseUrl: 'http://auth:4300', healthPath: '/api/auth/health' },
 ];
 
-NEXTGEN_SERVICES.forEach((svc) => {
+MISSING_SERVICES.forEach((svc) => {
   gatewayRegistry.register(svc);
   gatewayProxy.registerProxy(svc.id, svc.baseUrl);
-  logger.info({ serviceId: svc.id, baseUrl: svc.baseUrl }, 'Registered NextGen service');
+  logger.info({ serviceId: svc.id, baseUrl: svc.baseUrl }, 'Registered Stage7 service');
 });
 
 app.use('/api/gateway', express.json({ limit: '50mb' }), gatewayRoutes);

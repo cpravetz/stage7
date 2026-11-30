@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { AssistantExecutor } from '../services/AssistantExecutor';
-import { AssistantDefinition, asyncHandler, NextGenError, StoredKnowledgeEntry, AssistantKnowledgeScope, AssistantKnowledgeOrigin, logger, httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared';
+import { AssistantDefinition, asyncHandler, Stage7Error, StoredKnowledgeEntry, AssistantKnowledgeScope, AssistantKnowledgeOrigin, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import { assistantLoader as loader, assistantExecutor as executor, knowledgeService } from '../utils/sharedInstance';
 import { registerAssistantTools } from '../shared/mcp';
 
@@ -20,7 +20,7 @@ async function validateAssistantTools(tools: any[] | undefined) {
           const schema = t.inputSchema as Record<string, unknown> | undefined;
           const props = schema?.properties as Record<string, unknown> | undefined;
           if (desc.startsWith('Run ') && props && Object.keys(props).length === 0) {
-            throw NextGenError.badRequest(`Orphaned tool binding '${name}' resolves to no registered tool and has no real definition`);
+            throw Stage7Error.badRequest(`Orphaned tool binding '${name}' resolves to no registered tool and has no real definition`);
           }
         }
         // inline/custom tool with real definition — allow
@@ -32,11 +32,11 @@ async function validateAssistantTools(tools: any[] | undefined) {
       const tool = await res.json();
       // If tool is registered but not a skill, disallow binding it as a skill/assistant-bound item
       if (!(tool as any).isSkill) {
-        throw NextGenError.badRequest(`Cannot bind general tool '${name}' as a skill to an assistant`);
+        throw Stage7Error.badRequest(`Cannot bind general tool '${name}' as a skill to an assistant`);
       }
     } catch (err) {
-      if (err instanceof NextGenError) throw err;
-      throw NextGenError.badRequest(`Tool validation failed for '${name}': ${err instanceof Error ? err.message : String(err)}`);
+      if (err instanceof Stage7Error) throw err;
+      throw Stage7Error.badRequest(`Tool validation failed for '${name}': ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 }
@@ -64,7 +64,7 @@ const router: Router = Router();
 router.post('/assistants', asyncHandler(async (req, res) => {
   const definition = req.body as AssistantDefinition;
   if (!definition || !definition.id) {
-    throw NextGenError.badRequest('Missing assistant definition');
+    throw Stage7Error.badRequest('Missing assistant definition');
   }
   if (!definition.tenantId) {
     definition.tenantId = 'tenant-1';
@@ -116,7 +116,7 @@ router.get('/assistants', asyncHandler(async (req, res) => {
 router.get('/assistants/:id', asyncHandler(async (req, res) => {
   const assistant = loader.get(req.params.id as string);
   if (!assistant) {
-    throw NextGenError.notFound('Assistant not found');
+    throw Stage7Error.notFound('Assistant not found');
   }
   const runtime = loader.getRuntime(req.params.id as string);
   res.json({ assistant, runtime });
@@ -129,7 +129,7 @@ router.get('/assistants/:id', asyncHandler(async (req, res) => {
 router.get('/assistants/:id/knowledge', asyncHandler(async (req, res) => {
   const assistant = loader.get(req.params.id as string);
   if (!assistant) {
-    throw NextGenError.notFound('Assistant not found');
+    throw Stage7Error.notFound('Assistant not found');
   }
   const knowledge = await knowledgeService.listForAssistant(req.params.id as string);
   res.json({ assistantId: assistant.id, knowledge });
@@ -152,11 +152,11 @@ router.get('/knowledge', asyncHandler(async (_req, res) => {
 router.post('/knowledge', asyncHandler(async (req, res) => {
   const body = req.body as Partial<StoredKnowledgeEntry>;
   if (!body.id || !body.title || !body.content) {
-    throw NextGenError.badRequest('id, title and content are required');
+    throw Stage7Error.badRequest('id, title and content are required');
   }
   const scope: AssistantKnowledgeScope = body.scope === 'assistant' ? 'assistant' : 'shared';
   if (scope === 'assistant' && !body.assistantId) {
-    throw NextGenError.badRequest("assistantId is required when scope is 'assistant'");
+    throw Stage7Error.badRequest("assistantId is required when scope is 'assistant'");
   }
   const origin: AssistantKnowledgeOrigin = body.origin === 'authored' ? 'authored' : 'acquired';
 
@@ -177,7 +177,7 @@ router.post('/knowledge', asyncHandler(async (req, res) => {
 router.delete('/knowledge/:id', asyncHandler(async (req, res) => {
   const removed = await knowledgeService.remove(req.params.id as string);
   if (!removed) {
-    throw NextGenError.notFound('Knowledge entry not found');
+    throw Stage7Error.notFound('Knowledge entry not found');
   }
   res.status(204).send();
 }));
@@ -191,7 +191,7 @@ router.put('/assistants/:id', asyncHandler(async (req, res) => {
 
   const updated = await loader.update(req.params.id as string, updates);
   if (!updated) {
-    throw NextGenError.notFound('Assistant not found');
+    throw Stage7Error.notFound('Assistant not found');
   }
   // Knowledge edited through the configuration UI must reach the store, which
   // is what the executor reads at execution time. Persisting it on the
@@ -213,7 +213,7 @@ router.put('/assistants/:id', asyncHandler(async (req, res) => {
 router.delete('/assistants/:id', asyncHandler(async (req, res) => {
   const existed = await loader.unregister(req.params.id as string);
   if (!existed) {
-    throw NextGenError.notFound('Assistant not found');
+    throw Stage7Error.notFound('Assistant not found');
   }
   res.status(204).send();
 }));
@@ -221,7 +221,7 @@ router.delete('/assistants/:id', asyncHandler(async (req, res) => {
 router.post('/assistants/:id/runtime', asyncHandler(async (req, res) => {
   const assistant = loader.get(req.params.id as string);
   if (!assistant) {
-    throw NextGenError.notFound('Assistant not found');
+    throw Stage7Error.notFound('Assistant not found');
   }
   const runtime = await loader.configureRuntime(req.params.id as string, req.body);
   res.json(runtime);
@@ -230,11 +230,11 @@ router.post('/assistants/:id/runtime', asyncHandler(async (req, res) => {
 router.post('/assistants/:id/execute', asyncHandler(async (req, res) => {
   const definition = loader.get(req.params.id as string);
   if (!definition) {
-    throw NextGenError.notFound('Assistant not found');
+    throw Stage7Error.notFound('Assistant not found');
   }
   const { prompt, context } = req.body as { prompt?: string; context?: Record<string, unknown> };
   if (!prompt) {
-    throw NextGenError.badRequest('Missing prompt');
+    throw Stage7Error.badRequest('Missing prompt');
   }
   const result = context
     ? await executor.execute(definition, prompt, context)
@@ -252,7 +252,7 @@ router.post('/assistants/:id/execute', asyncHandler(async (req, res) => {
 router.post('/assistants/:id/tools/execute', asyncHandler(async (req, res) => {
   const { name, arguments: args, workspaceId } = req.body as { name?: string; arguments: Record<string, unknown>; workspaceId?: string };
   if (!name) {
-    throw NextGenError.badRequest('Missing tool name');
+    throw Stage7Error.badRequest('Missing tool name');
   }
   const result = await executor.executeToolCall({ name, arguments: args }, req.params.id as string, workspaceId);
   if (result.spendRefusal) {

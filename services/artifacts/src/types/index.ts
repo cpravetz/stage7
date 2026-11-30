@@ -127,7 +127,7 @@ export interface AgentActionReceipt {
 export interface AgentExecutionCheckpoint {
   agentId: string;
   taskId: string;
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   tokensUsed: number;
   toolCalls: number;
@@ -141,4 +141,29 @@ export interface AgentExecutionCheckpoint {
   finalOutput?: string;
   incompleteReason?: string;
   lastRequestId?: string;
+  tainted?: boolean;
+  taintReasons?: string[];
+  effectLedger?: Array<{
+    effectId: string;
+    actionKey: string;
+    executionId: string;
+    toolId: string;
+    canonicalArgs: Record<string, unknown>;
+    status: 'claimed' | 'completed' | 'uncertain' | 'approval_pending';
+    outcomeKnown?: boolean;
+    updatedAt: string;
+  }>;
+  pendingActionRequest?: { tool: string; args: Record<string, unknown>; effectId: string };
+  runMetrics?: {
+    startedAtMs: number;
+    completedAtMs?: number;
+    wallMs?: number;
+    brainCalls: number;
+    toolCalls: number;
+    delegations: number;
+    retries: number;
+    pauses: number;
+    stalledTurns: number;
+    uncertainEffects: number;
+  };
 }

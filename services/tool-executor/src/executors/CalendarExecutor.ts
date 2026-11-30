@@ -1,4 +1,4 @@
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { ToolCredentials, CredentialProvider } from '../services/CredentialProvider';
 import fs from 'fs';
 import path from 'path';
@@ -78,7 +78,7 @@ export interface CalendarResult {
 const CRLF = '\r\n';
 const MAX_OCTETS = 75;
 const DEFAULT_CALENDAR_FILE = 'default.ics';
-const PRODID = '-//Stage7 NextGen//CalendarExecutor//EN';
+const PRODID = '-//stage7//CalendarExecutor//EN';
 
 class CalendarError extends Error {}
 

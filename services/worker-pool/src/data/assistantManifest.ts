@@ -1,4 +1,4 @@
-import { AssistantDefinition } from '@stage7-nextgen/shared';
+import { AssistantDefinition } from '@stage7/shared';
 import { loadAssistantCatalog } from './assistantCatalog';
 
 export interface AssistantManifest {

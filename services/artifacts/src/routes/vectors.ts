@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import { artifactsService as service } from '../services/ArtifactsService';
 import { MAX_VECTOR_DIM } from '../services/MongoStore';
-import { asyncHandler, NextGenError } from '@stage7-nextgen/shared';
+import { asyncHandler, Stage7Error } from '@stage7/shared';
 import { z } from 'zod';
 
 const router: Router = Router();
 router.use(asyncHandler(async (_req, _res, next) => {
   await service.ready();
   if (!service.isPersistenceAvailable()) {
-    throw new NextGenError('Artifacts persistence is unavailable; refusing volatile storage', 503);
+    throw new Stage7Error('Artifacts persistence is unavailable; refusing volatile storage', 503);
   }
   next();
 }));
@@ -54,7 +54,7 @@ router.post('/search', asyncHandler(async (req, res) => {
 router.get('/:id', asyncHandler(async (req, res) => {
   const vector = await service.getVector(req.params.id as string);
   if (!vector) {
-    throw NextGenError.notFound('Vector not found');
+    throw Stage7Error.notFound('Vector not found');
   }
   res.json(vector);
 }));
@@ -63,7 +63,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
 router.delete('/:id', asyncHandler(async (req, res) => {
   const existed = await service.deleteVector(req.params.id as string);
   if (!existed) {
-    throw NextGenError.notFound('Vector not found');
+    throw Stage7Error.notFound('Vector not found');
   }
   res.status(204).send();
 }));

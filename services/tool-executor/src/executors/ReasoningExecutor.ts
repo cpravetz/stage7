@@ -1,7 +1,7 @@
 import { Tool } from '../types';
 import logger from '../utils/logger';
 import { SpendLimitReachedError } from '../utils/errors';
-import { httpRequest, llmCallTimeoutMs, interServiceTimeoutMs, parseSpendLimitRefusalPayload } from '@stage7-nextgen/shared';
+import { httpRequest, llmCallTimeoutMs, interServiceTimeoutMs, parseSpendLimitRefusalPayload } from '@stage7/shared';
 import { extractJsonObject } from '../adk/resilience';
 
 /** Parses a response body as JSON; anything unparseable is not a refusal. */

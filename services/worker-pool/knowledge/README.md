@@ -110,7 +110,7 @@ source of truth for authored knowledge. Acquired knowledge is not affected.
   given at execution time: its own entries plus all shared entries.
 - `GET /api/workers/knowledge` — the full store.
 
-The Canvas page (`frontend-nextgen/src/pages/Canvas.tsx`) reads these endpoints.
+The Canvas page (`frontend/src/pages/Canvas.tsx`) reads these endpoints.
 Its edges are derived from real shared tool bindings between assistants, not
 generated.
 

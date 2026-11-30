@@ -1,4 +1,4 @@
-import { StoredKnowledgeEntry, logger } from '@stage7-nextgen/shared';
+import { StoredKnowledgeEntry, logger } from '@stage7/shared';
 
 /**
  * Default knowledge injection budget in characters (~6k tokens at ~4 chars

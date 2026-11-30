@@ -14,8 +14,8 @@ import {
   AgentState,
   AgentExecutionCheckpoint,
 } from '../types';
-import { AssistantDefinition, AssistantTemplate, AssistantRuntimeConfig, MongoBaseStore, stripMongoId, ConnectMongoOptions } from '@stage7-nextgen/shared';
-import { logger } from '@stage7-nextgen/shared';
+import { AssistantDefinition, AssistantTemplate, AssistantRuntimeConfig, MongoBaseStore, stripMongoId, ConnectMongoOptions } from '@stage7/shared';
+import { logger } from '@stage7/shared';
 import { preserveCompletedMissionTaskResults } from './missionPlanPersistence';
 
 // Bounded so an unreachable Mongo fails in seconds rather than the driver's

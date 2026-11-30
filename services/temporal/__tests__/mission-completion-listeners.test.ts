@@ -1,6 +1,6 @@
 import { MissionCompletedListener } from '../src/listeners/MissionCompletedListener';
 import { MissionStageCompletedListener } from '../src/listeners/MissionStageCompletedListener';
-import type { Plan } from '@stage7-nextgen/shared';
+import type { Plan } from '@stage7/shared';
 import type { WorkflowInput } from '../src/types/workflow';
 
 const input: WorkflowInput = {

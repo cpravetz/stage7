@@ -1,4 +1,4 @@
-import { MissionArtifact, MissionArtifactSchema, type Task, AgentTask, logger, sanitizeAgentMessage } from '@stage7-nextgen/shared';
+import { MissionArtifact, MissionArtifactSchema, type Task, AgentTask, logger, sanitizeAgentMessage } from '@stage7/shared';
 import type { TaskExecutionResult } from './TaskExecutionResult';
 
 const ASK_USER_MARKER = '__ASK_USER__:';
@@ -400,7 +400,7 @@ export function withActionReceiptArtifactLenient(
 
 /** Parse a terminal AgentTask update into a TaskExecutionResult (lenient path). */
 export function parseAgentTaskResult(task: AgentTask, ctx: ParsedTaskResultContext): TaskExecutionResult {
-  const result = task.result as { output?: unknown; incompleteReason?: unknown; artifacts?: unknown; actionReceipts?: unknown; tokensUsed?: unknown; model?: unknown; provider?: unknown; requestId?: unknown; reasoning?: unknown } | null;
+  const result = task.result as { output?: unknown; incompleteReason?: unknown; artifacts?: unknown; actionReceipts?: unknown; tokensUsed?: unknown; model?: unknown; provider?: unknown; requestId?: unknown; reasoning?: unknown; runMetrics?: TaskExecutionResult['runMetrics'] } | null;
   const output = String(result?.output || JSON.stringify(result || {}));
   const input = task.input && typeof task.input === 'object' && !Array.isArray(task.input)
     ? task.input as Record<string, unknown>
@@ -447,5 +447,6 @@ export function parseAgentTaskResult(task: AgentTask, ctx: ParsedTaskResultConte
     provider: provider == null ? undefined : String(provider),
     requestId: requestId == null ? undefined : String(requestId),
     reasoning,
+    ...(result?.runMetrics ? { runMetrics: result.runMetrics } : {}),
   };
 }

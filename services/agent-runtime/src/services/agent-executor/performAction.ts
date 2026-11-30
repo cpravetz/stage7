@@ -52,6 +52,15 @@ export async function performAction(rc: RunContext, turn: ActionTurn): Promise<T
 
   state.toolCalls++
   if (action.tool === DELEGATE_ACTION) state.delegations++
+  const executionId = `${context.missionId}:${definition.id}:${fingerprint.actionKey}`
+  const effectAction = { ...action, executionId }
+  state.claimEffect({
+    effectId: fingerprint.actionKey,
+    actionKey: fingerprint.actionKey,
+    executionId,
+    toolId: action.tool,
+    canonicalArgs: action.args,
+  })
   await state.save(fingerprint.signature)
 
   const previousConfigurationFailure = state.configurationFailures.get(action.tool)
@@ -61,12 +70,39 @@ export async function performAction(rc: RunContext, turn: ActionTurn): Promise<T
       outcome: 'failure' as const,
       content: `Tool '${action.tool}' was already blocked by missing configuration: ${previousConfigurationFailure}. Do not retry it or invent credentials; use another capability or report the blocker.`,
     }
-    : await deps.actions.execute(action, tools, definition, context, toolPolicy, reply.completion.requestId)
+    : await deps.actions.execute(effectAction, tools, definition, context, toolPolicy, reply.completion.requestId)
+  if (result.outcomeKnown === false) {
+    state.settleEffect(fingerprint.actionKey, 'uncertain', false)
+    state.markTainted(`Uncertain tool outcome for '${action.tool}'`)
+  } else if (isHandoffToUser(result)) {
+    state.settleEffect(fingerprint.actionKey, 'approval_pending')
+  } else {
+    state.settleEffect(fingerprint.actionKey, 'completed', result.outcomeKnown)
+  }
   state.actionReceipts.push(receiptFromResult(action.tool, result, fingerprint.actionKey, {
+    effectId: fingerprint.actionKey,
+    executionId: result.executionId || executionId,
+    effectStatus: result.outcomeKnown === false
+      ? 'uncertain'
+      : isHandoffToUser(result)
+        ? 'approval_pending'
+        : 'completed',
+    canonicalArgs: action.args,
     ...(state.fallbackToolIds.has(action.tool) ? { fallbackForToolId: state.fallbackToolIds.get(action.tool) } : {}),
   }))
+  if (action.tool !== DELEGATE_ACTION && action.tool !== '__list_tools') {
+    state.markTainted(`External or tool-produced content from '${action.tool}'`)
+  }
 
   if (isHandoffToUser(result)) {
+    if (result.outcome === 'permission_required') {
+      state.pendingActionRequest = {
+        tool: action.tool,
+        args: action.args,
+        effectId: fingerprint.actionKey,
+      }
+    }
+    state.runMetrics.pauses++
     await state.save()
     return returnWith(state.result(result.content, { reasoning: reply.reasoning }))
   }

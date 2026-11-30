@@ -1,6 +1,6 @@
 import {
   Plan,
-} from '@stage7-nextgen/shared'
+} from '@stage7/shared'
 import {
   generateValidPlan,
   PlannerCompletionRequest,

@@ -1,5 +1,10 @@
-import { BRAIN_OPTIMIZE_FOR_CONTEXT_KEY, BRAIN_ROUTING_SESSION_CONTEXT_KEY } from '@stage7-nextgen/shared'
-import { parseTaskSpec } from '../services/agent-executor/requirements'
+import { BRAIN_OPTIMIZE_FOR_CONTEXT_KEY, BRAIN_ROUTING_SESSION_CONTEXT_KEY } from '@stage7/shared'
+import {
+  hasExternalActionReceipt,
+  missingExpectedArtifactSections,
+  missingRequiredActions,
+  parseTaskSpec,
+} from '../services/agent-executor/requirements'
 
 function taskInput(context: Record<string, unknown>) {
   return { prompt: 'Do the work.', context };
@@ -13,6 +18,26 @@ describe('parseTaskSpec optimizeFor lift', () => {
     }));
     expect(spec.routingSessionId).toBe('mission-1:task:phase-1:task-1');
     expect(spec.optimizeFor).toBe('cost');
+  });
+
+  describe('postcondition evidence', () => {
+    it('rejects a claimed external action without a successful receipt', () => {
+      const missing = missingRequiredActions(
+        [{ toolId: 'send_email', outcome: 'success' }],
+        [{ toolId: 'send_email', isError: true, outcome: 'failure', content: 'send failed' }],
+      )
+      expect(missing).toEqual([{ toolId: 'send_email', outcome: 'success' }])
+    })
+
+    it('does not infer external completion from tool discovery or a claim', () => {
+      expect(hasExternalActionReceipt([
+        { toolId: '__list_tools', isError: false, outcome: 'success', content: 'send_email found' },
+      ])).toBe(false)
+    })
+
+    it('requires real expected artifact sections', () => {
+      expect(missingExpectedArtifactSections('I created it', ['report.txt', 'summary.json'])).toEqual(['report.txt', 'summary.json'])
+    })
   });
 
   it('accepts every router union value', () => {

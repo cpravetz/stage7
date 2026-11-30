@@ -1,6 +1,6 @@
-import { NextGenError, SpendLimitRefusalPayload } from '@stage7-nextgen/shared';
+import { Stage7Error, SpendLimitRefusalPayload } from '@stage7/shared';
 
-export class ToolNotFoundError extends NextGenError {
+export class ToolNotFoundError extends Stage7Error {
   constructor(id: string) {
     super(`Tool not found: ${id}`, 404)
     this.name = 'ToolNotFoundError'
@@ -37,7 +37,7 @@ export class PluginGenerationError extends Error {
   }
 }
 
-export class ValidationError extends NextGenError {
+export class ValidationError extends Stage7Error {
   constructor(message: string) {
     super(message, 400)
     this.name = 'ValidationError'

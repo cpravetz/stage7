@@ -14,7 +14,7 @@ This report compares every skill in the design document (`assistants_design_0922
 
 **Verification method.** The tables below were generated from `assistantRegistries` and the per-assistant skill arrays via `ts-node`, not from grepping source files. Where the report and the code disagree, the code is authoritative and the disagreement is recorded.
 
-**Test status at time of writing:** `npx jest` in `services/tool-executor` reports **4 failing suites / 9 failing tests** (2025 passing). These failures are *caused by the remediation itself* and are detailed in [Regressions introduced](#regressions-introduced-by-this-remediation). They are not pre-existing.
+**Current test status (2026-11-30):** `npm test --workspace=@stage7/tool-executor -- --runInBand` passes **86 suites / 3004 tests** with 0 failures. The **4 suites / 9 tests** red state recorded in this report below was historical and has been fully remediated.
 
 ---
 
@@ -1023,7 +1023,7 @@ This addendum is **additive**. It records work completed after [Remediation Pass
 |-------|---------------|--------|
 | Skill service deadline | `timeoutMs: 60000` | `career-interview-compensation-battlecard-creator.ts:138` |
 | Child kill | `SIGKILL` at exactly `timeoutMs` | `CodeExecutor.ts:247-259` |
-| Client deadline | nginx default `proxy_read_timeout` = **60s** | `frontend-nextgen/nginx.conf:8-12` — `location /api` sets **no** timeout |
+| Client deadline | nginx default `proxy_read_timeout` = **60s** | `frontend/nginx.conf:8-12` — `location /api` sets **no** timeout |
 
 **The service deadline exactly equalled the client deadline.** The 500 could therefore never escape the 60s window, which is why the failure was 100% consistent rather than intermittent. An intermittent failure would have implied a race; a deterministic one implied arithmetic. This distinction is what pointed at the timeout values rather than at the network.
 
@@ -1139,7 +1139,7 @@ This surfaced as an intermittent failure of `career-skills.test.ts › Pipeline 
 
 ### E.1 OPEN — nginx proxy timeouts not changed (infra)
 
-**Reported, NOT changed.** Add to `location /api` in `frontend-nextgen/nginx.conf`:
+**Reported, NOT changed.** Add to `location /api` in `frontend/nginx.conf`:
 
 ```nginx
 proxy_read_timeout 75s;

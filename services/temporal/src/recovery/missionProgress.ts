@@ -1,4 +1,4 @@
-import { Plan } from '@stage7-nextgen/shared';
+import { Plan } from '@stage7/shared';
 import { MissionActivityCheckpoint } from '../types/workflow';
 
 export interface MissionResumeProgress {

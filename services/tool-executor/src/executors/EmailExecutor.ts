@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { ToolCredentials } from '../services/CredentialProvider';
 
 export interface EmailOptions {

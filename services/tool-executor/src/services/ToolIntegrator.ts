@@ -20,7 +20,7 @@
  * with the Tool Executor.
  */
 
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { randomUUID } from 'crypto';
 import { Tool, SchemaRecord } from '../types';
 import { toolGrantStore } from './ToolGrantStore';

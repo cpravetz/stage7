@@ -10,6 +10,109 @@ stage7 is a modern, self-hosted agent platform built on a clean microservices ar
 
 The system is composed of independent Node.js services that communicate via REST and WebSocket, with Temporal.io providing durable mission execution and Redis providing caching and task queuing.
 
+## Project status
+
+This repository is an implementation and examples workspace, not a claim of a completed commercial
+product. The bundled ADK assistants are **examples and reference implementations** for skill,
+workflow, tool, trigger, and memory design. They are useful for cloning, running, exploring, and
+adapting, but every catalog entry should not be assumed to have the same external integrations,
+reliability guarantees, or production readiness.
+
+The repository contains open product decisions and skills that are not yet shippable. See
+[the trigger decision register](./docs/decision-required-skill-triggers.md) and
+[the comprehensive audit](./docs/Comprehensive%20Audit%20Report%20-%20Design%20Doc%20v7.md).
+Before relying on a particular assistant, verify its skills, connectors, credentials, and tests.
+
+### Stage7 and legacy code
+
+`services/`, `shared/`, and `frontend/` are the active Stage7 implementation and
+workspace layout. `docs/archive/` contains historical design material, and "legacy" terminology in
+individual modules refers to compatibility paths or older import conventions. This is a mixed
+repository rather than a packaged migration where every legacy surface has already been removed.
+Use the active Stage7 paths above when developing or deploying.
+
+### Tenancy and organizations
+
+Authentication types include `tenantId` and `orgId`, and selected stores and service routes use
+tenant context. This is an implementation in progress, not a documented multi-tenant security
+boundary. Operators should not treat Stage7 as a verified SaaS tenancy product until isolation has
+been tested for every API, store, worker, artifact, secret, and UI surface. The supported local
+sample is a single-operator deployment.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser[React frontend] --> Gateway[Unified API gateway]
+    Gateway --> Auth[Authentication]
+    Gateway --> Runtime[Agent runtime]
+    Gateway --> Temporal[Temporal missions]
+    Gateway --> Brain[LLM routing]
+    Gateway --> Tools[Tool executor]
+    Runtime --> Worker[Worker pool]
+    Temporal --> Worker
+    Worker --> Tools
+    Tools --> MCP[MCP servers and external APIs]
+    Brain --> LLM[Cloud or local LLM provider]
+    Runtime --> Mongo[(MongoDB)]
+    Worker --> Redis[(Redis)]
+    Temporal --> Artifacts[(Artifacts)]
+```
+
+## 🚀 Quick Start
+
+The easiest way to set up and launch Stage7 is using the interactive `setup.sh` script. It checks prerequisites, creates `.env`, builds the Docker images, and starts the full stack.
+
+### Prerequisites
+
+- Docker Engine or Docker Desktop
+- Docker Compose V2
+- An LLM API key, or a reachable Ollama/OpenWebUI-compatible endpoint
+
+### Launch
+
+```bash
+git clone https://github.com/cpravetz/stage7.git
+cd stage7
+cp .env.example .env
+# Set at least one LLM provider or local Ollama/OpenWebUI endpoint in .env.
+./setup.sh
+```
+
+After cloning, `setup.sh` is the one-command build and launch path. It creates secrets, asks which
+assistants to deploy, rebuilds the stack, and waits for health checks. It can also select assistants
+directly:
+
+```bash
+./setup.sh --assistants=cto,hr
+```
+
+After startup:
+
+1. Open `http://localhost:8080`.
+2. Register an account in the frontend.
+3. Start a simple mission.
+4. Inspect service health, mission progress, tools, and agent activity in the UI.
+
+For manual builds, environment variables, and day-to-day rebuild commands, see the [Docker Build & Deployment Guide](./DOCKER_BUILD_GUIDE.md).
+
+### Using Ollama
+
+Set `OLLAMA_API_BASE` and, if required, `OLLAMA_API_KEY` in `.env`. The full Compose stack can use a self-hosted LLM provider; no cloud billing is required when all configured services use local providers.
+
+## License
+
+Stage7 is licensed under the **GNU General Public License v3.0**. See [LICENSE](./LICENSE).
+The license is published both in the repository and in GitHub's repository metadata.
+
+## Verification
+
+The tool-executor unit suite is currently green: **86 suites and 3004 tests pass**. Run the same focused suite locally with:
+
+```bash
+npm test --workspace=@stage7/tool-executor -- --runInBand
+```
+
 ## Key Components
 
 ### Core Agentic Services (Primary)
@@ -61,10 +164,10 @@ The platform requires the following infrastructure services:
 For generated-skill review guidance, batch API details, recurring mission requirements, and entity-memory behavior, see the [User Guide](./docs/USER_GUIDE.md) and [Tool & Skill Development Guide](./docs/ADK/TOOL-DEVELOPMENT.md).
 
 ### Advanced AI Capabilities
-- **Self-modifying**: The system can create new plugins for itself using AI
-- **Reflective**: Analyzes runtime errors and develops code improvements to address issues
+- **Skill and Tool Compilation**: The tool-executor can compile declarative assistant skills into registered tools and JSON schemas through the ADK
+- **Runtime Error Handling**: The platform can classify failures and expose recovery or remediation paths
 - **Self-optimizing**: Uses context to route LLM conversations to the best available LLM for processing
-- **Mission Planning**: ACCOMPLISH plugin creates comprehensive plans for complex goals
+- **Mission Planning**: Temporal missions use durable plans, checkpoints, and crash-tolerant workflow execution
 - **Agent Awareness & Specialization**: The system utilizes a sophisticated framework of agent roles to ensure tasks are handled by the most appropriate specialist.
   - **Dynamic Role Assignment**: For each step in a mission plan, the system assigns one of the following roles to the executing agent:
     - **Coordinator**: Orchestrates activities, manages task allocation, and breaks down complex goals.
@@ -79,44 +182,17 @@ For generated-skill review guidance, batch API details, recurring mission requir
 
 ### Scalable Architecture
 - **Microservices Design**: Independent components that can be scaled as needed
-- **Container Support**: Docker-based plugin execution with full isolation
+- **Container Support**: Docker-based service deployment and container-backed tool execution
 - **Service Discovery**: Automatic service registration and discovery
 - **Load Balancing**: Distribute workload across multiple service instances
 
 ### Security & Reliability
 - **Authentication**: RS256 asymmetric key authentication for service-to-service communication
-- **Plugin Sandboxing**: Secure execution environment for plugins
+- **Tool Sandboxing**: Isolated execution controls for generated code and container-backed tools
 - **Error Handling**: Comprehensive error analysis and recovery mechanisms
 - **Resource Management**: Container resource allocation and monitoring
 
-## Getting Started
-
-### Quick Start (Recommended)
-
-The easiest way to set up and launch Stage7 is using the interactive `setup.sh` script. This script automates prerequisite checks, environment setup, Docker image builds, and service launches.
-
-1.  **Clone the repository:**
-    ```bash
-    git clone https://github.com/cpravetz/stage7.git
-    cd stage7
-    ```
-
-2.  **Run the setup script:**
-    ```bash
-    ./setup.sh
-    ```
-    The script will guide you through:
-    *   Verifying Docker and Docker Compose V2 installation.
-    *   Creating your `.env` file from `.env.example`.
-    *   Selecting which assistants to deploy (all of them, or a list of IDs).
-    *   Building all necessary Docker images.
-    *   Starting the full stack and waiting for it to come up.
-
-    The script tears the stack down before rebuilding, so expect a full rebuild
-    on every run. For day-to-day work on a single service, use
-    `./buildone.sh <service>` instead.
-
-### Manual Setup & Launch
+## Manual Setup & Launch
 
 For advanced users, you can find detailed instructions for manual Docker builds, service-by-service rebuilds, assistant selection, and configuring environment variables directly in the [Docker Build & Deployment Guide](./DOCKER_BUILD_GUIDE.md). Each service reads only a subset of the environment; [env.summary](./env.summary) lists what each one reads and which variables have no effect.
 
@@ -165,22 +241,25 @@ Common issues and solutions:
 
 ### Project Structure
 
- - `services/`: NextGen service components (gateway, worker-pool, brain, temporal, vault, artifacts, auth, agent-runtime, tool-executor)
-- `shared-nextgen/`: NextGen shared utilities and types
-- `frontend-nextgen/`: React + Vite frontend application
-- `docs/`: Documentation including the NextGen rebuild proposal
+ - `services/`: Stage7 service components (gateway, worker-pool, brain, temporal, vault, artifacts, auth, agent-runtime, tool-executor)
+- `shared/`: Stage7 shared utilities and types
+- `frontend/`: React + Vite frontend application
+- `docs/`: Documentation including the Stage7 rebuild proposal
 - `docker-compose.yaml`: Docker Compose file for running the system
 
 ### Adding a New Service
 
 1. Create a new directory under `services/`
 2. Implement the service with `src/`, `__tests__/`, `package.json`, `tsconfig.json`, and `dockerfile`
-3. Use `@stage7-nextgen/shared` for shared utilities (not legacy shared packages)
+3. Use `@stage7/shared` for shared utilities (not legacy shared packages)
 4. Add the service to the Docker Compose file
 5. Register the service with the Unified API Gateway for service discovery
 6. Update `.env.example` with any new environment variables
 
 ## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup, test commands, Docker workflows,
+pull request requirements, and issue reporting.
 
 ### Code Style Guidelines
 

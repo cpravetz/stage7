@@ -1,10 +1,10 @@
-Stage7 NextGen — User Guide
+stage7 — User Guide
 ===========================
 
 Overview
 --------
 
-Stage7 NextGen provides an entity-centric workspace where persistent Assistants and mission-scoped Agents collaborate with people on live artifacts (documents, code, tickets, etc.). Assistants are user-managed domain collaborators; Agents are temporary executors created for a mission. This guide explains the user-facing concepts, quickstart steps, and common troubleshooting for everyday usage.
+stage7 provides an entity-centric workspace where persistent Assistants and mission-scoped Agents collaborate with people on live artifacts (documents, code, tickets, etc.). Assistants are user-managed domain collaborators; Agents are temporary executors created for a mission. This guide explains the user-facing concepts, quickstart steps, and common troubleshooting for everyday usage.
 
 Key Concepts
 ------------
@@ -124,7 +124,7 @@ curl http://localhost:3200/api/workers/health
 Further Reading & Links
 -----------------------
 
-- Architecture proposal: docs/STAGE7_NEXTGEN_REBUILD_PROPOSAL.md
+- Architecture proposal: docs/STAGE7_MISSING_REBUILD_PROPOSAL.md
 - Deployment guidance: docs/DEPLOYMENT.md
 - ADK developer docs: docs/ADK/ADK_DEVELOPER_GUIDE.md and docs/ADK/README.md
 
@@ -142,10 +142,10 @@ Troubleshooting & Support
 - If an agent fails or a mission stalls, open the mission timeline and view its persisted plan, task results, events, and Agent checkpoints.
 - The service on port 4100 is Stage7's mission API and in-process workflow runner, not a health-only shim. It runs missions in the existing service and uses Artifacts plus Agent Runtime persistence for checkpoints and recovery; no external Temporal Server or additional worker container is used. The runner resumes at persisted task boundaries; an interrupted task without a completed receipt fails closed rather than replaying a possibly completed side effect. This recovery path has code-level tests but still needs a controlled live restart test. Do not restart the service handling active missions without coordinating with mission owners.
 - For auth/secret issues, contact the admin owning the project's Vault configuration.
-- If the UI shows a legacy "assistant startup" flow, refresh and confirm your environment is running NextGen services (Temporal, Gateway, Worker Pool).
+- If the UI shows a legacy "assistant startup" flow, refresh and confirm your environment is running Stage7 services (Temporal, Gateway, Worker Pool).
 
 Further Reading
 ---------------
 
-- Architecture and rationale: docs/STAGE7_NEXTGEN_REBUILD_PROPOSAL.md
+- Architecture and rationale: docs/STAGE7_MISSING_REBUILD_PROPOSAL.md
 - Developer ADK & tools: docs/ADK/ADK_DEVELOPER_GUIDE.md

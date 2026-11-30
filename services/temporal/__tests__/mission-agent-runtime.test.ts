@@ -5,8 +5,8 @@ import {
   BRAIN_OPTIMIZE_FOR_CONTEXT_KEY,
   BRAIN_ROUTING_SESSION_CONTEXT_KEY,
   DEFAULT_AGENT_EXECUTION_POLICY,
-} from '@stage7-nextgen/shared'
-import { Plan, Phase, Task } from '@stage7-nextgen/shared'
+} from '@stage7/shared'
+import { Plan, Phase, Task } from '@stage7/shared'
 import { createCompletedTaskSummary } from '../src/types/workflow'
 import { BrainClient } from '../src/brain/BrainClient'
 

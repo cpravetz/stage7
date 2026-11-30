@@ -6,18 +6,18 @@ WORKDIR /usr/src/app
 
 COPY package*.json ./
 COPY tsconfig.base.json ./
-COPY shared-nextgen/package*.json ./shared-nextgen/
+COPY shared/package*.json ./shared/
 COPY services/tool-executor/package*.json ./services/tool-executor/
 COPY services/tool-executor/tsconfig.json ./services/tool-executor/
-COPY shared-nextgen/tsconfig.json ./shared-nextgen/
+COPY shared/tsconfig.json ./shared/
 
 RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts
 
-COPY shared-nextgen/src ./shared-nextgen/src/
+COPY shared/src ./shared/src/
 COPY services/tool-executor/src ./services/tool-executor/src/
 COPY tools ./tools/
 
-RUN cd shared-nextgen && npx tsc
+RUN cd shared && npx tsc
 RUN cd services/tool-executor && rm -rf dist && npx tsc
 
 WORKDIR /usr/src/app/services/tool-executor

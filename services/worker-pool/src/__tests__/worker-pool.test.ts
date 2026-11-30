@@ -1,5 +1,5 @@
 import { WorkerPool } from '../pool/WorkerPool';
-import { NextGenError } from '@stage7-nextgen/shared';
+import { Stage7Error } from '@stage7/shared';
 import { TaskQueue } from '../queue/TaskQueue';
 
 jest.mock('../queue/TaskQueue');
@@ -104,15 +104,15 @@ describe('TaskQueue', () => {
   });
 });
 
-describe('NextGenError', () => {
+describe('Stage7Error', () => {
   it('should create error with status code', () => {
-    const err = NextGenError.badRequest('Invalid input');
+    const err = Stage7Error.badRequest('Invalid input');
     expect(err.statusCode).toBe(400);
     expect(err.message).toBe('Invalid input');
   });
 
   it('should serialize to JSON', () => {
-    const err = new NextGenError('Worker pool is full', 429);
+    const err = new Stage7Error('Worker pool is full', 429);
     expect(err.toJson()).toEqual({
       success: false,
       error: 'Worker pool is full',

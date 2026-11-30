@@ -31,6 +31,9 @@ export interface AgentExecutionContext {
   delegate?: (request: AgentDelegateRequest) => Promise<unknown>
   resumeCheckpoint?: AgentExecutionCheckpoint
   saveCheckpoint?: (checkpoint: AgentExecutionCheckpoint) => Promise<void>
+  /** Context inherited from external/untrusted sources; retries tighten approval. */
+  tainted?: boolean
+  taintReasons?: string[]
 }
 
 export type AgentActionOutcome = 'success' | 'failure' | 'denied' | 'question_asked' | 'permission_required'
@@ -47,6 +50,9 @@ export interface AgentActionReceipt {
   outcomeKnown?: boolean
   binding?: Record<string, unknown>
   reconciliation?: Record<string, unknown>
+  effectId?: string
+  effectStatus?: 'claimed' | 'completed' | 'uncertain' | 'approval_pending'
+  canonicalArgs?: Record<string, unknown>
   fallbackForToolId?: string
   resolvedToolId?: string
   [key: string]: unknown
@@ -58,7 +64,7 @@ export interface ChatMessage {
 }
 
 export interface AgentExecutionCheckpoint {
-  version: 1 | 2
+  version: 1 | 2 | 3
   history: ChatMessage[]
   tokensUsed: number
   toolCalls: number
@@ -72,6 +78,35 @@ export interface AgentExecutionCheckpoint {
   finalOutput?: string
   incompleteReason?: string
   lastRequestId?: string
+  tainted?: boolean
+  taintReasons?: string[]
+  effectLedger?: EffectLedgerEntry[]
+  pendingActionRequest?: { tool: string; args: Record<string, unknown>; effectId: string }
+  runMetrics?: AgentRunMetrics
+}
+
+export interface EffectLedgerEntry {
+  effectId: string
+  actionKey: string
+  executionId: string
+  toolId: string
+  canonicalArgs: Record<string, unknown>
+  status: 'claimed' | 'completed' | 'uncertain' | 'approval_pending'
+  outcomeKnown?: boolean
+  updatedAt: string
+}
+
+export interface AgentRunMetrics {
+  startedAtMs: number
+  completedAtMs?: number
+  wallMs?: number
+  brainCalls: number
+  toolCalls: number
+  delegations: number
+  retries: number
+  pauses: number
+  stalledTurns: number
+  uncertainEffects: number
 }
 
 export interface AgentExecutionResult {
@@ -84,6 +119,9 @@ export interface AgentExecutionResult {
   actionReceipts: AgentActionReceipt[]
   requestId?: string
   reasoning?: string
+  tainted?: boolean
+  taintReasons?: string[]
+  runMetrics?: AgentRunMetrics
 }
 
 // ---------------------------------------------------------------------------

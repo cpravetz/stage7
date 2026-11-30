@@ -1,4 +1,4 @@
-import type { AssistantHarness } from '@stage7-nextgen/shared';
+import type { AssistantHarness } from '@stage7/shared';
 import {
   HarnessLoop,
   decideHarnessGate,

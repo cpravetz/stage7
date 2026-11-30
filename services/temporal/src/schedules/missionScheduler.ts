@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { logger, httpRequest } from '@stage7-nextgen/shared';
+import { logger, httpRequest } from '@stage7/shared';
 import type { MissionClient } from '../client/MissionClient';
 import type { WorkflowInput } from '../types/workflow';
 import {

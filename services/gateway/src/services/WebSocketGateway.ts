@@ -1,5 +1,5 @@
 import { Server as WebSocketServer, WebSocket } from 'ws';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 
 interface ClientInfo {
   clientId: string;

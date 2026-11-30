@@ -2,10 +2,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
-import type { SkillCategory, TrajectoryAgentRole } from '@stage7-nextgen/shared';
+import type { SkillCategory, TrajectoryAgentRole } from '@stage7/shared';
 import { MissionToSkillCompiler } from '../adk/compilers/mission-skill-compiler';
 import { toolRegistry } from '../utils/sharedInstance';
-import { asyncHandler } from '@stage7-nextgen/shared';
+import { asyncHandler } from '@stage7/shared';
 
 const roles: TrajectoryAgentRole[] = [
   'Coordinator',

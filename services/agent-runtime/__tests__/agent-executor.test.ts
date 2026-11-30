@@ -4,13 +4,15 @@ import { AgentExecutor, AgentExecutionCheckpoint as ExecutorCheckpoint } from '.
 import { AgentRuntime } from '../src/services/AgentRuntime'
 import { PersistentAgentRuntime } from '../src/services/PersistentAgentRuntime'
 import { compactCheckpointForStorage } from '../src/services/agent-executor/checkpoint'
-import { ArtifactsService } from '@stage7-nextgen/artifacts'
-import { AgentExecutionCheckpoint as ArtifactsCheckpoint } from '@stage7-nextgen/artifacts'
+import { ArtifactsService } from '@stage7/artifacts'
+import { AgentExecutionCheckpoint as ArtifactsCheckpoint } from '@stage7/artifacts'
 import {
   BRAIN_MODEL_SELECTION_RETRY,
   BRAIN_ROUTING_SESSION_CONTEXT_KEY,
   receiptMatchesRequiredAction,
-} from '@stage7-nextgen/shared'
+} from '@stage7/shared'
+import { fingerprintAction } from '../src/services/agent-executor/fingerprint'
+import { parseAgentExecutionCheckpoint } from '../src/services/agent-executor/checkpoint'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return {
@@ -46,6 +48,50 @@ function task(taskId = 'mission-1:phase-1:task-1'): Omit<AgentTask, 'agentId' | 
 
 describe('AgentExecutor', () => {
   jest.setTimeout(60_000)
+  it('detects semantically repeated actions while preserving exact effect identities', () => {
+    const first = fingerprintAction({ tool: 'send_email', args: { recipient: 'a@example.com', subject: 'Hello' } })
+    const second = fingerprintAction({ tool: 'send_email', args: { recipient: 'b@example.com', subject: 'Again' } })
+    const exactRepeat = fingerprintAction({ tool: 'send_email', args: { recipient: 'a@example.com', subject: 'Hello' } })
+
+    expect(first.actionKey).toBe(exactRepeat.actionKey)
+    expect(first.actionKey).not.toBe(second.actionKey)
+    expect(first.semanticSignature).toBe(second.semanticSignature)
+  })
+
+  it('restores version 3 checkpoints with canonical pending effects and taint metadata', () => {
+    const checkpoint = parseAgentExecutionCheckpoint({
+      version: 3,
+      history: [{ role: 'user', content: 'Complete the task' }],
+      tokensUsed: 1,
+      toolCalls: 1,
+      brainCalls: 1,
+      completionTokensReserved: 1,
+      delegations: 0,
+      lastAction: '',
+      repeatedActionCount: 0,
+      tainted: true,
+      taintReasons: ['Uncertain tool outcome'],
+      pendingActionRequest: {
+        tool: 'send_email',
+        args: { recipient: 'a@example.com', subject: 'Hello' },
+        effectId: 'b'.repeat(64),
+      },
+      effectLedger: [{
+        effectId: 'b'.repeat(64),
+        actionKey: 'b'.repeat(64),
+        executionId: 'mission-1:mission-agent:b'.repeat(1),
+        toolId: 'send_email',
+        canonicalArgs: { recipient: 'a@example.com', subject: 'Hello' },
+        status: 'approval_pending',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+      }],
+    })
+
+    expect(checkpoint?.version).toBe(3)
+    expect(checkpoint?.tainted).toBe(true)
+    expect(checkpoint?.pendingActionRequest?.tool).toBe('send_email')
+    expect(checkpoint?.effectLedger?.[0]?.status).toBe('approval_pending')
+  })
   it('discards oversized transient receipt data while preserving action binding', () => {
     const checkpoint: ExecutorCheckpoint = {
       version: 2, history: [{ role: 'user', content: 'Send a message' }],

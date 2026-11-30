@@ -65,7 +65,7 @@ function Press-Any-Key-To-Continue {
 Write-Host "🚀 Stage7 Setup and Launch Script 🚀"
 Write-Host ""
 Write-Host "Profile Structure:"
-Write-Host "  - NextGen services are the default and always run"
+Write-Host "  - Stage7 services are the default and always run"
 Write-Host "  - All services are managed via Docker Compose"
 Write-Host "  - Assistant selection: STAGE7_ASSISTANTS controls which assistants load"
 Write-Host "  - Use -Assistants to select one, many, or custom assistants"
@@ -149,6 +149,18 @@ if ($adminSecret -eq "") {
     Write-Host "ADMIN_SECRET set in .env"
 } else {
     Write-Host "ADMIN_SECRET already set or has a value in .env. Skipping generation."
+}
+
+# JWT_SECRET authenticates all user sessions. Generate it once and preserve it
+# across rebuilds; changing it invalidates every existing browser session.
+$jwtSecret = Get-Env-Value -FilePath $ENV_FILE -Key "JWT_SECRET"
+if ($jwtSecret -eq "") {
+    Write-Host "Generating JWT_SECRET..."
+    $GENERATED_JWT_SECRET = Generate-Secret
+    Set-Env-Value -FilePath $ENV_FILE -Key "JWT_SECRET" -Value $GENERATED_JWT_SECRET
+    Write-Host "JWT_SECRET set in .env"
+} else {
+    Write-Host "JWT_SECRET already set or has a value in .env. Skipping generation."
 }
 
 Write-Host ".env file setup complete. ✅"

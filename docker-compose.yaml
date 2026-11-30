@@ -175,7 +175,7 @@ services:
     image: stage7-frontend
     build:
       context: .
-      dockerfile: frontend-nextgen/dockerfile
+      dockerfile: frontend/dockerfile
     ports:
       - "8080:8080"
     depends_on:
