@@ -1,4 +1,4 @@
-import { ArtifactsService } from '@stage7-nextgen/artifacts';
+import { ArtifactsService } from '@stage7/artifacts';
 import { AgentExecutor, AgentExecutionResult } from '../../services/agent-runtime/src/services/AgentExecutor';
 import { PersistentAgentRuntime } from '../../services/agent-runtime/src/services/PersistentAgentRuntime';
 import { AgentDefinition } from '../../services/agent-runtime/src/types';

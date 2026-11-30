@@ -1,5 +1,5 @@
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { promises as fs } from 'fs';
 import path from 'path';
 

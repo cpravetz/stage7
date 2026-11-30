@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { NextGenError } from '../src/errors';
+import { Stage7Error } from '../src/errors';
 import { asyncHandler } from '../src/middleware/asyncHandler';
 
 function request(overrides: Partial<Request> = {}): Request {
@@ -30,10 +30,10 @@ function response() {
 }
 
 describe('asyncHandler', () => {
-  it('reports a known NextGenError with its own status code', async () => {
+  it('reports a known Stage7Error with its own status code', async () => {
     const res = response();
     const handler = asyncHandler(async () => {
-      throw NextGenError.notFound('Mission not found');
+      throw Stage7Error.notFound('Mission not found');
     });
 
     handler(request(), res, jest.fn() as NextFunction);
@@ -56,7 +56,7 @@ describe('asyncHandler', () => {
     expect((res.body as { error: string }).error).toContain("reading 'id'");
   });
 
-  it('honours an HTTP status carried by a non-NextGenError', async () => {
+  it('honours an HTTP status carried by a non-Stage7Error', async () => {
     const res = response();
     const handler = asyncHandler(async () => {
       throw Object.assign(new Error('Upstream service error'), { statusCode: 502 });

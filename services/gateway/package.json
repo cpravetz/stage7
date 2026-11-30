@@ -1,7 +1,7 @@
 {
-  "name": "@stage7-nextgen/gateway",
+  "name": "@stage7/gateway",
   "version": "1.0.0",
-  "description": "Stage7 NextGen Unified API Gateway",
+  "description": "Stage7 Unified API Gateway",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
@@ -9,7 +9,7 @@
     "lint": "eslint src --ext .ts"
   },
   "dependencies": {
-    "@stage7-nextgen/shared": "*",
+    "@stage7/shared": "*",
     "express": "^4.18.2",
     "express-rate-limit": "^7.5.1",
     "http-proxy": "^1.18.1",

@@ -1,4 +1,4 @@
-import { logger, httpRequest, interServiceTimeoutMs, llmCallTimeoutMs } from '@stage7-nextgen/shared'
+import { logger, httpRequest, interServiceTimeoutMs, llmCallTimeoutMs } from '@stage7/shared'
 import { createHash } from 'node:crypto'
 
 /** Where watch run records are stored. */

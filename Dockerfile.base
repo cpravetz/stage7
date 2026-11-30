@@ -21,7 +21,7 @@ COPY services/vault/package.json ./services/vault/
 COPY services/artifacts/package.json ./services/artifacts/
 COPY services/agent-runtime/package.json ./services/agent-runtime/
 COPY services/tool-executor/package.json ./services/tool-executor/
-COPY frontend-nextgen/package.json ./frontend-nextgen/
+COPY frontend/package.json ./frontend/
 
 # Install all dependencies with legacy peer deps to resolve MUI version conflicts
 RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps
@@ -35,7 +35,7 @@ COPY services/vault/ ./services/vault/
 COPY services/artifacts/ ./services/artifacts/
 COPY services/agent-runtime/ ./services/agent-runtime/
 COPY services/tool-executor/ ./services/tool-executor/
-COPY frontend-nextgen/ ./frontend-nextgen/
+COPY frontend/ ./frontend/
 
 # Build shared workspaces
 RUN npm run build --workspace=services/brain
@@ -46,4 +46,4 @@ RUN npm run build --workspace=services/vault
 RUN npm run build --workspace=services/artifacts
 RUN npm run build --workspace=services/agent-runtime
 RUN npm run build --workspace=services/tool-executor
-RUN npm run build --workspace=frontend-nextgen
+RUN npm run build --workspace=frontend

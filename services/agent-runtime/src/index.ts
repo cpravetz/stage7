@@ -1,7 +1,7 @@
 import express from 'express'
 import agentsRouter from './routes/agents'
 import { runtime } from './utils/sharedInstance'
-import { healthRouter } from '@stage7-nextgen/shared'
+import { healthRouter } from '@stage7/shared'
 
 const app: express.Express = express()
 

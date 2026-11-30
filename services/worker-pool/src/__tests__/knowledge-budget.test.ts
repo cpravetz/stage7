@@ -9,8 +9,8 @@ import {
   rankKnowledgeEntries,
   selectLessons,
 } from '../services/knowledgeBudget';
-import { StoredKnowledgeEntry } from '@stage7-nextgen/shared';
-import { logger } from '@stage7-nextgen/shared';
+import { StoredKnowledgeEntry } from '@stage7/shared';
+import { logger } from '@stage7/shared';
 
 function entry(overrides: Partial<StoredKnowledgeEntry>): StoredKnowledgeEntry {
   return {

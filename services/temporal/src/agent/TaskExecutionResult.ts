@@ -1,4 +1,4 @@
-import { MissionArtifact, Task } from '@stage7-nextgen/shared';
+import { MissionArtifact, Task } from '@stage7/shared';
 import type { MissionPendingInteraction } from '../types/workflow';
 
 export interface TaskExecutionResult {

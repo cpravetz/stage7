@@ -223,7 +223,7 @@ only its container:
 On Windows, `buildone.bat` takes the same arguments.
 
 A full `docker compose build` is required after a change to a shared workspace dependency, such as
-`package.json`, `shared-nextgen/`, or `services/*/package.json`, because those changes invalidate
+`package.json`, `shared/`, or `services/*/package.json`, because those changes invalidate
 the install layer in every image.
 
 ## 7. Persistent data

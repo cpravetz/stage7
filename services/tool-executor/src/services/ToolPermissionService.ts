@@ -9,7 +9,7 @@
  * high-impact actions (§4.4).
  */
 
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import path from 'path';

@@ -1,1 +1,1 @@
-export { logger } from '@stage7-nextgen/shared';
+export { logger } from '@stage7/shared';

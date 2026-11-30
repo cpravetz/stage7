@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { httpRequest } from '@stage7-nextgen/shared';
+import { httpRequest } from '@stage7/shared';
 
 export interface EntityMemoryInput {
   tenantId: string;

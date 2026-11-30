@@ -1,6 +1,6 @@
 # stage7 codebase map
 
-Depth-2 overview. All buildable packages are npm workspaces except `frontend-nextgen`.
+Depth-2 overview. All buildable packages are npm workspaces except `frontend`.
 
 | Path | What it is | Notable contents |
 |---|---|---|
@@ -13,8 +13,8 @@ Depth-2 overview. All buildable packages are npm workspaces except `frontend-nex
 | `services/vault/` | AES-256-GCM secret storage (Mongo-backed), `vault://` credential resolution | `src/routes/`, `src/services/SecretStore` |
 | `services/artifacts/` | Document/mission persistence over Mongo; durable workspace artifacts | `src/routes/` (documents, missions, brainPersistence) |
 | `services/auth/` | RS256 JWT auth, RBAC, user + service-account stores; seeds default admin | `src/routes/auth.ts`, `src/services/` (TokenService, RBACService) |
-| `shared-nextgen/` | Shared TS library: logger, errors, types, assistant contracts | `src/`, `__tests__/` |
-| `frontend-nextgen/` | React 18 + Vite SPA (dashboard, assistants, missions, brain metrics, vault, artifacts, tools) | `src/`, `dockerfile` (nginx-served build), own `package-lock.json` |
+| `shared/` | Shared TS library: logger, errors, types, assistant contracts | `src/`, `__tests__/` |
+| `frontend/` | React 18 + Vite SPA (dashboard, assistants, missions, brain metrics, vault, artifacts, tools) | `src/`, `dockerfile` (nginx-served build), own `package-lock.json` |
 | `tests/` | Root jest integration suites (e2e mission flow, agent acceptance, collaboration) | `integration/` |
 | `scripts/` | Repo tooling: skill schema docs, policy/registry audits, plugin signing, key management | `*.js`, `*.ts` |
 | `docs/` | Guides: ADK docs, user/deployment guides, design history | `ADK/`, `ACTIVE_REFERENCE/`, `archive/` |

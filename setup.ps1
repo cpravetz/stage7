@@ -65,7 +65,7 @@ function Press-Any-Key-To-Continue {
 Write-Host "🚀 Stage7 Setup and Launch Script 🚀"
 Write-Host ""
 Write-Host "Profile Structure:"
-Write-Host "  - NextGen services are the default and always run"
+Write-Host "  - Stage7 services are the default and always run"
 Write-Host "  - All services are managed via Docker Compose"
 Write-Host "  - Assistant selection: STAGE7_ASSISTANTS controls which assistants load"
 Write-Host "  - Use -Assistants to select one, many, or custom assistants"

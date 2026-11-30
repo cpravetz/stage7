@@ -3,7 +3,7 @@ import { runWatchActivity } from '../activities/watchActivity';
 import { fetchWatchActivity } from '../activities/watchActivity';
 import { runMissionDirect } from '../activities/missionActivity';
 import { runWatchLoop } from '../workflows/watchLoop';
-import { logger, Plan, PlanSchema, sanitizeAgentMessage, httpRequest, interServiceTimeoutMs, llmCallTimeoutMs, HeuristicEntry, getBrainUrl } from '@stage7-nextgen/shared';
+import { logger, Plan, PlanSchema, sanitizeAgentMessage, httpRequest, interServiceTimeoutMs, llmCallTimeoutMs, HeuristicEntry, getBrainUrl } from '@stage7/shared';
 import { MissionActivityCheckpoint, MissionPendingInteraction, WorkflowInput, WorkflowResult } from '../types/workflow';
 import { getMissionResumeProgress } from '../recovery/missionProgress';
 import { MissionTerminationRequestedError } from '../types/missionControl';

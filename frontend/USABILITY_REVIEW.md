@@ -1,6 +1,6 @@
 # Frontend Usability Remediation Plan
 
-> A review of all pages and components under `frontend-nextgen/src/` to identify jargon, mis-formatted fields, unnecessary inputs, confusing/redundant items, overly long tables, mis-labeled buttons, raw JSON display, and other usability issues.
+> A review of all pages and components under `frontend/src/` to identify jargon, mis-formatted fields, unnecessary inputs, confusing/redundant items, overly long tables, mis-labeled buttons, raw JSON display, and other usability issues.
 >
 > **Severity key:** 🔴 High — confusing or blocks task. 🟠 Medium — degrades UX or inconsistent. 🟢 Low — polish / minor friction.
 

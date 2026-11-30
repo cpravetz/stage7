@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { extractReceiptBinding, logger } from '@stage7-nextgen/shared'
+import { extractReceiptBinding, logger } from '@stage7/shared'
 import type { AgentDefinition } from '../../types'
 import type { BrainClient } from './BrainClient'
 import { ASK_USER_MARKER } from './constants'

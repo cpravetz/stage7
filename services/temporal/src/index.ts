@@ -2,7 +2,7 @@ import express from 'express';
 import missionRoutes, { missionClient } from './routes/missions';
 import { startWatchScheduler } from './scheduler';
 import { startMissionScheduler } from './schedules/missionScheduler';
-import { healthRouter, logger } from '@stage7-nextgen/shared';
+import { healthRouter, logger } from '@stage7/shared';
 
 export { MissionClient } from './client/MissionClient';
 export { TemporalClient } from './client/TemporalClient';

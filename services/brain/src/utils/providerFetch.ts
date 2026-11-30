@@ -1,4 +1,4 @@
-import { httpRequest } from '@stage7-nextgen/shared';
+import { httpRequest } from '@stage7/shared';
 
 const DEFAULT_PROVIDER_TIMEOUT_MS = 300000;
 

@@ -317,7 +317,7 @@ Solution: Verify Gateway WebSocket is active at `ws://localhost:3000/ws`. Check 
 
 ### Authentication
 
-The NextGen Auth service (port 4300) handles all authentication:
+The Stage7 Auth service (port 4300) handles all authentication:
 
 - **User Auth**: JWT tokens via `POST /api/auth/login`
 - **Service Auth**: API key + serviceId via `POST /api/auth/service/auth`
@@ -403,8 +403,8 @@ The Auth service includes RBAC:
 
 ### Architecture & Reference
 
-- [../v2/v2-architecture-overview.md](../v2/v2-architecture-overview.md) - ⚠️ Superseded V2 architecture (replaced by NextGen)
-- [../STAGE7_NEXTGEN_REBUILD_PROPOSAL.md](../STAGE7_NEXTGEN_REBUILD_PROPOSAL.md) - Current NextGen architectural blueprint
+- [../v2/v2-architecture-overview.md](../v2/v2-architecture-overview.md) - ⚠️ Superseded V2 architecture (replaced by Stage7)
+- [../STAGE7_MISSING_REBUILD_PROPOSAL.md](../STAGE7_MISSING_REBUILD_PROPOSAL.md) - Current Stage7 architectural blueprint
 - [../ACTIVE_REFERENCE/Step Architecture.md](../ACTIVE_REFERENCE/Step%20Architecture.md) - Step lifecycle
 - [../ACTIVE_REFERENCE/TASK_MANAGER_PLUGIN_DESIGN.md](../ACTIVE_REFERENCE/TASK_MANAGER_PLUGIN_DESIGN.md) - Task plugin spec
 
@@ -417,11 +417,11 @@ The Auth service includes RBAC:
 - **MCP Tool Integration**: Standard Model Context Protocol tool registry
 - **Temporal Workflows**: Durable, long-running agent orchestration
 - **Vault Secrets**: Centralized secrets and envelope encryption
-- **NextGen Auth**: JWT + RBAC with service account support
+- **Stage7 Auth**: JWT + RBAC with service account support
 - **Multi-Tenant**: Tenant isolation at data and service layers
 - **Observable**: Structured logging with Pino, health checks on all services
 
 ---
 
-**Version**: NextGen (2026-08-30)
+**Version**: Stage7 (2026-08-30)
 **Status**: Active Development

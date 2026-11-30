@@ -1,5 +1,5 @@
 import { createContextPolicy } from '../adk';
-import { httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared';
+import { httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import {
   Tool, ToolExecution, WorkflowState, CredentialRequest, CredentialRequiredError, ConfirmationRequiredError,
   CrossObjectHandoffError, ApprovalSummary, HandoffRequest, RuntimeWorkflow, RuntimeWorkflowAction,

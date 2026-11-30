@@ -1,4 +1,4 @@
-import { logger, httpRequest, interServiceTimeoutMs, missionSettings, resolveMissionSettings } from '@stage7-nextgen/shared';
+import { logger, httpRequest, interServiceTimeoutMs, missionSettings, resolveMissionSettings } from '@stage7/shared';
 import { MissionOrchestrator } from '../planner/MissionOrchestrator';
 import { MissionActivityCheckpoint, WorkflowInput } from '../types/workflow';
 

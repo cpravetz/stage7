@@ -1,5 +1,5 @@
 import { NextFunction, Request, RequestHandler, Response } from 'express';
-import { NextGenError } from '../errors';
+import { Stage7Error } from '../errors';
 import { asyncHandler } from './asyncHandler';
 import { TokenPayload } from '../types/auth';
 import { httpRequest, interServiceTimeoutMs } from '../utils/httpClient';
@@ -64,15 +64,15 @@ export function requireServiceToken(options: RequireServiceTokenOptions = {}): R
       ? header.slice(7).trim()
       : undefined;
     if (!token) {
-      throw NextGenError.unauthorized('Missing bearer token');
+      throw Stage7Error.unauthorized('Missing bearer token');
     }
 
     const payload = await verifyTokenWithAuthService(token, options);
     if (!payload) {
-      throw NextGenError.unauthorized('Invalid or expired authentication token');
+      throw Stage7Error.unauthorized('Invalid or expired authentication token');
     }
     if (options.acceptedTypes && !options.acceptedTypes.includes(payload.type)) {
-      throw NextGenError.forbidden('Token type not accepted for this route');
+      throw Stage7Error.forbidden('Token type not accepted for this route');
     }
 
     req.serviceTokenPayload = payload;

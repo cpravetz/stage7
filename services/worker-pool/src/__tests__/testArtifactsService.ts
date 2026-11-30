@@ -1,5 +1,5 @@
-import { ArtifactsService } from '@stage7-nextgen/artifacts';
-import type { PersistenceDocument, PersistenceQuery } from '@stage7-nextgen/artifacts';
+import { ArtifactsService } from '@stage7/artifacts';
+import type { PersistenceDocument, PersistenceQuery } from '@stage7/artifacts';
 
 function cosine(a: number[], b: number[]): number {
   const len = Math.min(a.length, b.length);

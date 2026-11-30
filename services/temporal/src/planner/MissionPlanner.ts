@@ -6,8 +6,8 @@ import {
   Plan,
   PlanSchema,
   Task,
-} from '@stage7-nextgen/shared';
-import { logger } from '@stage7-nextgen/shared';
+} from '@stage7/shared';
+import { logger } from '@stage7/shared';
 import { randomUUID } from 'crypto';
 import { parsePlanJson } from './planJson';
 import { canonicalMissionAgentRole } from '../agent/AgentRuntimeConfig';

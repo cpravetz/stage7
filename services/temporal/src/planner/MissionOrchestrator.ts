@@ -8,8 +8,8 @@ import {
   Plan,
   Phase,
   Task,
-} from '@stage7-nextgen/shared';
-import { logger, httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared';
+} from '@stage7/shared';
+import { logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import {
   applyPhaseReview,
   MissionAgentRuntime,

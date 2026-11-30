@@ -1,4 +1,4 @@
-export class NextGenError extends Error {
+export class Stage7Error extends Error {
   public statusCode: number;
   public details?: Record<string, unknown>;
 
@@ -19,22 +19,22 @@ export class NextGenError extends Error {
   }
 
   static badRequest(message: string, details?: Record<string, unknown>) {
-    return new NextGenError(message, 400, details);
+    return new Stage7Error(message, 400, details);
   }
 
   static notFound(message: string, details?: Record<string, unknown>) {
-    return new NextGenError(message, 404, details);
+    return new Stage7Error(message, 404, details);
   }
 
   static internalError(message: string = 'Internal server error', details?: Record<string, unknown>) {
-    return new NextGenError(message, 500, details);
+    return new Stage7Error(message, 500, details);
   }
 
   static unauthorized(message: string = 'Unauthorized', details?: Record<string, unknown>) {
-    return new NextGenError(message, 401, details);
+    return new Stage7Error(message, 401, details);
   }
 
   static forbidden(message: string = 'Forbidden', details?: Record<string, unknown>) {
-    return new NextGenError(message, 403, details);
+    return new Stage7Error(message, 403, details);
   }
 }

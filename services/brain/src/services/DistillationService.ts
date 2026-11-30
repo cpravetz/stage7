@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AssistantDefinition, AssistantHarness, HeuristicEntry } from '@stage7-nextgen/shared';
+import type { AssistantDefinition, AssistantHarness, HeuristicEntry } from '@stage7/shared';
 import { logger } from '../utils/logger';
 import { BrainService } from './BrainService';
 

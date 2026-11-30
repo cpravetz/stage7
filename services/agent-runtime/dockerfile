@@ -6,20 +6,20 @@ WORKDIR /usr/src/app
 
 COPY package*.json ./
 COPY tsconfig.base.json ./
-COPY shared-nextgen/package*.json ./shared-nextgen/
+COPY shared/package*.json ./shared/
 COPY services/agent-runtime/package*.json ./services/agent-runtime/
 COPY services/artifacts/package*.json ./services/artifacts/
 COPY services/agent-runtime/tsconfig.json ./services/agent-runtime/
 COPY services/artifacts/tsconfig.json ./services/artifacts/
-COPY shared-nextgen/tsconfig.json ./shared-nextgen/
+COPY shared/tsconfig.json ./shared/
 
 RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts
 
-COPY shared-nextgen/src ./shared-nextgen/src/
+COPY shared/src ./shared/src/
 COPY services/agent-runtime/src ./services/agent-runtime/src/
 COPY services/artifacts/src ./services/artifacts/src/
 
-RUN cd shared-nextgen && npx tsc
+RUN cd shared && npx tsc
 RUN cd services/artifacts && rm -rf dist && npx tsc
 RUN cd services/agent-runtime && rm -rf dist && npx tsc
 

@@ -1,4 +1,4 @@
-import { Phase, Plan, Task } from '@stage7-nextgen/shared';
+import { Phase, Plan, Task } from '@stage7/shared';
 import { missionTaskDependencyIssues } from '../planner/MissionPlanner';
 
 export interface MissionPhaseReview {

@@ -1,6 +1,6 @@
 import { NextFunction, Router, Request, Response } from 'express';
 import { gatewayProxy } from '../utils/sharedInstances';
-import { asyncHandler, NextGenError, healthRouter, logger, requireServiceToken, stripTrailingSlashes } from '@stage7-nextgen/shared';
+import { asyncHandler, Stage7Error, healthRouter, logger, requireServiceToken, stripTrailingSlashes } from '@stage7/shared';
 import rateLimit from 'express-rate-limit';
 
 const router: Router = Router();
@@ -60,7 +60,7 @@ const proxyRequest = async (req: any, res: any, serviceId: string): Promise<void
   const proxyInstance = gatewayProxy.getProxy(serviceId);
 
   if (!proxyInstance) {
-    throw NextGenError.notFound('Service not registered');
+    throw Stage7Error.notFound('Service not registered');
   }
 
   req.url = rewritePath(req, serviceId);

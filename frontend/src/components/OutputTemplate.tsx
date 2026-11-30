@@ -1,5 +1,5 @@
 import React, { type ReactNode, useState } from 'react';
-import type { PresentationBlock, PresentationLink, PresentationAction } from '@stage7-nextgen/shared';
+import type { PresentationBlock, PresentationLink, PresentationAction } from '@stage7/shared';
 import { deleteResource } from '../utils/api';
 
 const ACRONYMS = new Set([

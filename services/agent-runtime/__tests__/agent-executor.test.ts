@@ -4,13 +4,13 @@ import { AgentExecutor, AgentExecutionCheckpoint as ExecutorCheckpoint } from '.
 import { AgentRuntime } from '../src/services/AgentRuntime'
 import { PersistentAgentRuntime } from '../src/services/PersistentAgentRuntime'
 import { compactCheckpointForStorage } from '../src/services/agent-executor/checkpoint'
-import { ArtifactsService } from '@stage7-nextgen/artifacts'
-import { AgentExecutionCheckpoint as ArtifactsCheckpoint } from '@stage7-nextgen/artifacts'
+import { ArtifactsService } from '@stage7/artifacts'
+import { AgentExecutionCheckpoint as ArtifactsCheckpoint } from '@stage7/artifacts'
 import {
   BRAIN_MODEL_SELECTION_RETRY,
   BRAIN_ROUTING_SESSION_CONTEXT_KEY,
   receiptMatchesRequiredAction,
-} from '@stage7-nextgen/shared'
+} from '@stage7/shared'
 import { fingerprintAction } from '../src/services/agent-executor/fingerprint'
 import { parseAgentExecutionCheckpoint } from '../src/services/agent-executor/checkpoint'
 

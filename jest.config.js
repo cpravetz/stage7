@@ -29,9 +29,9 @@ module.exports = {
     '^.+\\.ts$': 'ts-jest',
   },
   moduleNameMapper: {
-    '^@stage7-nextgen/shared$': '<rootDir>/shared-nextgen/src',
-    '^@stage7-nextgen/artifacts$': '<rootDir>/services/artifacts/src',
-    '^@stage7-nextgen/persistence$': '<rootDir>/services/artifacts/src',
+    '^@stage7/shared$': '<rootDir>/shared/src',
+    '^@stage7/artifacts$': '<rootDir>/services/artifacts/src',
+    '^@stage7/persistence$': '<rootDir>/services/artifacts/src',
   },
   forceExit: true,
 };

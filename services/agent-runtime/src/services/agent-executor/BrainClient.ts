@@ -2,7 +2,7 @@ import {
   BRAIN_MODEL_SELECTION_EXHAUSTED,
   BRAIN_MODEL_SELECTION_RETRY,
   reportBrainComplaint,
-} from '@stage7-nextgen/shared'
+} from '@stage7/shared'
 import type { AgentDefinition } from '../../types'
 import {
   BRAIN_RESPONSE_GRACE_MS,

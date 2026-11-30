@@ -5,7 +5,7 @@ import missionRoutes from './routes/missions';
 import brainPersistenceRoutes from './routes/brainPersistence';
 import vectorRoutes from './routes/vectors';
 import { artifactsService } from './services/ArtifactsService';
-import { healthRouter, logger } from '@stage7-nextgen/shared';
+import { healthRouter, logger } from '@stage7/shared';
 
 const app: express.Application = express();
 app.use(express.json({ limit: '50mb' }));

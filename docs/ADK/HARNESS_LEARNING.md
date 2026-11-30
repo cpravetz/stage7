@@ -12,7 +12,7 @@ Three rules shape everything here.
 
 | Phase | Status | Notes |
 |-------|--------|-------|
-| Phase 0 | Done | Added `SynthesizedSkillRef`, `HeuristicEntry`, `AssistantHarness` to `shared-nextgen/src/types/assistant.ts`. Attached `harness?: AssistantHarness` to `AssistantDefinition`, `AssistantTemplate`, `AssistantInstance` (backward compatible). Extended `AssistantHarness` with `history`, `synthesizedSkills`, `heuristicsLog` alias, `harnessVersion`, `routingRules`, `sandboxPolicy`. |
+| Phase 0 | Done | Added `SynthesizedSkillRef`, `HeuristicEntry`, `AssistantHarness` to `shared/src/types/assistant.ts`. Attached `harness?: AssistantHarness` to `AssistantDefinition`, `AssistantTemplate`, `AssistantInstance` (backward compatible). Extended `AssistantHarness` with `history`, `synthesizedSkills`, `heuristicsLog` alias, `harnessVersion`, `routingRules`, `sandboxPolicy`. |
 | Phase 1 | Done | `services/worker-pool/src/services/AssistantLoader.ts` loads/saves harness via ArtifactsService with defensive migration initializing harness from `systemPrompt`/`tools` when absent; preserves harness on register/update. |
 | Phase 2 | Done | Propose–Probe–Compose loop in `services/tool-executor/src/adk/harness-loop.ts` with `ProbeExecutor` in `adk/probeExecutor.ts`. Feature flag gated via `metadata.learning.enabled`/`metadata.harnessLearning`. |
 | Phase 3 | Done | Synthesized skills via `services/tool-executor/src/adk/synthesizedSkillWriter.ts` (writes to assistant skills dir with metadata header, hash, validatedAt). Records in `harness.synthesizedSkills`/`harness.skills`. |

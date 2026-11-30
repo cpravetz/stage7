@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { v4 as uuidv4 } from 'uuid'
-import { logger } from '@stage7-nextgen/shared'
+import { logger } from '@stage7/shared'
 import {
   AgentDefinition,
   AgentState,
@@ -10,7 +10,7 @@ import {
   DEFAULT_AGENT_EXECUTION_POLICY,
   AgentExecutionPolicy,
 } from '../types'
-import { NextGenError } from '@stage7-nextgen/shared'
+import { Stage7Error } from '@stage7/shared'
 import {
   AgentExecutionCheckpoint,
   AgentExecutionResult,
@@ -137,41 +137,41 @@ export class AgentRuntime {
   }
 
   registerAgentForMission(missionId: string, definition: AgentDefinition): AgentDefinition {
-    if (!missionId.trim()) throw NextGenError.badRequest('Mission ID is required to register a mission Agent')
+    if (!missionId.trim()) throw Stage7Error.badRequest('Mission ID is required to register a mission Agent')
     if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
-      throw NextGenError.badRequest('Mission Agent definition must be an object')
+      throw Stage7Error.badRequest('Mission Agent definition must be an object')
     }
     if (typeof definition.tenantId !== 'string' || !definition.tenantId.trim()) {
-      throw NextGenError.badRequest('Mission Agent definition requires a tenant ID')
+      throw Stage7Error.badRequest('Mission Agent definition requires a tenant ID')
     }
     if (
       !Array.isArray(definition.tools)
       || !definition.tools.every((tool) => typeof tool === 'string' && tool.trim().length > 0)
     ) {
-      throw NextGenError.badRequest('Mission Agent definition tools must be an array of non-empty tool IDs')
+      throw Stage7Error.badRequest('Mission Agent definition tools must be an array of non-empty tool IDs')
     }
     if (
       definition.metadata !== undefined
       && (!definition.metadata || typeof definition.metadata !== 'object' || Array.isArray(definition.metadata))
     ) {
-      throw NextGenError.badRequest('Mission Agent definition metadata must be an object')
+      throw Stage7Error.badRequest('Mission Agent definition metadata must be an object')
     }
     if (
       definition.toolPolicy !== undefined
       && (!definition.toolPolicy || !['all', 'allowlist'].includes(definition.toolPolicy.mode))
     ) {
-      throw NextGenError.badRequest('Mission Agent definition has an invalid tool policy')
+      throw Stage7Error.badRequest('Mission Agent definition has an invalid tool policy')
     }
     const metadata = definition.metadata && typeof definition.metadata === 'object' && !Array.isArray(definition.metadata)
       ? definition.metadata
       : {}
     if (metadata.missionId !== undefined && metadata.missionId !== missionId) {
-      throw NextGenError.badRequest('Mission Agent metadata missionId must match its registration scope')
+      throw Stage7Error.badRequest('Mission Agent metadata missionId must match its registration scope')
     }
 
     const map = this.missionAgents.get(missionId) || new Map<string, AgentDefinition>()
     const id = definition.id || `${missionId}:agent-${uuidv4()}`
-    if (!id.trim()) throw NextGenError.badRequest('Mission Agent ID cannot be empty')
+    if (!id.trim()) throw Stage7Error.badRequest('Mission Agent ID cannot be empty')
     const defWithId: AgentDefinition = {
       ...definition,
       id,
@@ -180,7 +180,7 @@ export class AgentRuntime {
     const existing = this.agents.get(id)
     const existingMissionAgent = map.get(id)
     if (existing && !existingMissionAgent) {
-      throw new NextGenError(`Agent ID ${id} is already registered outside mission ${missionId}`, 409)
+      throw new Stage7Error(`Agent ID ${id} is already registered outside mission ${missionId}`, 409)
     }
     if (existingMissionAgent) {
       const currentMode = existingMissionAgent.toolPolicy?.mode || 'all'
@@ -193,7 +193,7 @@ export class AgentRuntime {
         || currentTools.length !== requestedTools.length
         || currentTools.some((tool, index) => tool !== requestedTools[index])
       ) {
-        throw new NextGenError(`Mission Agent ${id} cannot be re-registered with a different tenant or tool policy`, 409)
+        throw new Stage7Error(`Mission Agent ${id} cannot be re-registered with a different tenant or tool policy`, 409)
       }
       return existingMissionAgent
     }

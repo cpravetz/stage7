@@ -1,6 +1,6 @@
 import { getSpendGate, SpendLimitReachedError } from '../services/SpendGate';
 import { brainInstance } from '../utils/sharedInstance';
-import { spendLimitsSettings } from '@stage7-nextgen/shared';
+import { spendLimitsSettings } from '@stage7/shared';
 import { dropTestDb, useSpendTestDb } from './spend-test-support';
 import type { LLMProvider, CompletionRequest, CompletionResponse } from '../providers/Provider';
 
@@ -12,13 +12,13 @@ import type { LLMProvider, CompletionRequest, CompletionResponse } from '../prov
  * the production wiring in getSpendGate()/BrainService is what is under test.
  */
 
-jest.mock('../../../../shared-nextgen/src/utils/httpClient', () => ({
+jest.mock('../../../../shared/src/utils/httpClient', () => ({
   httpRequest: jest.fn(),
   interServiceTimeoutMs: jest.fn(() => 1_000),
   llmCallTimeoutMs: jest.fn(() => 60_000),
 }));
 
-import { httpRequest } from '../../../../shared-nextgen/src/utils/httpClient';
+import { httpRequest } from '../../../../shared/src/utils/httpClient';
 const httpRequestMock = httpRequest as jest.Mock;
 
 const OPERATOR_DOC = {

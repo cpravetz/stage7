@@ -9,7 +9,7 @@ import {
   sanitizeAgentMessage,
   type ActionReceiptLike,
   type RequiredActionLike,
-} from '@stage7-nextgen/shared';
+} from '@stage7/shared';
 
 export interface WorkflowInput extends MissionAttribution {
   missionId: string;

@@ -6,12 +6,12 @@ WORKDIR /usr/src/app
 
 COPY package*.json ./
 COPY tsconfig.base.json ./
-COPY shared-nextgen/package*.json ./shared-nextgen/
+COPY shared/package*.json ./shared/
 COPY services/worker-pool/package*.json ./services/worker-pool/
 COPY services/artifacts/package*.json ./services/artifacts/
 COPY services/worker-pool/tsconfig.json ./services/worker-pool/
 COPY services/artifacts/tsconfig.json ./services/artifacts/
-COPY shared-nextgen/tsconfig.json ./shared-nextgen/
+COPY shared/tsconfig.json ./shared/
 COPY services/worker-pool/src ./services/worker-pool/src/
 COPY services/worker-pool/assistants ./services/worker-pool/assistants/
 COPY services/worker-pool/knowledge ./services/worker-pool/knowledge/
@@ -19,9 +19,9 @@ COPY services/artifacts/src ./services/artifacts/src/
 
 RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts
 
-COPY shared-nextgen/src ./shared-nextgen/src/
+COPY shared/src ./shared/src/
 
-RUN cd shared-nextgen && npx tsc
+RUN cd shared && npx tsc
 RUN cd services/artifacts && rm -rf dist && npx tsc
 RUN cd services/worker-pool && rm -rf dist && npx tsc
 

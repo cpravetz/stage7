@@ -43,13 +43,13 @@ in your environment.
 ## Repository layout
 
 - `services/*` - backend microservices and their tests
-- `shared-nextgen/` - shared TypeScript types and utilities
-- `frontend-nextgen/` - React and Vite frontend
+- `shared/` - shared TypeScript types and utilities
+- `frontend/` - React and Vite frontend
 - `docs/ADK/` - assistant and skill development documentation
 - `services/tool-executor/src/assistants/` - declarative assistant skills
 - `docker-compose.yaml` - complete local stack
 
-Frontend dependencies use `frontend-nextgen/package-lock.json`. Backend and workspace dependencies
+Frontend dependencies use `frontend/package-lock.json`. Backend and workspace dependencies
 use the root `package-lock.json`.
 
 ## Making changes
@@ -82,9 +82,9 @@ npm run build
 Run the relevant service tests first. For example:
 
 ```bash
-npm test --workspace=@stage7-nextgen/tool-executor -- --runInBand
-npm test --workspace=@stage7-nextgen/agent-runtime -- --runInBand
-npm test --workspace=@stage7-nextgen/temporal -- --runInBand
+npm test --workspace=@stage7/tool-executor -- --runInBand
+npm test --workspace=@stage7/agent-runtime -- --runInBand
+npm test --workspace=@stage7/temporal -- --runInBand
 ```
 
 Other useful commands:
@@ -108,7 +108,7 @@ contracts and tool schemas after changing skill definitions:
 
 ```bash
 npm run adk:validate
-npm test --workspace=@stage7-nextgen/tool-executor -- --runInBand
+npm test --workspace=@stage7/tool-executor -- --runInBand
 ```
 
 Follow the contracts and guidance in [docs/ADK/ADK_DEVELOPER_GUIDE.md](./docs/ADK/ADK_DEVELOPER_GUIDE.md)
@@ -119,7 +119,7 @@ and [docs/ADK/TOOL-DEVELOPMENT.md](./docs/ADK/TOOL-DEVELOPMENT.md).
 Install the frontend's separate workspace dependencies:
 
 ```bash
-cd frontend-nextgen
+cd frontend
 npm ci
 npm run test:run
 npm run build

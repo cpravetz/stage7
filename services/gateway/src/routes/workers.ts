@@ -1,6 +1,6 @@
 import express, { Router, Request, Response } from 'express';
 import httpProxy from 'http-proxy';
-import { asyncHandler, NextGenError, logger, httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared';
+import { asyncHandler, Stage7Error, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 
 const WORKER_POOL_URL = process.env.WORKER_POOL_URL || 'http://worker-pool:3200';
 const proxy = httpProxy.createProxyServer({

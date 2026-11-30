@@ -14,7 +14,7 @@
     "sourceMap": true,
     "incremental": true,
     "paths": {
-      "@stage7-nextgen/shared": ["../../shared-nextgen/src"]
+      "@stage7/shared": ["../../shared/src"]
     }
   },
   "include": ["src/routes/_check.ts", "src/index.ts"]

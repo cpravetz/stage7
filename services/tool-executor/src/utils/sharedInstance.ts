@@ -1,5 +1,5 @@
 import path from 'path';
-import { httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared';
+import { httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import { ToolRegistry } from '../services/ToolRegistry';
 import { ToolStore } from '../services/ToolStore';
 import { ToolExecutor } from '../services/ToolExecutor';

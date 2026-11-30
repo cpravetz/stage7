@@ -1,6 +1,6 @@
 import { Collection } from 'mongodb';
-import { MongoBaseStore, stripMongoId } from '@stage7-nextgen/shared';
-import type { SpendLimitPeriod } from '@stage7-nextgen/shared';
+import { MongoBaseStore, stripMongoId } from '@stage7/shared';
+import type { SpendLimitPeriod } from '@stage7/shared';
 
 /** A spending period: explicit UTC boundaries, so rollover is a data comparison. */
 export interface SpendWindow {

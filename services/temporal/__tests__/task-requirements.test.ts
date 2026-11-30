@@ -1,4 +1,4 @@
-import { Phase, Plan, Task } from '@stage7-nextgen/shared'
+import { Phase, Plan, Task } from '@stage7/shared'
 import { buildTaskPrompt, recoveryDeliverableInstructions } from '../src/agent/TaskPromptBuilder'
 import { applyRuntimeTaskRequirements } from '../src/agent/TaskRequirements'
 import {

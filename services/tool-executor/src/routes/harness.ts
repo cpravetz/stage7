@@ -17,9 +17,9 @@
 
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { asyncHandler } from '@stage7-nextgen/shared';
+import { asyncHandler } from '@stage7/shared';
 import { harnessEditService } from '../utils/sharedInstance';
-import type { AssistantHarness } from '@stage7-nextgen/shared';
+import type { AssistantHarness } from '@stage7/shared';
 import type { HarnessEditCandidate, HarnessSkillFacts } from '../adk/harness-loop';
 
 const router: Router = Router();

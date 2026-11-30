@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { asyncHandler } from '@stage7-nextgen/shared';
+import { asyncHandler } from '@stage7/shared';
 import { ToolNotFoundError } from '../utils/errors';
 import {
   ctoWorkflow,

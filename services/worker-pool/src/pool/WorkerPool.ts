@@ -1,5 +1,5 @@
 import { WorkerTask, WorkerStatus, PoolConfig, DEFAULT_POOL_CONFIG } from '../types/worker';
-import { NextGenError } from '@stage7-nextgen/shared';
+import { Stage7Error } from '@stage7/shared';
 import { TaskQueue } from '../queue/TaskQueue';
 import { logger } from '../utils/logger';
 
@@ -43,7 +43,7 @@ export class WorkerPool {
 
   async submit(task: Omit<WorkerTask, 'id' | 'status' | 'createdAt' | 'retryCount'>): Promise<string> {
     if (!this.running) {
-      throw NextGenError.internalError('WorkerPool is not running');
+      throw Stage7Error.internalError('WorkerPool is not running');
     }
 
     const workerTask: WorkerTask = {

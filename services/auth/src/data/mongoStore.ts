@@ -1,5 +1,5 @@
 import { Collection } from 'mongodb';
-import { MongoBaseStore, stripMongoId } from '@stage7-nextgen/shared';
+import { MongoBaseStore, stripMongoId } from '@stage7/shared';
 import { User, ServiceAccount } from '../types';
 
 export class MongoUserStore extends MongoBaseStore {

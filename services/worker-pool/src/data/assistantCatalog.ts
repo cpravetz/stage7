@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AssistantDefinition } from '@stage7-nextgen/shared';
+import type { AssistantDefinition } from '@stage7/shared';
 import { loadAssistantKnowledge } from './assistantKnowledge';
 
 /**

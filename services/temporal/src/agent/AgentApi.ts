@@ -1,7 +1,7 @@
-import { logger } from '@stage7-nextgen/shared';
-import { AgentDefinition, AgentTask, AgentState } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
+import { AgentDefinition, AgentTask, AgentState } from '@stage7/shared';
 import { MissionAgentRuntimeApiError, encodePathSegment, getAgentRuntimeUrl, agentRuntimeTimeoutMs } from './AgentRuntimeConfig';
-import { describeRequestError, httpRequest } from '@stage7-nextgen/shared';
+import { describeRequestError, httpRequest } from '@stage7/shared';
 
 export interface AgentApiConfig {
   missionId: string;

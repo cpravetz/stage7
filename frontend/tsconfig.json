@@ -17,8 +17,8 @@
     "noFallthroughCasesInSwitch": true,
     "paths": {
       "@/*": ["./src/*"],
-      "@stage7-nextgen/shared": ["../shared-nextgen/src"],
-      "@stage7-nextgen/shared/*": ["../shared-nextgen/src/*"]
+      "@stage7/shared": ["../shared/src"],
+      "@stage7/shared/*": ["../shared/src/*"]
     }
   },
   "include": ["src"],

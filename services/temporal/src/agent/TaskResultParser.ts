@@ -1,4 +1,4 @@
-import { MissionArtifact, MissionArtifactSchema, type Task, AgentTask, logger, sanitizeAgentMessage } from '@stage7-nextgen/shared';
+import { MissionArtifact, MissionArtifactSchema, type Task, AgentTask, logger, sanitizeAgentMessage } from '@stage7/shared';
 import type { TaskExecutionResult } from './TaskExecutionResult';
 
 const ASK_USER_MARKER = '__ASK_USER__:';

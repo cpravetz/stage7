@@ -1,4 +1,4 @@
-import { extractReceiptBinding } from '@stage7-nextgen/shared'
+import { extractReceiptBinding } from '@stage7/shared'
 import { MAX_ACTION_RECEIPT_CHARS } from './constants'
 import { isToolFailurePayload } from './toolFailures'
 import type { AgentActionOutcome, AgentActionReceipt, ToolResult } from './types'

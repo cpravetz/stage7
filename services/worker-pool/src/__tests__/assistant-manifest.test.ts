@@ -11,7 +11,7 @@ import { loadAssistantCatalog } from '../data/assistantCatalog';
 // Loaded once: these tests pass the catalog explicitly so they exercise a fixed
 // set, and re-reading every folder on each call would only slow them down.
 const catalog = loadAssistantCatalog();
-import { AssistantDefinition } from '@stage7-nextgen/shared';
+import { AssistantDefinition } from '@stage7/shared';
 
 describe('parseSTAGE7_ASSISTANTS', () => {
   it('should return empty array for undefined', () => {

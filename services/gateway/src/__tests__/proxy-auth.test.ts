@@ -5,7 +5,7 @@ import { AddressInfo } from 'net';
 import proxyRoutes from '../routes/proxy';
 import { createProxyRateLimiter, isPublicProxyPath } from '../routes/proxy';
 import { gatewayProxy } from '../utils/sharedInstances';
-import { TokenPayload } from '@stage7-nextgen/shared';
+import { TokenPayload } from '@stage7/shared';
 import { Request, Response } from 'express';
 
 /**

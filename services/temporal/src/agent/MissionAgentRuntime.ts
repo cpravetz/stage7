@@ -1,4 +1,4 @@
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import {
   BRAIN_MODEL_SELECTION_EXHAUSTED,
   BRAIN_MODEL_SELECTION_RETRY,
@@ -17,8 +17,8 @@ import {
   sanitizeAgentMessage,
   sanitizeAgentMessageList,
   isAgentConversationPayload,
-} from '@stage7-nextgen/shared';
-import { Plan, Phase, Task } from '@stage7-nextgen/shared';
+} from '@stage7/shared';
+import { Plan, Phase, Task } from '@stage7/shared';
 import { z } from 'zod';
 import { randomBytes } from 'crypto';
 import { BrainClient, BrainValidationError } from '../brain/BrainClient';

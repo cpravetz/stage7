@@ -1,4 +1,4 @@
-import type { AssistantHarness } from '@stage7-nextgen/shared';
+import type { AssistantHarness } from '@stage7/shared';
 import { HarnessEditService } from '../services/HarnessEditService';
 import { ToolRegistry } from '../services/ToolRegistry';
 import type { Tool } from '../types';

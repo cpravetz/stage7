@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { MessageRouter, Message } from '../services/MessageRouter';
-import { asyncHandler, NextGenError } from '@stage7-nextgen/shared';
+import { asyncHandler, Stage7Error } from '@stage7/shared';
 
 const router: Router = Router();
 const messageRouter = new MessageRouter();
@@ -9,7 +9,7 @@ router.post('/message', asyncHandler(async (req: Request, res: Response) => {
   const { recipient, type, payload } = req.body;
 
   if (!recipient || !type || payload === undefined) {
-    throw NextGenError.badRequest('Missing required fields: recipient, type, payload');
+    throw Stage7Error.badRequest('Missing required fields: recipient, type, payload');
   }
 
   const message: Message = {
@@ -25,7 +25,7 @@ router.post('/message', asyncHandler(async (req: Request, res: Response) => {
   if (serviceId) {
     res.status(200).json({ serviceId, message });
   } else {
-    throw NextGenError.notFound('No route found for recipient');
+    throw Stage7Error.notFound('No route found for recipient');
   }
 }));
 
@@ -33,7 +33,7 @@ router.post('/routes', asyncHandler(async (req: Request, res: Response) => {
   const { recipient, serviceId } = req.body;
 
   if (!recipient || !serviceId) {
-    throw NextGenError.badRequest('Missing required fields: recipient, serviceId');
+    throw Stage7Error.badRequest('Missing required fields: recipient, serviceId');
   }
 
   messageRouter.registerRoute(recipient, serviceId);

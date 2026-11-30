@@ -3,7 +3,7 @@ import request from 'supertest';
 import { ReasoningExecutor } from '../executors/ReasoningExecutor';
 import { SpendLimitReachedError } from '../utils/errors';
 import { toolExecutorErrorMiddleware } from '../utils/errorMiddleware';
-import type { SpendLimitRefusalPayload } from '@stage7-nextgen/shared';
+import type { SpendLimitRefusalPayload } from '@stage7/shared';
 import type { Tool } from '../types';
 
 /**

@@ -1,7 +1,7 @@
 import { BrainService } from '../src/services/BrainService';
 import { SemanticCache } from '../src/services/SemanticCache';
 import { LLMProvider, CompletionRequest, CompletionResponse, ProviderInfo } from '../src/providers/Provider';
-import { BRAIN_MODEL_SELECTION_EXHAUSTED, BRAIN_MODEL_SELECTION_RETRY } from '@stage7-nextgen/shared';
+import { BRAIN_MODEL_SELECTION_EXHAUSTED, BRAIN_MODEL_SELECTION_RETRY } from '@stage7/shared';
 
 const mockProviderInfo: ProviderInfo = {
   id: 'mock',

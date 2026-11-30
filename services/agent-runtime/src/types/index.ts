@@ -1,1 +1,1 @@
-export * from '@stage7-nextgen/shared';
+export * from '@stage7/shared';

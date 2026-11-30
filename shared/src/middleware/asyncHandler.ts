@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { NextGenError } from '../errors';
+import { Stage7Error } from '../errors';
 import { logger } from '../utils/logger';
 
 const production = (): boolean => process.env.NODE_ENV === 'production';
@@ -22,7 +22,7 @@ export const asyncHandler = (
         path: req.originalUrl || req.url,
         ...(params.missionId ? { missionId: params.missionId } : {}),
       };
-      const status = err instanceof NextGenError
+      const status = err instanceof Stage7Error
         ? err.statusCode
         : (err as { statusCode?: unknown } | null)?.statusCode;
       const expectedFailure = typeof status === 'number' && status < 500;
@@ -39,7 +39,7 @@ export const asyncHandler = (
         next(error);
         return;
       }
-      if (err instanceof NextGenError) {
+      if (err instanceof Stage7Error) {
         res.status(err.statusCode).json(err.toJson());
         return;
       }

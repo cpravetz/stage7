@@ -1,7 +1,7 @@
 import { AssistantExecutor } from '../services/AssistantExecutor';
 import { KnowledgeService } from '../services/KnowledgeService';
-import { AssistantDefinition, MCPToolCall, logger } from '@stage7-nextgen/shared';
-import type { SpendLimitRefusalPayload } from '@stage7-nextgen/shared';
+import { AssistantDefinition, MCPToolCall, logger } from '@stage7/shared';
+import type { SpendLimitRefusalPayload } from '@stage7/shared';
 import { validateCatalogIntegrity } from '../routes/assistants';
 import { createTestArtifactsService } from './testArtifactsService';
 

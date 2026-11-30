@@ -2,7 +2,7 @@ import http from 'http';
 import express from 'express';
 import { AddressInfo } from 'net';
 import request from 'supertest';
-import { NextGenError } from '@stage7-nextgen/shared';
+import { Stage7Error } from '@stage7/shared';
 import { resolveTenantContext } from '../utils/tenant';
 
 /**
@@ -48,7 +48,7 @@ describe('vault tenant resolution', () => {
       try {
         res.json(await resolveTenantContext(req));
       } catch (err) {
-        res.status(err instanceof NextGenError ? err.statusCode : 500).json({ error: String(err) });
+        res.status(err instanceof Stage7Error ? err.statusCode : 500).json({ error: String(err) });
       }
     });
     const response = await request(app)
@@ -65,7 +65,7 @@ describe('vault tenant resolution', () => {
       try {
         res.json(await resolveTenantContext(req));
       } catch (err) {
-        res.status(err instanceof NextGenError ? err.statusCode : 500).json({ error: String(err) });
+        res.status(err instanceof Stage7Error ? err.statusCode : 500).json({ error: String(err) });
       }
     });
     const response = await request(app)

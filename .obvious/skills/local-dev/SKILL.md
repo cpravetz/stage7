@@ -26,17 +26,17 @@ Docker — this skill documents the verified native path.
    - `npm ci` (root workspaces). `bun.lock` at root is an untracked leftover — use npm.
    - `npm run build --workspaces --if-present` **fails** two workspaces:
      - `agent-runtime`: workspace build order runs it before `artifacts`. Fix: after the batch,
-       `npm run build -w @stage7-nextgen/agent-runtime`.
+       `npm run build -w @stage7/agent-runtime`.
      - `gateway`: tsconfig includes `__tests__` but sets `rootDir: src`. Docker avoids it by
        copying only `src/`. Fix: build from `services/gateway` with
        `npx tsc --outDir dist --rootDir src ... src/index.ts` (flags mirroring its tsconfig).
-   - `cd frontend-nextgen && npm ci` (own lockfile, not a root workspace).
+   - `cd frontend && npm ci` (own lockfile, not a root workspace).
 5. **Launch** (any order after infra; ~2s startup each):
    - `node services/<svc>/dist/index.js` for gateway, brain, worker-pool,
      tool-executor, vault, artifacts, temporal — with `TOOL_STORE_DIR` /
      `PLUGIN_DEPLOY_DIR` set to writable dirs for tool-executor.
    - agent-runtime and auth emit `dist/src/index.js` (nested layout) — different entry point.
-6. **Frontend**: `cd frontend-nextgen && npm run dev` → `http://localhost:8080`; vite proxies
+6. **Frontend**: `cd frontend && npm run dev` → `http://localhost:8080`; vite proxies
    `/api/*` per `vite.config.ts`.
 
 ## Verification checkpoints

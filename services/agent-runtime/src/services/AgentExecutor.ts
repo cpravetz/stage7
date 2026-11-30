@@ -1,5 +1,5 @@
 import type { AgentDefinition, AgentTask } from '../types'
-import { getBrainUrl, httpRequest } from '@stage7-nextgen/shared'
+import { getBrainUrl, httpRequest } from '@stage7/shared'
 import { ActionExecutor } from './agent-executor/ActionExecutor'
 import { BrainClient, brainRequestTimeoutFromEnvironment } from './agent-executor/BrainClient'
 import { CapabilityResolver } from './agent-executor/CapabilityResolver'

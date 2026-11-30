@@ -18,7 +18,7 @@ import { Router, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import path from 'path';
-import { httpRequest } from '@stage7-nextgen/shared';
+import { httpRequest } from '@stage7/shared';
 import logger from '../utils/logger';
 
 const router: Router = Router();

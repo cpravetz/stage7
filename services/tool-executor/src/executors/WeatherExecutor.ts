@@ -1,4 +1,4 @@
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { ToolCredentials, CredentialProvider } from '../services/CredentialProvider';
 
 export type WeatherUnits = 'metric' | 'imperial';

@@ -1,5 +1,5 @@
 {
-  "name": "@stage7-nextgen/frontend",
+  "name": "@stage7/frontend",
   "version": "1.0.0",
   "private": true,
   "type": "module",

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { CompletionOptions } from '../services/BrainService';
 import { getBrainInstance } from '../utils/sharedInstance';
 import { z } from 'zod';
-import { asyncHandler, healthRouter, NextGenError, requireServiceToken } from '@stage7-nextgen/shared';
+import { asyncHandler, healthRouter, Stage7Error, requireServiceToken } from '@stage7/shared';
 import { SpendLimitReachedError, getSpendGate, MAX_SPEND_LIMITS } from '../services/SpendGate';
 import { StructuredOutputSampler } from '../services/StructuredOutputSampler';
 import { logger } from '../utils/logger';
@@ -102,7 +102,7 @@ router.post('/complete', asyncHandler(async (req: any, res: any) => {
     outputFormat?: string;
   };
   if (!prompt) {
-    throw NextGenError.badRequest('Missing prompt');
+    throw Stage7Error.badRequest('Missing prompt');
   }
   logger.info({ requestId, promptLength: prompt.length }, 'Brain completion request started');
   const mergedOptions: CompletionOptions = {
@@ -146,7 +146,7 @@ router.post('/validate', asyncHandler(async (req: any, res: any) => {
   const brain = await getBrain();
   const { schema, data } = req.body as { schema: unknown; data: unknown };
   if (!schema || !data) {
-    throw NextGenError.badRequest('Missing schema or data');
+    throw Stage7Error.badRequest('Missing schema or data');
   }
   const parsed = z.object({ schema: z.unknown(), data: z.unknown() }).parse({ schema, data });
   const sampler = new StructuredOutputSampler(parsed.schema as z.ZodSchema);
@@ -164,8 +164,8 @@ router.post('/models', asyncHandler(async (req: any, res: any) => {
   const parsed = modelRegistrationSchema.safeParse(req.body);
   if (!parsed.success) {
     // A bad payload is a client error, not a server fault: reject it with a
-    // 400 (asyncHandler maps NextGenError to its status) and register nothing.
-    throw NextGenError.badRequest('Invalid model definition', { issues: parsed.error.issues });
+    // 400 (asyncHandler maps Stage7Error to its status) and register nothing.
+    throw Stage7Error.badRequest('Invalid model definition', { issues: parsed.error.issues });
   }
   brain.registerModel(parsed.data);
   res.status(201).json({ registered: true, model: parsed.data });
@@ -175,7 +175,7 @@ router.post('/route', asyncHandler(async (req: any, res: any) => {
   const brain = await getBrain();
   const { task, maxTokens, budget } = req.body as { task: string; maxTokens?: number; budget?: number };
   if (!task) {
-    throw NextGenError.badRequest('Missing task description');
+    throw Stage7Error.badRequest('Missing task description');
   }
   const all = brain.listAvailableModels();
   res.json({ candidates: all, count: all.length });
@@ -215,7 +215,7 @@ router.post('/complaint', asyncHandler(async (req: any, res: any) => {
     missionId?: string;
   };
   if (!requestId) {
-    throw NextGenError.badRequest('Missing requestId');
+    throw Stage7Error.badRequest('Missing requestId');
   }
   const recorded = await brain.recordComplaint(requestId);
   if (!recorded) {
@@ -228,7 +228,7 @@ router.post('/complaint', asyncHandler(async (req: any, res: any) => {
 }));
 
 // (Validation errors are rejected inside their handlers with
-// NextGenError.badRequest; asyncHandler maps those to 400 responses.)
+// Stage7Error.badRequest; asyncHandler maps those to 400 responses.)
 
 // Per-user LLM spending limits. The gateway already authenticates proxied
 // traffic; requireServiceToken re-verifies the forwarded bearer token here so
@@ -250,7 +250,7 @@ router.use('/spend-limits', requireServiceToken({ acceptedTypes: ['user'] }), as
   if (req.method === 'PUT') {
     const parsed = spendLimitUpdateSchema.safeParse(req.body);
     if (!parsed.success) {
-      throw NextGenError.badRequest('Invalid spending limit', { issues: parsed.error.issues });
+      throw Stage7Error.badRequest('Invalid spending limit', { issues: parsed.error.issues });
     }
     const saved = await gate.setLimit(userId, parsed.data.limit, parsed.data.period);
     res.json({ limit: saved });
@@ -261,7 +261,7 @@ router.use('/spend-limits', requireServiceToken({ acceptedTypes: ['user'] }), as
     res.json({ cleared: true });
     return;
   }
-  throw NextGenError.badRequest(`Method ${req.method} is not supported for spend-limits`);
+  throw Stage7Error.badRequest(`Method ${req.method} is not supported for spend-limits`);
 }));
 
 export default router;

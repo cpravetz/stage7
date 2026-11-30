@@ -1,4 +1,4 @@
-import { Phase, Plan, Task } from '@stage7-nextgen/shared';
+import { Phase, Plan, Task } from '@stage7/shared';
 import type { CompletedTaskSummary } from '../types/workflow';
 
 const MAX_DEPENDENCY_SUMMARIES = 12;

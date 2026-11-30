@@ -1,5 +1,5 @@
 import { MongoClient } from 'mongodb';
-import type { SpendLimitPeriod } from '@stage7-nextgen/shared';
+import type { SpendLimitPeriod } from '@stage7/shared';
 import type {
   ReserveOutcome,
   SpendLedger,

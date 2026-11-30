@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { asyncHandler, healthRouter, NextGenError, httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared';
-import { logger } from '@stage7-nextgen/shared';
+import { asyncHandler, healthRouter, Stage7Error, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { logger } from '@stage7/shared';
 import { gatewayRegistry, getWsGateway } from '../utils/sharedInstances';
 import { ServiceHealth } from '../utils/serviceRegistry';
 
@@ -17,7 +17,7 @@ router.get('/services/:id/health', asyncHandler(async (req: Request, res: Respon
   const service = gatewayRegistry.get(req.params.id as string);
 
   if (!service) {
-    throw NextGenError.notFound(`Service ${req.params.id} not found`);
+    throw Stage7Error.notFound(`Service ${req.params.id} not found`);
   }
 
   logger.info({ serviceId: req.params.id }, 'Health check for service');
@@ -44,7 +44,7 @@ router.post('/broadcast', asyncHandler(async (req: Request, res: Response) => {
     ws.broadcast(req.body);
     res.json({ status: 'broadcast', recipients: ws.getConnectedCount() });
   } else {
-    throw NextGenError.notFound('WebSocket gateway not initialized');
+    throw Stage7Error.notFound('WebSocket gateway not initialized');
   }
 }));
 
@@ -54,7 +54,7 @@ router.post('/broadcast/mission/:missionId', asyncHandler(async (req: Request, r
     ws.broadcastToMission(req.params.missionId, req.body);
     res.json({ status: 'broadcast', missionId: req.params.missionId, recipients: ws.getSubscribers(req.params.missionId).length });
   } else {
-    throw NextGenError.notFound('WebSocket gateway not initialized');
+    throw Stage7Error.notFound('WebSocket gateway not initialized');
   }
 }));
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { asyncHandler, NextGenError } from '@stage7-nextgen/shared';
+import { asyncHandler, Stage7Error } from '@stage7/shared';
 import { artifactsService as service } from '../services/ArtifactsService';
 
 const router: Router = Router();
@@ -8,7 +8,7 @@ const router: Router = Router();
 router.use(asyncHandler(async (_req, _res, next) => {
   await service.ready();
   if (!service.isPersistenceAvailable()) {
-    throw new NextGenError('Artifacts persistence is unavailable; refusing volatile storage', 503);
+    throw new Stage7Error('Artifacts persistence is unavailable; refusing volatile storage', 503);
   }
   next();
 }));

@@ -23,13 +23,13 @@ The repository contains open product decisions and skills that are not yet shipp
 [the comprehensive audit](./docs/Comprehensive%20Audit%20Report%20-%20Design%20Doc%20v7.md).
 Before relying on a particular assistant, verify its skills, connectors, credentials, and tests.
 
-### Nextgen and legacy code
+### Stage7 and legacy code
 
-`services/`, `shared-nextgen/`, and `frontend-nextgen/` are the active Nextgen implementation and
+`services/`, `shared/`, and `frontend/` are the active Stage7 implementation and
 workspace layout. `docs/archive/` contains historical design material, and "legacy" terminology in
 individual modules refers to compatibility paths or older import conventions. This is a mixed
 repository rather than a packaged migration where every legacy surface has already been removed.
-Use the active Nextgen paths above when developing or deploying.
+Use the active Stage7 paths above when developing or deploying.
 
 ### Tenancy and organizations
 
@@ -110,7 +110,7 @@ The license is published both in the repository and in GitHub's repository metad
 The tool-executor unit suite is currently green: **86 suites and 3004 tests pass**. Run the same focused suite locally with:
 
 ```bash
-npm test --workspace=@stage7-nextgen/tool-executor -- --runInBand
+npm test --workspace=@stage7/tool-executor -- --runInBand
 ```
 
 ## Key Components
@@ -241,17 +241,17 @@ Common issues and solutions:
 
 ### Project Structure
 
- - `services/`: NextGen service components (gateway, worker-pool, brain, temporal, vault, artifacts, auth, agent-runtime, tool-executor)
-- `shared-nextgen/`: NextGen shared utilities and types
-- `frontend-nextgen/`: React + Vite frontend application
-- `docs/`: Documentation including the NextGen rebuild proposal
+ - `services/`: Stage7 service components (gateway, worker-pool, brain, temporal, vault, artifacts, auth, agent-runtime, tool-executor)
+- `shared/`: Stage7 shared utilities and types
+- `frontend/`: React + Vite frontend application
+- `docs/`: Documentation including the Stage7 rebuild proposal
 - `docker-compose.yaml`: Docker Compose file for running the system
 
 ### Adding a New Service
 
 1. Create a new directory under `services/`
 2. Implement the service with `src/`, `__tests__/`, `package.json`, `tsconfig.json`, and `dockerfile`
-3. Use `@stage7-nextgen/shared` for shared utilities (not legacy shared packages)
+3. Use `@stage7/shared` for shared utilities (not legacy shared packages)
 4. Add the service to the Docker Compose file
 5. Register the service with the Unified API Gateway for service discovery
 6. Update `.env.example` with any new environment variables

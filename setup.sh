@@ -16,7 +16,7 @@ generate_secret() {
 echo "🚀 Stage7 Setup and Launch Script 🚀"
 echo ""
 echo "Profile Structure:"
-echo "  - NextGen services are the default and always run"
+echo "  - Stage7 services are the default and always run"
 echo "  - All services are managed via Docker Compose"
 echo "  - Assistant selection: STAGE7_ASSISTANTS controls which assistants load"
 echo "  - Use --assistants to select one, many, or custom assistants"

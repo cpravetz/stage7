@@ -1,5 +1,5 @@
 import { DistillationKnowledgeStore, PersistHeuristicsInput } from '../src/services/DistillationKnowledgeStore';
-import { HeuristicEntry, StoredKnowledgeEntry } from '@stage7-nextgen/shared';
+import { HeuristicEntry, StoredKnowledgeEntry } from '@stage7/shared';
 
 type Call = { url: string; method: string; body?: string };
 type FakeDoc = { id: string; data: StoredKnowledgeEntry & { ts: string } };

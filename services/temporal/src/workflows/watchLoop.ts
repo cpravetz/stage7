@@ -1,4 +1,4 @@
-import { logger } from '@stage7-nextgen/shared'
+import { logger } from '@stage7/shared'
 
 /** Default cadence when a watch does not declare a usable one. */
 export const DEFAULT_CADENCE_MS = 24 * 60 * 60 * 1000

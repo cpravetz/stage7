@@ -1,4 +1,4 @@
-import { Plan } from '@stage7-nextgen/shared'
+import { Plan } from '@stage7/shared'
 import { runMissionDirect } from '../src/activities/missionActivity'
 import { MissionOrchestrator } from '../src/planner/MissionOrchestrator'
 import { WorkflowInput } from '../src/types/workflow'

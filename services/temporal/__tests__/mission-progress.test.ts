@@ -1,4 +1,4 @@
-import { Plan } from '@stage7-nextgen/shared';
+import { Plan } from '@stage7/shared';
 import { getMissionResumeProgress } from '../src/recovery/missionProgress';
 
 describe('mission resume progress', () => {

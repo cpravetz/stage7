@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express'
 import { z } from 'zod'
-import { asyncHandler, httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared'
+import { asyncHandler, httpRequest, interServiceTimeoutMs } from '@stage7/shared'
 import logger from '../utils/logger'
 
 const router: Router = Router()

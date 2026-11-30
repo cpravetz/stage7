@@ -1,5 +1,5 @@
 import { MissionToSkillCompiler } from '../src/adk/compilers/mission-skill-compiler';
-import type { SkillCompilationRequest } from '@stage7-nextgen/shared';
+import type { SkillCompilationRequest } from '@stage7/shared';
 
 const request: SkillCompilationRequest = {
   trajectory: {

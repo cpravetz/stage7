@@ -1,5 +1,5 @@
 import httpProxy from 'http-proxy';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 
 export class ServiceProxy {
   private proxies: Map<string, httpProxy> = new Map();

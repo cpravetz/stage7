@@ -12,6 +12,6 @@ module.exports = {
     '^.+\\.ts$': 'ts-jest',
   },
   moduleNameMapper: {
-    '^@stage7-nextgen/shared$': '<rootDir>/../../shared-nextgen/src',
+    '^@stage7/shared$': '<rootDir>/../../shared/src',
   },
 };

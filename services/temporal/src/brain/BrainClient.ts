@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { parsePlanJson } from '../planner/planJson';
 
 export interface BrainCompleteRequest<T> {

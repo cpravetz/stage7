@@ -8,7 +8,7 @@ import {
   PLANNER_SYSTEM_PROMPT,
   PlannerProgress,
 } from '../src/planner/MissionPlanner';
-import { BRAIN_MODEL_SELECTION_EXHAUSTED, BRAIN_MODEL_SELECTION_RETRY, Plan } from '@stage7-nextgen/shared';
+import { BRAIN_MODEL_SELECTION_EXHAUSTED, BRAIN_MODEL_SELECTION_RETRY, Plan } from '@stage7/shared';
 
 function complete(deliverables = 'deliverables') {
   const base = (name: string) => ({

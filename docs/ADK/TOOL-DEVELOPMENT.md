@@ -333,7 +333,7 @@ the request deadline in production.
 ## Tool result presentation
 
 A code Tool can control its user-facing result layout by returning `present` blocks. The contract lives in
-[../../shared-nextgen/src/types/common.ts](../../shared-nextgen/src/types/common.ts) and is the only
+[../../shared/src/types/common.ts](../../shared/src/types/common.ts) and is the only
 thing a renderer needs to know:
 
 ```ts

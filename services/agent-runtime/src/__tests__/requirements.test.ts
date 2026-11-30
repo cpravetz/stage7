@@ -1,4 +1,4 @@
-import { BRAIN_OPTIMIZE_FOR_CONTEXT_KEY, BRAIN_ROUTING_SESSION_CONTEXT_KEY } from '@stage7-nextgen/shared'
+import { BRAIN_OPTIMIZE_FOR_CONTEXT_KEY, BRAIN_ROUTING_SESSION_CONTEXT_KEY } from '@stage7/shared'
 import {
   hasExternalActionReceipt,
   missingExpectedArtifactSections,

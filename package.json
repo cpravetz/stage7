@@ -2,18 +2,18 @@
   "name": "cktmcs",
   "private": true,
   "workspaces": [
-    "shared-nextgen",
+    "shared",
     "services/*"
   ],
   "scripts": {
-    "build": "npm run build -w @stage7-nextgen/shared -w @stage7-nextgen/artifacts && npm run build -w @stage7-nextgen/agent-runtime -w @stage7-nextgen/auth -w @stage7-nextgen/brain -w @stage7-nextgen/gateway -w @stage7-nextgen/temporal -w @stage7-nextgen/tool-executor -w @stage7-nextgen/vault -w @stage7-nextgen/worker-pool",
+    "build": "npm run build -w @stage7/shared -w @stage7/artifacts && npm run build -w @stage7/agent-runtime -w @stage7/auth -w @stage7/brain -w @stage7/gateway -w @stage7/temporal -w @stage7/tool-executor -w @stage7/vault -w @stage7/worker-pool",
     "start": "node dist/index.js",
     "lint:md": "markdownlint --config .markdownlint.json \"**/*.md\"",
     "test": "jest",
     "test:integration": "jest --testPathPatterns=tests/integration",
     "adk:validate": "ts-node --transpile-only services/tool-executor/src/adk/cli.ts",
     "dev": "ts-node-dev --respawn src/index.ts",
-    "lint": "eslint --config eslint.config.js services/tool-executor/src services/worker-pool/src shared-nextgen/src --ext .ts,.js --ignore-pattern '**/dist/**'"
+    "lint": "eslint --config eslint.config.js services/tool-executor/src services/worker-pool/src shared/src --ext .ts,.js --ignore-pattern '**/dist/**'"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

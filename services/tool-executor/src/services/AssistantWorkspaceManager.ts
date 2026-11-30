@@ -1,6 +1,6 @@
 import { WorkflowState, AssistantWorkspace, WorkspaceApprovalEntry, WorkspaceExecutionEntry, WorkspaceRevision, StateTransitionEvent, WorkflowStateContract, RuntimeWorkflow, RuntimeWorkflowAction } from '../types';
 import { AssistantWorkflow } from '../adk/workflow-common';
-import { httpRequest, interServiceTimeoutMs } from '@stage7-nextgen/shared';
+import { httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import logger from '../utils/logger';
 
 // Runtime persistence goes through the MongoDB-backed Artifacts service, not

@@ -5,7 +5,7 @@ import type {
   CompiledADKSkillModule,
   SkillCompilationRequest,
   SkillCategory,
-} from '@stage7-nextgen/shared';
+} from '@stage7/shared';
 import { createCodeSkill } from '../code-skill-factory';
 import type { Tool } from '../../types';
 

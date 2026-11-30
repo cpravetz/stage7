@@ -5,7 +5,7 @@ import {
   EmbeddingsClient,
   embeddableContentHash,
   logger,
-} from '@stage7-nextgen/shared';
+} from '@stage7/shared';
 
 /**
  * Upper bound on `acquired` knowledge entries per assistant. Distillation

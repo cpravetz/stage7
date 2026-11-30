@@ -1,6 +1,6 @@
 import { MissionOrchestrator } from '../src/planner/MissionOrchestrator'
 import { MissionContext } from '../src/planner/MissionOrchestrator'
-import { Plan } from '@stage7-nextgen/shared'
+import { Plan } from '@stage7/shared'
 import { MISSION_TASK_EXECUTION_POLICY, MissionAgentRuntime } from '../src/agent/MissionAgentRuntime'
 import type { MissionActivityCheckpoint } from '../src/types/workflow'
 import { completedTaskIdsWithSummaries } from '../src/types/workflow'

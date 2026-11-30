@@ -1,5 +1,5 @@
 import { MissionStageCompletedListener } from '../src/listeners/MissionStageCompletedListener';
-import type { Plan } from '@stage7-nextgen/shared';
+import type { Plan } from '@stage7/shared';
 import type { MissionPhaseOutput, WorkflowInput } from '../src/types/workflow';
 
 type Call = { url: string; body: Record<string, unknown> };

@@ -1,4 +1,4 @@
-import { logger } from '@stage7-nextgen/shared'
+import { logger } from '@stage7/shared'
 import { proxyActivities } from '@temporalio/workflow'
 import type { WatchActivities } from '../activities/watchActivity'
 import { WorkflowResult } from '../types/workflow'

@@ -3,7 +3,7 @@ import type { FeedEvent } from '../stores/feedStore';
 /**
  * Agent runtime internals (tool manifests, execution receipts, reviewer
  * instructions) are reasoning addressed to other agents, not conversation.
- * The same policy lives in `shared-nextgen/src/utils/agentMessages.ts` for the
+ * The same policy lives in `shared/src/utils/agentMessages.ts` for the
  * services; the browser bundle keeps its own copy because the shared workspace
  * is CommonJS and cannot be named-imported by the Vite build.
  */

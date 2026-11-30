@@ -1,7 +1,7 @@
 {
-  "name": "@stage7-nextgen/artifacts",
+  "name": "@stage7/artifacts",
   "version": "1.0.0",
-  "description": "Stage7 NextGen Artifacts Service (document/mission/agent state, vector search, mission event log)",
+  "description": "Stage7 Artifacts Service (document/mission/agent state, vector search, mission event log)",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",

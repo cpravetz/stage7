@@ -11,7 +11,7 @@
  * default for an unverified tool is the highest-risk class (external_action).
  */
 
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { MCPClient, MCPHTTPClient, MCPServerConfig } from './MCPClient';
 import { mcpLibrarySourceRegistry } from './MCPLibrarySourceRegistry';
 import type {

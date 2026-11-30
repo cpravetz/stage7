@@ -56,7 +56,7 @@ async function main() {
     console.error('MONGO_URI is required (same variable the vault service uses).');
     process.exit(1);
   }
-  // Mirrors shared-nextgen/src/data/mongo.ts: MONGO_DB, then 'stage7'.
+  // Mirrors shared/src/data/mongo.ts: MONGO_DB, then 'stage7'.
   const dbName = process.env.MONGO_DB || 'stage7';
   const targetTenant = args.tenant || process.env.ADMIN_TENANT || 'tenant-1';
 

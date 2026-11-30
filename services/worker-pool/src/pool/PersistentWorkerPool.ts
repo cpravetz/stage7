@@ -1,6 +1,6 @@
 import { WorkerPool } from '../pool/WorkerPool';
 import { WorkerStatus, WorkerTask } from '../types/worker';
-import { ArtifactsService } from '@stage7-nextgen/artifacts';
+import { ArtifactsService } from '@stage7/artifacts';
 
 export class PersistentWorkerPool {
   private pool: WorkerPool;

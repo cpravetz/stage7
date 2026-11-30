@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
-import { logger, httpRequest } from '@stage7-nextgen/shared';
+import { logger, httpRequest } from '@stage7/shared';
 import type {
   MissionTrajectoryLog,
   SkillCategory,
   TrajectoryAgentRole,
-} from '@stage7-nextgen/shared';
-import type { Plan } from '@stage7-nextgen/shared';
+} from '@stage7/shared';
+import type { Plan } from '@stage7/shared';
 import type { MissionPhaseOutput } from '../types/workflow';
 import type { WorkflowInput } from '../types/workflow';
 

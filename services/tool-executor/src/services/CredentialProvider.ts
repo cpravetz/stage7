@@ -1,4 +1,4 @@
-import { logger } from '@stage7-nextgen/shared';
+import { logger } from '@stage7/shared';
 import { assertVaultBaseUrl, decryptVaultSecret, listVaultSecretNames, storeVaultSecret, vaultBaseUrl } from '../utils/vaultClient';
 
 export interface ToolCredentials {

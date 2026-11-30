@@ -1,7 +1,7 @@
 import { AssistantLoader } from '../services/AssistantLoader';
 import { AssistantExecutor } from '../services/AssistantExecutor';
 import { KnowledgeService } from '../services/KnowledgeService';
-import { ArtifactsService } from '@stage7-nextgen/artifacts';
+import { ArtifactsService } from '@stage7/artifacts';
 import { buildAssistantManifest, parseSTAGE7_ASSISTANTS, validateManifest, filterCatalogByManifest, type AssistantManifest } from '../data/assistantManifest';
 
 const persistence = new ArtifactsService();
