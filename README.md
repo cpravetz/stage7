@@ -124,12 +124,21 @@ npm test --workspace=@stage7/tool-executor -- --runInBand
        This data helps in identifying provider failures and cache effectiveness.
      - **Dashboard Service Health**: The Dashboard polls the gateway service registry and shows the
        reported health of every registered service, alongside running missions and the live event feed.
-     - **Agent Network Graph**: A dynamic, interactive graph visualizing the relationships and communication flow between agents within a mission. This graph allows users to:
-       - **Observe Agent Interactions**: See which agents are communicating with each other and the nature of their interactions.
-       - **Track Task Delegation**: Visualize the delegation of tasks from one agent to another.
-       - **Identify Bottlenecks**: Pinpoint agents that are overloaded or causing delays in the mission execution.
-       - **Understand Mission Flow**: Gain a holistic view of how a complex mission is being executed by the distributed agent system.
-       - **Inspect Agent State**: Click on individual agents to view their current status, assigned role, and recent activities.
+     - **Agent Network Graph**: An interactive graph in the Mission Room's Agents tab (List | Graph toggle)
+       visualizing the agent topology of a mission. It renders role-labeled, status-colored nodes for every
+       mission agent, with:
+       - **Observed Edges (solid)**: Solid lines show activity recorded in the mission feed — task dispatch
+         from the Mission Director to each executing agent (with a count of task events), and the
+         operator↔director conversation line.
+       - **Planned Artifact Flow (dashed)**: Dashed lines show artifact dependencies declared in the mission
+         plan (`dependsOnTaskIds`) between the agents that own the producing and consuming tasks. These are
+         planned structure enforced by the orchestrator, not live agent-to-agent messaging — the feed does not
+         record direct agent-to-agent delegation.
+       - **Inspect Agent State**: Click on a node to view its current status, assigned role, task/brain/tool
+         call counts, and latest activity.
+       Note: the live event window holds the most recent 500 events per session; a freshly loaded mission room
+       rehydrates the full persisted history, so reloading the page restores any edges an extended session
+       trimmed.
 
 ### Infrastructure
 
