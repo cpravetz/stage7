@@ -2,7 +2,7 @@ import { logger } from '@stage7/shared';
 import { ToolCredentials } from '../services/CredentialProvider';
 
 export interface VendorApiOptions {
-  vendor: 'jira' | 'confluence' | 'slack' | 'github';
+  vendor: 'jira' | 'confluence' | 'slack';
   operation: string;
   input: Record<string, unknown>;
   idempotencyKey?: string;
@@ -73,9 +73,6 @@ export class VendorApiExecutor {
         case 'slack':
           result = await this.executeSlack(token, operation, input, idempotencyKey);
           break;
-        case 'github':
-          result = await this.executeGithub(token, operation, input, idempotencyKey);
-          break;
         default:
           return { success: false, error: `Unsupported vendor: ${vendor}`, durationMs: Date.now() - startTime, idempotencyKey, outcomeKnown: true };
       }
@@ -108,7 +105,6 @@ export class VendorApiExecutor {
   }
 
   private reconciliationNote(vendor: string): string {
-    if (vendor === 'github') return 'GitHub accepted the request. Some GitHub operations support idempotent behavior by resource identity; no universal idempotency header was assumed.';
     if (vendor === 'slack') return 'Slack accepted the request. Slack chat.postMessage is not automatically deduped by this header; callers should use provider-specific dedup/lookup when retry safety matters.';
     return 'Vendor accepted the request. Idempotency/dedup behavior is provider/operation specific; if a response is lost, use lookupUrl or provider status APIs before retrying when available.';
   }
@@ -117,7 +113,6 @@ export class VendorApiExecutor {
     if (!result || typeof result !== 'object') return undefined;
     const r = result as any;
     if (vendor === 'jira') return r.key || r.id;
-    if (vendor === 'github') return String(r.id || r.number || r.node_id || '') || undefined;
     if (vendor === 'slack') return r.ts || r.channel || undefined;
     if (vendor === 'confluence') return r.id || r._links?.webui || undefined;
     return undefined;
@@ -246,45 +241,5 @@ export class VendorApiExecutor {
     }
 
     throw new Error(`Unsupported Slack operation: ${operation}`);
-  }
-
-  private async executeGithub(token: string, operation: string, input: Record<string, unknown>, idempotencyKey?: string): Promise<unknown> {
-    const headers: Record<string, string> = {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'Accept': 'application/vnd.github+json',
-      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-    };
-
-    if (operation === 'create_issue') {
-      const [owner, repo] = ((input.repo as string) || '').split('/');
-      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ title: input.title, body: input.body, labels: input.labels, assignees: input.assignees }),
-      });
-      if (!res.ok) throw new Error(`GitHub issue creation failed: ${res.status}`);
-      return await res.json();
-    }
-
-    if (operation === 'list_issues') {
-      const [owner, repo] = ((input.repo as string) || '').split('/');
-      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues?state=${input.state || 'open'}&per_page=${input.perPage || 50}`, { headers });
-      if (!res.ok) throw new Error(`GitHub list issues failed: ${res.status}`);
-      return await res.json();
-    }
-
-    if (operation === 'create_pr') {
-      const [owner, repo] = ((input.repo as string) || '').split('/');
-      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/pulls`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ title: input.title, head: input.head, base: input.base, body: input.body }),
-      });
-      if (!res.ok) throw new Error(`GitHub PR creation failed: ${res.status}`);
-      return await res.json();
-    }
-
-    throw new Error(`Unsupported GitHub operation: ${operation}`);
   }
 }

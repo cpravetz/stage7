@@ -68,7 +68,7 @@ describe('ToolManifestLoader executor validation', () => {
     try {
       new ToolManifestLoader([root]).loadAll();
     } catch (err) {
-      expect((err as Error).message).toContain('jira, confluence, slack, github');
+      expect((err as Error).message).toContain('jira, confluence, slack');
     }
   });
 

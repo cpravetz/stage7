@@ -19,6 +19,59 @@ export interface MCPServerConfig {
   url?: string;
   env?: Record<string, string>;
   headers?: Record<string, string>;
+  /**
+   * Credential sources resolved through CredentialProvider at registration
+   * time. Values substitute into `env`/`headers` via `${credentials.<key>}`
+   * placeholders, so secret values never live in the config itself.
+   */
+  credentials?: MCPServerCredentialSource[];
+}
+
+/** One credential an MCP server needs, resolved executor-side before connect. */
+export interface MCPServerCredentialSource {
+  /** Name the resolved value is exposed under: `${credentials.<key>}`. */
+  key: string;
+  vaultSecretId?: string;
+  envVar?: string;
+}
+
+/**
+ * Substitute `${credentials.<key>}` placeholders in an MCP server's env and
+ * header templates with resolved credential values.
+ *
+ * Pure so registration can fail loudly on an unresolvable placeholder before
+ * any process spawns or request goes out — an MCP server that starts without
+ * its token fails later with an auth error that hides the real cause.
+ *
+ * @returns the substituted maps, or `missing` naming the map whose placeholders
+ *   did not all resolve.
+ */
+export function substituteMcpCredentials(
+  templates: { env?: Record<string, string>; headers?: Record<string, string> },
+  resolved: Record<string, string | undefined>,
+): { env?: Record<string, string>; headers?: Record<string, string>; missing?: string } {
+  const substitute = (value: string): string | undefined =>
+    value.replace(/\$\{credentials\.([A-Za-z0-9_-]+)\}/g, (match, key: string) => {
+      const v = resolved[key];
+      return v !== undefined && v !== '' ? v : match;
+    });
+  const walk = (map?: Record<string, string>): Record<string, string> | undefined => {
+    if (!map) return undefined;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(map)) {
+      const substituted = substitute(v);
+      if (substituted === undefined || substituted.includes('${credentials.')) {
+        return undefined;
+      }
+      out[k] = substituted;
+    }
+    return out;
+  };
+  const env = walk(templates.env);
+  if (templates.env && !env) return { missing: 'env' };
+  const headers = walk(templates.headers);
+  if (templates.headers && !headers) return { missing: 'headers' };
+  return { env, headers };
 }
 
 export class MCPClient {
