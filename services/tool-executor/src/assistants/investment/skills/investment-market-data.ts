@@ -52,7 +52,7 @@ const INVESTMENT_MARKET_DATA = createDeclarativeCodeSkill({
   emitEvent: 'investment.market_data.refreshed',
   domainKnowledge: 'Market data retrieval, ticker symbols, OHLCV time series, fundamental ratios, options chains, economic calendar events',
   triggers: [
-    { kind: 'schedule', cadence: 'daily market data refresh' },
+    { kind: 'schedule', cadence: 'daily' },
     { kind: 'user', phrase_examples: ['Get quotes for AAPL and MSFT', 'Show historical prices for TSLA', 'Look up Apple fundamentals', 'Check the economic calendar'] },
   ],
   isSkill: true,

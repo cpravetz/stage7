@@ -29,7 +29,7 @@ const BILL_PAY_REBALANCING = createDeclarativeCodeSkill({
   inputSchema: billPayRebalancingInputSchema,
   outputSchema: investmentResultSchema('Obligation tracking results, fee analysis, and staged transfer records'),
   triggers: [
-    { kind: 'schedule', cadence: 'daily obligation review' },
+    { kind: 'schedule', cadence: 'daily' },
     { kind: 'user', phrase_examples: ['Track my bills', 'Review upcoming payments', 'Stage a transfer', 'Check portfolio drift', 'Flag unusual fees'] }
   ],
   isSkill: true,

@@ -75,3 +75,90 @@ describe('unschedulable-cadence validation', () => {
     expect(reported).toEqual([]);
   });
 });
+
+describe('schedule-trigger schedulability', () => {
+  const catalog = buildCatalog();
+
+  const reports = validateCatalog(catalog);
+  const cadenceFindings = reports.flatMap((report) =>
+    report.findings.filter((finding) => finding.rule === 'unschedulable-cadence'),
+  );
+  const cronFindings = reports.flatMap((report) =>
+    report.findings.filter((finding) => finding.rule === 'invalid-cron-expression'),
+  );
+
+  /**
+   * The thirteen Skills whose cadence names no period a scheduler could honour
+   * ("Periodic DR readiness check", "Pre-bet risk check"). Their declarations
+   * stay shipped — an isSkill Skill cannot drop its only trigger — and they
+   * stay inert at runtime. Pinned so the list only changes consciously: fixing
+   * one means deleting a line here; adding one means adding one.
+   */
+  const PENDING_CADENCE_SKILLS = [
+    'analyze-performance',
+    'budget-tracking',
+    'career-job-market-positioning-evaluator',
+    'cto-disaster-recovery-planner',
+    'cto-team-delivery-health-evaluator',
+    'finance-modeling-analysis',
+    'marketing-audience-insights',
+    'marketing-seo',
+    'reporting-data-ops',
+    'restaurant-financial-forecast-evaluator',
+    'risk-regulatory-advisory',
+    'sports-bankroll-co-pilot',
+    'sports-ingame-predictive-modeling-scheduled',
+  ];
+
+  it('leaves only the documented pending cadences as warnings', () => {
+    const reported = cadenceFindings
+      .map((finding) => finding.location)
+      .map((location) => location.replace(/^.*skills\/|\.ts\.triggers$/g, ''))
+      .sort();
+    expect(reported).toEqual([...PENDING_CADENCE_SKILLS].sort());
+    expect(cadenceFindings.every((finding) => finding.severity === 'warning')).toBe(true);
+  });
+
+  it('ships no cron expression the parser cannot read', () => {
+    expect(cronFindings).toEqual([]);
+  });
+
+  it('rejects a declared cron that does not parse as an error', () => {
+    const original = catalog.blueprints.get(catalog.order[0]);
+    expect(original).toBeDefined();
+
+    const blueprint = JSON.parse(JSON.stringify(original)) as AssistantBlueprint;
+    const skill = allBlueprintSkills(blueprint).find((tool) =>
+      tool.triggers?.some((candidate) => candidate.kind === 'schedule'),
+    )!;
+    const trigger = skill.triggers!.find((candidate) => candidate.kind === 'schedule')!;
+    trigger.cadence = undefined;
+    trigger.cron = 'every tuesday maybe';
+
+    const reported = validateBlueprint(blueprint).findings.filter(
+      (finding) => finding.rule === 'invalid-cron-expression' && finding.location.includes(skill.id),
+    );
+    expect(reported).toHaveLength(1);
+    expect(reported[0].severity).toBe('error');
+    expect(reported[0].message).toContain('does not parse');
+  });
+
+  it('keeps a prose cadence a warning, not an error', () => {
+    const original = catalog.blueprints.get(catalog.order[0]);
+    expect(original).toBeDefined();
+
+    const blueprint = JSON.parse(JSON.stringify(original)) as AssistantBlueprint;
+    const skill = allBlueprintSkills(blueprint).find((tool) =>
+      tool.triggers?.some((candidate) => candidate.kind === 'schedule'),
+    )!;
+    const trigger = skill.triggers!.find((candidate) => candidate.kind === 'schedule')!;
+    trigger.cron = undefined;
+    trigger.cadence = 'periodic whatever monitoring';
+
+    const reported = validateBlueprint(blueprint).findings.filter(
+      (finding) => finding.rule === 'unschedulable-cadence' && finding.location.includes(skill.id),
+    );
+    expect(reported).toHaveLength(1);
+    expect(reported[0].severity).toBe('warning');
+  });
+});

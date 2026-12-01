@@ -38,7 +38,7 @@ export const RESTAURANT_SHIFT_PREP_LIST_COPILOT = createDeclarativeCodeSkill({
         'Allocate staff',
       ],
     },
-    { kind: 'schedule', cadence: 'Daily shift prep list generation' },
+    { kind: 'schedule', cadence: 'daily' },
   ],
   isSkill: true,
   tier: 'aid',

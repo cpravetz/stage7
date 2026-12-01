@@ -41,7 +41,7 @@ export const CONTENT_STRATEGY_SEO_EVALUATOR = createDeclarativeCodeSkill({
   },
   outputSchema: contentResultSchema('Evaluated records, averages, and the coverage of connected analytics'),
   triggers: [
-    { kind: 'schedule', cadence: 'weekly editorial performance review against the prior cycle' },
+    { kind: 'schedule', cadence: 'weekly' },
     { kind: 'user', phrase_examples: ['evaluate content strategy', 'which content is working', 'review content performance'] },
   ],
   isSkill: true,

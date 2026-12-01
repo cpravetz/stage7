@@ -41,7 +41,7 @@ export const MARKETING_REPORTS_SCHEDULED = createDeclarativeCodeSkill({
     additionalProperties: false,
   },
   triggers: [
-    { kind: 'schedule', cadence: 'Weekly campaign report' },
+    { kind: 'schedule', cadence: 'weekly' },
   ],
   isSkill: true,
   tier: 'advise',

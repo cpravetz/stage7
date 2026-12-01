@@ -56,7 +56,7 @@ const COMPLIANCE_TRACKING_SCHEDULED = createDeclarativeCodeSkill({
   tier: 'advise',
   domainKnowledge: 'Regulatory compliance frameworks (GDPR, HIPAA, SOX, PCI-DSS, FERPA), audit horizon planning, and compliance risk scorecarding',
   triggers: [
-    { kind: 'schedule', cadence: 'Monthly compliance audit (1st of month 06:00)' },
+    { kind: 'schedule', cron: '0 6 1 * *' },
   ],
   async handler(input, ctx) {
     const sources = Array.isArray(ctx.config?.sources) ? (ctx.config!.sources as unknown[]).map(String) : [];

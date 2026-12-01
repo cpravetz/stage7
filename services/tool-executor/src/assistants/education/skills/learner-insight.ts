@@ -71,7 +71,7 @@ export const LEARNER_INSIGHT = createExternalActionSkill({
   manifest: { actionLabel: 'Review learner insights' },
   isSkill: true,
   triggers: [
-    { kind: 'schedule', cadence: 'Daily learner-data monitoring via LMS integration' },
+    { kind: 'schedule', cadence: 'daily' },
   ],
 });
 

@@ -36,7 +36,7 @@ export const HR_HIRING_ANALYTICS = createDeclarativeCodeSkill({
   tier: 'advise',
   domainKnowledge: HR_DOMAIN_KNOWLEDGE,
   triggers: [
-    { kind: 'schedule', cadence: 'Weekly hiring pipeline report' },
+    { kind: 'schedule', cadence: 'weekly' },
   ],
   isSkill: true,
   async handler(input, ctx) {

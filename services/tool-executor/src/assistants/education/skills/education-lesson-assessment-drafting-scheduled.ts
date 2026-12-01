@@ -42,7 +42,7 @@ export const LESSON_ASSESSMENT_DRAFTING_SCHEDULED = createDeclarativeCodeSkill({
     additionalProperties: false,
   },
   triggers: [
-    { kind: 'schedule', cadence: 'Weekly assessment gap sweep (Mondays 05:00)' },
+    { kind: 'schedule', cron: '0 5 * * 1' },
   ],
   manifest: {},
   handler: async function handler(input, ctx) {
