@@ -1937,16 +1937,23 @@ console.log(JSON.stringify({ success: true, data: cfg }));`,
       };
       const previousVaultUrl = process.env.VAULT_URL;
       process.env.VAULT_URL = 'http://vault.test';
-      const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          plaintext: JSON.stringify({
-            token: 'token-value',
-            endpoint: 'https://service.test',
+      const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (input) => {
+        // Only the stored bundle (resolved by id at submission) exists; no
+        // tool binding has been saved, so the first run must still interrupt.
+        if (String(input).includes('/api/vault/secrets/name/')) {
+          return { ok: false, status: 404, json: async () => ({ error: 'Secret not found' }) } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            plaintext: JSON.stringify({
+              token: 'token-value',
+              endpoint: 'https://service.test',
+            }),
           }),
-        }),
-      } as Response);
+        } as Response;
+      });
 
       try {
         await request(app).post('/api/tools').send(credentialTool);

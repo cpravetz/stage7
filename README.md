@@ -51,6 +51,18 @@ flowchart LR
     Temporal --> Artifacts[(Artifacts)]
 ```
 
+## Screenshots
+
+### Mission Room
+The Mission Room is the central hub for running and monitoring missions. It shows the agent network graph, task execution, live event feed, and artifact flow.
+
+![Mission Room](./docs/Screenshot1%20Mission%20Room.png)
+
+### Artifacts Page
+The Artifacts page displays all generated artifacts from missions, allowing users to browse, search, and inspect mission outputs.
+
+![Artifacts Page](./docs/Screenshot02%20Artifacts.png)
+
 ## 🚀 Quick Start
 
 The easiest way to set up and launch Stage7 is using the interactive `setup.sh` script. It checks prerequisites, creates `.env`, builds the Docker images, and starts the full stack.

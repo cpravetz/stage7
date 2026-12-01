@@ -139,3 +139,94 @@ describe('OverviewPanel tool-run spend refusals', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
+
+describe('OverviewPanel user-triggered skill configuration gate', () => {
+  afterEach(() => {
+    cleanup();
+    useAssistantViewStore.setState({ assistantViews: {} });
+    vi.unstubAllGlobals();
+  });
+
+  function renderWithSkill(skill: Record<string, unknown>, tool: ToolBinding, entity: Entity) {
+    return render(
+      <MemoryRouter>
+        <OverviewPanel
+          entity={entity}
+          toolBindings={[tool]}
+          availableSkills={[skill as never]}
+          knowledgeEntries={[]}
+          transactionGuidanceEntries={[]}
+          memoryContext={{}}
+          missionInput=""
+          setMissionInput={vi.fn()}
+          recurrence={null}
+          setRecurrence={vi.fn()}
+          recurringMissions={[]}
+          stopRecurringMission={vi.fn()}
+          running={false}
+          runMission={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+  }
+
+  it('replaces Run with "Please configure" when a required config value is missing', () => {
+    const entity = makeEntity();
+    const tool = { name: 'gated', enabled: true } as unknown as ToolBinding;
+    const skill = {
+      id: 'gated',
+      key: 'gated',
+      name: 'Gated',
+      description: 'needs config',
+      triggers: [{ kind: 'user' }],
+      configSchema: { type: 'object', properties: { apiKey: { type: 'string' } }, required: ['apiKey'] },
+    };
+    renderWithSkill(skill, tool, entity);
+
+    expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument();
+    const configure = screen.getByRole('button', { name: 'Please configure' });
+    fireEvent.click(configure);
+
+    const view = useAssistantViewStore.getState().assistantViews[entity.id];
+    expect(view?.activeTab).toBe('tool-settings');
+    expect(view?.pendingConfigSkill).toBe('gated');
+  });
+
+  it('shows Run (not "Please configure") when required config is already provided', () => {
+    const entity = makeEntity();
+    const tool = {
+      name: 'gated',
+      enabled: true,
+      config: { apiKey: 'sk-123' },
+    } as unknown as ToolBinding;
+    const skill = {
+      id: 'gated',
+      key: 'gated',
+      name: 'Gated',
+      description: 'needs config',
+      triggers: [{ kind: 'user' }],
+      configSchema: { type: 'object', properties: { apiKey: { type: 'string' } }, required: ['apiKey'] },
+    };
+    renderWithSkill(skill, tool, entity);
+
+    expect(screen.getByRole('button', { name: 'Run' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Please configure' })).not.toBeInTheDocument();
+  });
+
+  it('gates a skill whose schema has no required fields but nothing is configured yet', () => {
+    const entity = makeEntity();
+    const tool = { name: 'gated', enabled: true } as unknown as ToolBinding;
+    const skill = {
+      id: 'gated',
+      key: 'gated',
+      name: 'Gated',
+      description: 'optional settings only',
+      triggers: [{ kind: 'user' }],
+      configSchema: { type: 'object', properties: { endpointUrl: { type: 'string' } } },
+    };
+    renderWithSkill(skill, tool, entity);
+
+    expect(screen.getByRole('button', { name: 'Please configure' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument();
+  });
+});

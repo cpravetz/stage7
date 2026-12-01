@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { ToolBinding } from '../types/workspace';
 import { SchemaFields } from '../components/SchemaFields';
 import { getToolConfigSchema, getToolDisplayName, getToolDescription, getSchemaProperties } from '../utils/workspaceHelpers';
+import { useAssistantViewStore } from '../stores/assistantViewStore';
 
 interface ToolsPanelProps {
   toolBindings: ToolBinding[];
@@ -17,7 +19,6 @@ interface ToolsPanelProps {
 
 export const ToolsPanel = ({
   toolBindings,
-  availableTools,
   availableSkills,
   saving,
   saveError,
@@ -25,10 +26,28 @@ export const ToolsPanel = ({
   toggleToolBinding,
   removeCustomTool,
   scheduleSave,
+  entity,
 }: ToolsPanelProps) => {
   const getDisplayName = (tool: ToolBinding) => getToolDisplayName(tool, availableSkills);
   const getDescription = (tool: ToolBinding) => getToolDescription(tool, availableSkills);
   const getConfigSchema = (tool: ToolBinding) => getToolConfigSchema(tool, availableSkills);
+
+  // When the Overview "Please configure" button is clicked it switches to this
+  // tab and records which skill to reveal. Scroll that skill's settings into
+  // view, then clear the request so it does not re-fire on later renders.
+  const pendingConfigSkill = useAssistantViewStore(
+    (s) => s.assistantViews[entity?.id ?? '']?.pendingConfigSkill ?? null,
+  );
+  useEffect(() => {
+    if (!pendingConfigSkill || !entity) return;
+    const el = document.getElementById(`skill-settings-${pendingConfigSkill}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('skill-settings-highlight');
+      window.setTimeout(() => el.classList.remove('skill-settings-highlight'), 2000);
+    }
+    useAssistantViewStore.getState().setField(entity.id, 'pendingConfigSkill', null);
+  }, [pendingConfigSkill, entity]);
 
   return (
     <div className="grid two-col">
@@ -45,7 +64,7 @@ export const ToolsPanel = ({
               const consumes = (skill?.manifest?.consumes as string[] | undefined) || [];
 
               return (
-                <li key={tool.name} className={tool.enabled ? 'enabled' : 'disabled'}>
+                <li key={tool.name} id={`skill-settings-${tool.name}`} className={tool.enabled ? 'enabled' : 'disabled'}>
                   <div className="tool-info">
                     <strong>{getDisplayName(tool)}</strong>
                     <p>{getDescription(tool)}</p>
@@ -104,18 +123,6 @@ export const ToolsPanel = ({
         {saveError && <div className="error-banner">{saveError}</div>}
       </div>
 
-      <div className="card">
-        <h3>Available General Tools</h3>
-        <p className="hint">Legacy Stage7 tools registered in the platform (not bindable to assistants).</p>
-        <ul className="available-tools-list">
-          {availableTools.map((tool) => (
-            <li key={tool.id}>
-              <strong>{tool.name}</strong>
-              <p>{tool.description}</p>
-            </li>
-          ))}
-        </ul>
-      </div>
     </div>
   );
 };

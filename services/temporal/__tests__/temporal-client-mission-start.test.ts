@@ -847,6 +847,78 @@ describe('MissionClient mission start', () => {
     expect(client.startMission).not.toHaveBeenCalled()
   })
 
+  it('resolves use-configured credentials from the entry saved for the tool itself', async () => {
+    delete process.env.TEMPORAL_ADDRESS
+    process.env.ARTIFACTS_URL = 'http://artifacts'
+    process.env.TOOL_EXECUTOR_URL = 'http://tool-executor:3500'
+    delete process.env.GATEWAY_URL
+    const client = new MissionClient()
+    const input = {
+      missionId: 'mission-tool-binding-credential', tenantId: 'tenant-1', assistantId: 'assistant-1',
+      prompt: 'Send an SMS through Twilio',
+    }
+    const pendingInteraction = {
+      kind: 'user_input' as const, phaseId: 'phase-1', taskId: 'task-1', taskTitle: 'Send SMS',
+      agentRole: 'worker', resumeCount: 0,
+      question: 'Provide accountSid, authToken.',
+      credentialRequest: {
+        executionId: 'exec-tool-binding',
+        toolId: 'send-sms-via-twilio',
+        toolName: 'Send SMS via Twilio',
+        missingCredentials: [
+          { key: 'accountSid', label: 'accountSid' },
+          { key: 'authToken', label: 'authToken' },
+        ],
+      },
+      actionReceipts: [],
+    }
+    jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
+    // The operator saved the values from Tools -> Configure, so they live under
+    // `tool:<toolId>:<key>`; every generic candidate name is absent.
+    const stored: Record<string, string> = {
+      'tool:send-sms-via-twilio:accountSid': 'secret-account',
+      'tool:send-sms-via-twilio:authToken': 'secret-auth',
+    }
+    let submitted: { credentials?: Record<string, string> } | undefined
+    jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      const requestUrl = String(url)
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && init?.method !== 'PUT') {
+        return { ok: true, status: 200, json: async () => ({
+          missionId: input.missionId, status: 'running', controlState: 'running', input,
+          output: { outputs: { status: 'awaiting_user_input', pendingInteraction } },
+        }) } as Response
+      }
+      if (requestUrl.endsWith('/plan')) {
+        return { ok: true, status: 200, json: async () => ({
+          summary: '', estimatedDuration: '', estimatedCost: '', requiresClarification: false,
+          clarificationQuestions: [], clarificationAnswers: [], phases: [],
+        }) } as Response
+      }
+      if (requestUrl.endsWith('/recovery-lease')) {
+        return { ok: true, status: 200, json: async () => ({ claimed: true }) } as Response
+      }
+      if (requestUrl.includes('/api/vault/secrets/name/')) {
+        const name = decodeURIComponent(new URL(requestUrl).pathname.split('/').filter(Boolean).pop() || '')
+        if (name in stored) return { ok: true, status: 200, json: async () => ({ id: `vault-${Object.keys(stored).indexOf(name)}` }) } as Response
+        return { ok: false, status: 404, json: async () => ({}) } as Response
+      }
+      if (requestUrl.endsWith('/api/tool-executor/executions/exec-tool-binding/credentials')) {
+        submitted = JSON.parse(String(init?.body))
+        return { ok: true, status: 200, text: async () => JSON.stringify({
+          status: 'completed', toolId: 'send-sms-via-twilio', output: { sent: true },
+        }) } as Response
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as Response
+    })
+
+    await expect(client.resumeMission(`mission-${input.missionId}`, { useConfiguredCredentials: true }))
+      .resolves.toBe('resuming')
+    expect(submitted?.credentials).toEqual({
+      accountSid: 'vault://vault-0',
+      authToken: 'vault://vault-1',
+    })
+  })
+
   it('resumes a credential interruption with a conversational message without submitting it as a secret', async () => {
     process.env.ARTIFACTS_URL = 'http://artifacts'
     delete process.env.GATEWAY_URL

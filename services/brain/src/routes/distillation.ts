@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { getBrainInstance } from '../utils/sharedInstance';
-import { asyncHandler } from '@stage7/shared';
+import { asyncHandler, requireTenantContext } from '@stage7/shared';
 import { createDistillationService } from '../services/DistillationService';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 async function getBrain() {
   return getBrainInstance();

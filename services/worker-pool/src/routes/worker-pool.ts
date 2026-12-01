@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { PersistentWorkerPool } from '../pool/PersistentWorkerPool';
-import { asyncHandler, healthRouter, Stage7Error } from '@stage7/shared';
+import { asyncHandler, requireTenantContext, healthRouter, Stage7Error } from '@stage7/shared';
 import { persistence } from '../utils/sharedInstance';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 const pool = new PersistentWorkerPool(persistence);
 
 router.use(healthRouter({

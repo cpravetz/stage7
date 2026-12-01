@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { CompletionOptions } from '../services/BrainService';
 import { getBrainInstance } from '../utils/sharedInstance';
 import { z } from 'zod';
-import { asyncHandler, healthRouter, Stage7Error, requireServiceToken } from '@stage7/shared';
+import { asyncHandler, healthRouter, Stage7Error, requireServiceToken, requireTenantContext } from '@stage7/shared';
 import { SpendLimitReachedError, getSpendGate, MAX_SPEND_LIMITS } from '../services/SpendGate';
 import { StructuredOutputSampler } from '../services/StructuredOutputSampler';
 import { logger } from '../utils/logger';
@@ -10,6 +10,7 @@ import { EntityMemoryStore } from '../services/EntityMemoryStore';
 import { randomUUID } from 'node:crypto';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 const entityMemoryExtractionSchema = z.object({
   summary: z.string().min(1).max(4000),
   preferences: z.array(z.string().min(1).max(500)).max(20),

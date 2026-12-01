@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { Tool, PluginGenerationRequest, PluginGenerationResult, CredentialRequiredError, ConfirmationRequiredError, ApprovalSummary } from '../types'
 import { createToolSchema } from '../types/manifest'
 import { ToolNotFoundError, ValidationError } from '../utils/errors'
-import { asyncHandler } from '@stage7/shared'
+import { asyncHandler, requireTenantContext } from '@stage7/shared'
 import logger from '../utils/logger'
 import { toolRegistry as registry, executor, pluginGenerator as generator } from '../utils/sharedInstance'
 import { readFile } from 'fs/promises'
@@ -14,6 +14,7 @@ import { renderPermissionPrompt } from '../services/ToolPermissionService'
 import { listVaultSecretNames } from '../services/PluginGenerator'
 
 const router: Router = Router()
+router.use(requireTenantContext());
 
 const toolSchema = createToolSchema
 

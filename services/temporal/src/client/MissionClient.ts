@@ -107,7 +107,7 @@ const COMMON_CREDENTIAL_ALIASES: Record<string, string[]> = {
   password: ['pass', 'pwd'],
 };
 
-function candidateSecretNames(key: string, extraNames: string[] = []): string[] {
+function candidateSecretNames(key: string, extraNames: string[] = [], tool?: { id?: string; name?: string }): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   const add = (name: string) => {
@@ -116,8 +116,25 @@ function candidateSecretNames(key: string, extraNames: string[] = []): string[] 
     out.push(name);
   };
   for (const name of extraNames) add(name);
+  // The value an operator saved for this tool (Tools → Configure, or Mission
+  // Room's secure form) is stored as `tool:<toolId>:<key>`; when the entry was
+  // saved under the display name instead of the id, the id alone never finds it.
+  const toolNames = [tool?.id, tool?.name]
+    .map((value) => (typeof value === 'string' ? value.trim() : ''))
+    .filter((value) => value.length > 0)
+    .filter((value) => !/[/\\]/.test(value));
+  for (const toolName of toolNames) add(`tool:${toolName}:${key}`);
   add(`secret:${key}`);
   add(key);
+  const normalizedKey = normalizeSecretName(key);
+  if (normalizedKey) {
+    // `accountSid` may have been stored as `account_sid`: offer the underscore form.
+    const snake = key
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .toLowerCase();
+    for (const toolName of toolNames) add(`tool:${toolName}:${snake}`);
+  }
   const aliases = COMMON_CREDENTIAL_ALIASES[key];
   if (aliases) for (const alias of aliases) add(alias);
   return out;
@@ -222,7 +239,12 @@ function parseCredentialResponse(
 async function configuredCredentialReferences(
   toolId: string,
   missingCredentials: Array<{ key: string; label: string }>,
-  options: { candidateNames?: Record<string, string[]>; headers?: Record<string, string> } = {},
+  options: {
+    candidateNames?: Record<string, string[]>;
+    /** Identity of the requesting tool, used to find `tool:<id|name>:<key>` entries. */
+    tool?: { id?: string; name?: string };
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<Record<string, string>> {
   const vaultUrl = (process.env.VAULT_URL || 'http://vault:4000').replace(/\/+$/, '');
   const references: Record<string, string> = {};
@@ -236,7 +258,7 @@ async function configuredCredentialReferences(
   }
 
   for (const { key, label } of missingCredentials) {
-    const candidates = candidateSecretNames(key, options.candidateNames?.[key] ?? []);
+    const candidates = candidateSecretNames(key, options.candidateNames?.[key] ?? [], options.tool);
     let found = false;
     for (const secretName of candidates) {
       let secret: { id?: unknown } | undefined;
@@ -262,7 +284,7 @@ async function configuredCredentialReferences(
   if (unresolved.length > 0) {
     throw new Error(
       `Could not resolve configured credentials for tool "${toolId}": missing values for `
-      + unresolved.map(({ key, label }) => `${key} (${label ?? key}`).join(', ')
+      + unresolved.map(({ key, label }) => `${key} (${label ?? key})`).join(', ')
       + '. Configure them in Vault/Tools or supply them in your reply.',
     );
   }
@@ -1008,6 +1030,7 @@ export class MissionClient {
             const secretName = supplied.slice('secret:'.length);
             const resolved = await configuredCredentialReferences(toolId, [{ key, label: labelByKey.get(key) ?? key }], {
               candidateNames: { [key]: [secretName] },
+              tool: { id: toolId, name: toolName },
               headers: continuation.headers,
             });
             values[key] = resolved[key];
@@ -1023,6 +1046,7 @@ export class MissionClient {
         for (const key of [...unresolved]) {
           try {
             const resolved = await configuredCredentialReferences(toolId, [{ key, label: labelByKey.get(key) ?? key }], {
+              tool: { id: toolId, name: toolName },
               headers: continuation.headers,
             });
             if (resolved[key] !== undefined) {
@@ -1045,6 +1069,7 @@ export class MissionClient {
       } else {
         try {
           credentials = await configuredCredentialReferences(toolId, missingCredentials, {
+            tool: { id: toolId, name: toolName },
             headers: continuation.headers,
           });
         } catch {

@@ -1,10 +1,11 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { asyncHandler, healthRouter, Stage7Error, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { asyncHandler, requireTenantContext, healthRouter, Stage7Error, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import { logger } from '@stage7/shared';
 import { gatewayRegistry, getWsGateway } from '../utils/sharedInstances';
 import { ServiceHealth } from '../utils/serviceRegistry';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 router.use(healthRouter({ service: 'gateway' }));
 

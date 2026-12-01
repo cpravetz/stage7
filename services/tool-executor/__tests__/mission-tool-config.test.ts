@@ -241,10 +241,11 @@ print(json.dumps({'success': True, 'messageId': result['sid']}))`,
     const config = new ToolConfigResolver(new Map());
     const result = await config.resolveCredentials(tool, {}, 'exec-2');
     expect(result.resolved.account_id).toBe('saved-account');
-    // A by-name recovery lookup may precede the declared lookup; what matters is
-    // that the tool-specific `secret:` entry is tried.
-    expect(fetcher.mock.calls.map((call) => String(call[0])))
-      .toContainEqual(expect.stringContaining(encodeURIComponent('secret:account_id')));
+    // The tool's own binding (`tool:<id>:<key>`) is the entry the operator saved
+    // for this tool, so it is the first Vault lookup tried and it resolves here.
+    expect(fetcher.mock.calls.map((call) => String(call[0]))).toContainEqual(
+      expect.stringContaining(encodeURIComponent('tool:sms-probe:account_id')),
+    );
   });
 
   it('resolves an explicitly named existing vault secret independently of the logical key', async () => {

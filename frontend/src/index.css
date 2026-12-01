@@ -1534,6 +1534,12 @@ a:hover {
   opacity: 0.6;
 }
 
+.tool-binding-list li.skill-settings-highlight {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px #f59e0b66;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
 .tool-binding-list .tool-info {
   flex: 1;
 }

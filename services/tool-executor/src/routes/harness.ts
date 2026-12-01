@@ -17,12 +17,13 @@
 
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { asyncHandler } from '@stage7/shared';
+import { asyncHandler, requireTenantContext } from '@stage7/shared';
 import { harnessEditService } from '../utils/sharedInstance';
 import type { AssistantHarness } from '@stage7/shared';
 import type { HarnessEditCandidate, HarnessSkillFacts } from '../adk/harness-loop';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 const probeSchema = z.object({
   probeId: z.string().min(1),

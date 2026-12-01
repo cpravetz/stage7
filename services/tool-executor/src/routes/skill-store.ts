@@ -18,10 +18,11 @@ import { Router, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import path from 'path';
-import { httpRequest } from '@stage7/shared';
+import { httpRequest, requireTenantContext } from '@stage7/shared';
 import logger from '../utils/logger';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 const ARTIFACTS_URL = process.env.ARTIFACTS_URL || '';
 const LOCAL_STORE_DIR = process.env.SKILL_STORE_DIR || '/tmp/stage7-store';

@@ -1,9 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { MessageRouter, Message } from '../services/MessageRouter';
-import { asyncHandler, Stage7Error } from '@stage7/shared';
+import { asyncHandler, requireTenantContext, Stage7Error } from '@stage7/shared';
 import { randomUUID } from 'node:crypto';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 const messageRouter = new MessageRouter();
 
 router.post('/message', asyncHandler(async (req: Request, res: Response) => {
