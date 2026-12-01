@@ -96,7 +96,7 @@ export class MCPClient {
 
   private sendRequest(method: string, params: Record<string, unknown>): Promise<any> {
     return new Promise((resolve, reject) => {
-      if (!this.process?.stdout) {
+      if (!this.process?.stdin) {
         return reject(new Error(`MCP server ${this.config.id} not connected`));
       }
 
@@ -104,7 +104,10 @@ export class MCPClient {
       this.pendingRequests.set(id, { resolve, reject });
 
       const message = JSON.stringify({ jsonrpc: '2.0', id, method, params });
-      (this.process.stdout as any).write(message + '\n');
+      // Requests go to the child's stdin. Writing to `process.stdout` would
+      // target the parent's read side of the stdout pipe, which silently
+      // swallows the bytes (verified: a live stdio server never receives them).
+      (this.process.stdin as any).write(message + '\n');
     });
   }
 
