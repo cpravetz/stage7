@@ -323,6 +323,19 @@ function createRuntimeContext(opts) {
     if (typeof __execute_tool === 'function') {
       return await __execute_tool(toolId, toolInput);
     }
+    // Module scope: the runtime cannot see the wrapper script's __execute_tool.
+    // CodeExecutor publishes the execution-scoped bridge URL globally, so a
+    // plain code tool (no compiler to rebind ctx.delegate) still delegates.
+    const bridgeUrl = globalThis.__STAGE7_BRIDGE_URL;
+    if (bridgeUrl) {
+      const res = await fetch(bridgeUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toolId: toolId, input: toolInput }),
+      });
+      if (!res.ok) throw new Error('Tool execution failed: ' + await res.text());
+      return await res.json();
+    }
     throw new Error(`Tool execution environment does not support delegation to ${toolId}`);
   };
 
