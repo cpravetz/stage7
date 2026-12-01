@@ -185,8 +185,8 @@ router.post(
     // needs its Authorization header to work at all). They are never echoed in
     // the response, never logged, and never written to disk: the persisted
     // record keeps env/header KEY NAMES only. A persisted server therefore has
-    // to be re-supplied with its credentials on restart — or, when it declares
-    // `credentials` sources, re-resolved from the Vault on restart.
+    // to be re-registered after restart; when it declares `credentials`
+    // sources, re-registration resolves them from the Vault.
     const config: MCPServerConfig = {
       id: data.id,
       name: data.name,
