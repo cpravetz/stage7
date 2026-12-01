@@ -26,7 +26,6 @@ The Healthcare Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.1 `healthcare-clinical-practice-workflow-evaluator`
 * **Purpose:** Evaluates clinical throughput, scheduling bottlenecks, and clinic operational metrics.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly workflow scan
 * **Inputs Schema:**
   ```json
@@ -45,7 +44,6 @@ The Healthcare Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.2 `healthcare-clinical-decision-support-evaluator`
 * **Purpose:** Analyzes patient symptoms and clinical history to provide evidence-based differential diagnosis support and treatment guidelines.
-* **Tier:** `advise`
 * **Trigger:** **User** — Case analysis requested
 * **Inputs Schema:**
   ```json
@@ -64,7 +62,6 @@ The Healthcare Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.3 `healthcare-patient-care-plan-educational-briefing-copilot`
 * **Purpose:** Crafts personalized patient care plans, discharge instructions, and educational materials.
-* **Tier:** `aid`
 * **Trigger:** **User** — Care plan requested
 * **Inputs Schema:**
   ```json
@@ -83,7 +80,6 @@ The Healthcare Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.4 `healthcare-appointment-patient-intake-dispatcher`
 * **Purpose:** Processes incoming patient intake questionnaires and synchronizes structured entries into EHR systems.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Intake submitted
 * **Inputs Schema:**
   ```json
@@ -102,7 +98,6 @@ The Healthcare Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.5 `care-resource-referral-coordinator`
 * **Purpose:** Coordinates specialist referrals, insurance prior-authorization paperwork, and appointment booking.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Referral requested
 * **Inputs Schema:**
   ```json

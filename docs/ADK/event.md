@@ -26,7 +26,6 @@ The Event Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.1 `event-planning-budgeting`
 * **Purpose:** Calculates itemized event production budgets, revenue projections, and venue space requirements.
-* **Tier:** `advise`
 * **Trigger:** **User** — Event plan initiated
 * **Inputs Schema:**
   ```json
@@ -46,7 +45,6 @@ The Event Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.2 `event-vendor-contract-management`
 * **Purpose:** Evaluates vendor bids, tracks contract milestones, and dispatches vendor comms.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Vendor milestone reached
 * **Inputs Schema:**
   ```json
@@ -65,7 +63,6 @@ The Event Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.3 `event-checkin-guest`
 * **Purpose:** Processes attendee check-in scans, verifies badge status, and updates live attendance lists.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — QR scan / guest arrival
 * **Inputs Schema:**
   ```json
@@ -84,7 +81,6 @@ The Event Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.4 `event-update-seating`
 * **Purpose:** Dynamically reassigns attendee seating on spatial event floorplans.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Seating change requested
 * **Inputs Schema:**
   ```json
@@ -103,7 +99,6 @@ The Event Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.5 `event-log-incident`
 * **Purpose:** Records day-of operational incidents, safety hazards, and AV disruptions into real-time incident logs.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Incident reported
 * **Inputs Schema:**
   ```json

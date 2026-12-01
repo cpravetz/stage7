@@ -26,7 +26,6 @@ The CTO Assistant loads static domain knowledge from its `knowledge/` directory:
 
 ### 3.1 `cto-architecture-tech-debt-evaluator`
 * **Purpose:** Evaluates software system architecture, identifies tech debt hotspots, and builds modernization roadmaps.
-* **Tier:** `advise`
 * **Trigger:** **User** — Modernization requested
 * **Inputs Schema:**
   ```json
@@ -45,7 +44,6 @@ The CTO Assistant loads static domain knowledge from its `knowledge/` directory:
 
 ### 3.2 `cto-cloud-spend-infrastructure-optimizer`
 * **Purpose:** Analyzes multi-cloud infrastructure billing records to identify idle resources, rightsizing opportunities, and cost reductions.
-* **Tier:** `advise`
 * **Trigger:** **User** — Spend review requested
 * **Inputs Schema:**
   ```json
@@ -63,7 +61,6 @@ The CTO Assistant loads static domain knowledge from its `knowledge/` directory:
 
 ### 3.3 `cto-incident-war-room-synthesizer`
 * **Purpose:** Correlates real-time incident telemetry, deployment logs, and error traces during active outages to synthesize root cause hypotheses.
-* **Tier:** `advise`
 * **Trigger:** **User** — Correlation requested
 * **Inputs Schema:**
   ```json
@@ -81,7 +78,6 @@ The CTO Assistant loads static domain knowledge from its `knowledge/` directory:
 
 ### 3.4 `cto-team-delivery-health-evaluator`
 * **Purpose:** Computes team DORA delivery velocity and system reliability metrics.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly
 * **Inputs Schema:**
   ```json
@@ -109,7 +105,6 @@ The CTO Assistant loads static domain knowledge from its `knowledge/` directory:
 
 ### 3.5 `cto-disaster-recovery-planner`
 * **Purpose:** Evaluates backup topologies, replication lag, and failover automation against target RTO and RPO benchmarks.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Monthly
 * **Inputs Schema:**
   ```json
@@ -136,7 +131,6 @@ The CTO Assistant loads static domain knowledge from its `knowledge/` directory:
 
 ### 3.6 `cto-engineering-action-iac-drift-remediation`
 * **Purpose:** Applies Terraform / CloudFormation IaC drift remediation commands to realign cloud state with declarative configuration.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Drift detected
 * **Inputs Schema:**
   ```json
@@ -168,12 +162,10 @@ The CTO Assistant loads static domain knowledge from its `knowledge/` directory:
 ## 4. Assistant Scoped Tools (`isSkill: false`)
 
 1. **`cto-infrastructure-query`**:
-   * **Tier:** `advise`
    * **Inputs:** `target` (string), `filter` (object)
    * **Config / Secrets:** `cloudCredentials` (secret)
    * **Purpose:** Queries AWS / GCP / Datadog APIs for live resource state, metrics, and billing records.
 2. **`calculate-dora-metrics`**:
-   * **Tier:** `advise`
    * **Inputs:** `repoId` (string), `timeframe` (string)
    * **Config / Secrets:** `gitHubToken` (secret)
    * **Purpose:** Aggregates PR, commit, release, and incident timestamps to compute raw DORA metrics.

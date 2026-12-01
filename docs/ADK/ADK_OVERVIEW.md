@@ -25,7 +25,7 @@ The Assistant Development Kit (ADK) is an application harness built on top of **
 ### The Three Core Primitives
 
 1. **Assistants (Domain Boundaries):** Persisting, domain-specific entities that hold static domain knowledge, enforce operational policies, collect learnings over time, and adapt to user needs.
-2. **Skills (LLM Workflows):** Goal-oriented capabilities where an LLM transforms inputs into structured outcomes (digital assets, recommendations, or system transactions). Skills operate across three risk tiers: **Advise**, **Aid**, or **Represent**.
+2. **Skills (LLM Workflows):** Goal-oriented capabilities where an LLM transforms inputs into structured outcomes (digital assets, recommendations, or system transactions).
 3. **Tools (Deterministic Transformations):** Mechanical, non-LLM execution units. Tools execute side-effect-free data manipulation, interact with external systems/APIs, or write state changes to persistence layers.
 
 ---
@@ -55,18 +55,6 @@ While deterministic workflow execution and output rendering occur on Overview UX
 * The Assistant's chat interface allows the Skill to converse naturally as the Assistant entity.
 * It can ask clarifying questions when inputs are missing or ambiguous.
 * It sends proactive system notifications and status updates.
-
-### 2.4 Skill Tiers & Risk Policy Gating
-
-Every Skill belongs to exactly one tier, which determines the system enforcement and policy gating applied to its output:
-
-| Tier | Role & Scope | Risk Profile | Policy & Approval Gate |
-| --- | --- | --- | --- |
-| **Advise** | Analyzes data, generates assessments, and provides recommendations. Reads state; does not act or output outbound assets. | Low | Autonomous execution. |
-| **Aid** | Co-creates work products (drafts, plans, templates) for the user to review, edit, or manually send. | Medium | User manual action required for final delivery. |
-| **Represent** | Executes actions directly against external systems on behalf of the user (sending emails, committing PRs, calling external APIs). | High | **Mandatory Policy Gate (`confirmBeforeSend`).** Runtime enforces explicit confirmation before completing execution. |
-
----
 
 ## 3. Skills, Tools & Orchestration Model
 
@@ -101,7 +89,7 @@ Assistants can adapt user-triggered Skills into scheduled or event-triggered Ski
 * The Assistant **does not modify the local folder blueprint code**.
 * The stage7 runtime writes a **Dynamic Trigger Record** to the instance persistence layer (`TriggerRecordStore`).
 * The `TriggerScheduler` evaluates these persisted records alongside the triggers declared in code, and rebuilds its plan from the registry on every tick so a newly deployed Skill schedules itself.
-* Tier gating is unchanged: the scheduler never sends `confirmation`, so a scheduled `represent` Skill is still gated on every run. A recurring trigger is not a standing authorisation.
+* Gating is unchanged: the scheduler never sends `confirmation`, so a Skill that carries a confirmation gate is still gated on every run. A recurring trigger is not a standing authorisation.
 
 The schedule is inspectable at `GET /api/tool-executor/triggers`, which lists every cron with its next and last fire and reports any cron that cannot be parsed. A declared cron missing from that listing is a declaration nothing is honouring.
 

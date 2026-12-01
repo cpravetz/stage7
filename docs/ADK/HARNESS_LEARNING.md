@@ -5,7 +5,7 @@ The harness is the part of an assistant that can change: the prompt it runs with
 Three rules shape everything here.
 
 1. **A probe is the only evidence.** An edit that has not been probed is not composed, however plausible it looks.
-2. **The tier is the gate.** An edit that changes what an assistant does on the user's behalf needs the same approval the action itself needs. The gate is derived from `tier` and is never declared, so an edit cannot smuggle in a hand-written `confirmBeforeSend`.
+2. **The gate is the runtime's.** An edit that changes what an assistant does on the user's behalf needs the same approval the action itself needs. The gate is derived by the runtime and is never declared, so an edit cannot smuggle in a hand-written `confirmBeforeSend`.
 3. **The flag is the door.** The loop only runs for an assistant that opted in, for a tenant that opted in.
 
 ## Phases (implementation status)
@@ -17,7 +17,7 @@ Three rules shape everything here.
 | Phase 2 | Done | Propose–Probe–Compose loop in `services/tool-executor/src/adk/harness-loop.ts` with `ProbeExecutor` in `adk/probeExecutor.ts`. Feature flag gated via `metadata.learning.enabled`/`metadata.harnessLearning`. |
 | Phase 3 | Done | Synthesized skills via `services/tool-executor/src/adk/synthesizedSkillWriter.ts` (writes to assistant skills dir with metadata header, hash, validatedAt). Records in `harness.synthesizedSkills`/`harness.skills`. |
 | Phase 4 | Done | Post-task distillation (outer loop): `services/brain/src/services/DistillationService.ts`, `DistillationOrchestrator.ts`, routes added. Triggered asynchronously on mission completion in `services/temporal/src/client/TemporalClient.ts`. Extracts heuristics via fast model, validates/appends to `heuristics` (active), increments `version`/`harnessVersion`, persists via assistant updates. |
-| Phase 5 | Done | Guardrails & safety: probe sandbox enforces network isolation (blackhole/proxy), env allowlist blocking credentials/persistence vars, production mutation checks, timeouts/output caps. Tier gates enforced via `gates.ts` (`assertNoManualGate`, `deriveApproval`/`effectiveGate` preserved). Harness history/rollback snapshots (last 10) stored in `harness.history`. Feature flags and tenant allowlists enforced. |
+| Phase 5 | Done | Guardrails & safety: probe sandbox enforces network isolation (blackhole/proxy), env allowlist blocking credentials/persistence vars, production mutation checks, timeouts/output caps. Approval gates enforced via `gates.ts` (`assertNoManualGate`, `deriveApproval`/`effectiveGate` preserved). Harness history/rollback snapshots (last 10) stored in `harness.history`. Feature flags and tenant allowlists enforced. |
 
 ## The three stages
 
@@ -61,17 +61,17 @@ A probe that writes to production fails the probe, and the failure names the pat
 | `skill` | One identified tool or skill | Gated if that skill is gated |
 | `global` | The prompt, the guardrails, the routing | Gated if any of the assistant's skills is gated |
 
-The tier of each skill is read from the tool registry, so the gate is derived from the same `tier` the runtime enforces. A skill with no tier is unclassifiable, and the safe reading of an unclassifiable skill is the strictest one: it is treated as `represent`.
+The gate for each skill is read from the tool registry, so the harness derives the same approval gate the runtime enforces. A skill whose gate the registry cannot classify is read the strictest way: it is treated as gated.
 
-A skill the registry does not know is therefore gated. The caller can state the tiers itself — the platform knows the assistant's bindings, and the harness cannot be the source of the tier, because the harness is what the loop edits:
+A skill the registry does not know is therefore gated. The caller names the skills the assistant can act through — the platform knows the assistant's bindings, and the harness cannot be the source of the gate, because the harness is what the loop edits:
 
 ```json
 {
-  "skills": [{ "id": "summarise", "tier": "advise" }]
+  "skills": [{ "id": "summarise" }]
 }
 ```
 
-An edit whose scope cannot be resolved is held for approval rather than composed. So is a candidate that declares the approval gate by hand: the harness is validated with `assertNoManualGate` before it is probed, and a finding refuses the candidate outright. Manual `confirmBeforeSend` declarations remain disallowed (`assertNoManualGate`), and harness edits cannot bypass approval for `represent` actions.
+An edit whose scope cannot be resolved is held for approval rather than composed. So is a candidate that declares the approval gate by hand: the harness is validated with `assertNoManualGate` before it is probed, and a finding refuses the candidate outright. Manual `confirmBeforeSend` declarations remain disallowed (`assertNoManualGate`), and harness edits cannot bypass approval for gated actions.
 
 ## The evidence
 
@@ -108,7 +108,7 @@ curl -X POST http://localhost:3500/api/tool-executor/harness/evolve \
     "tenantId": "tenant-a",
     "harness": { "systemPrompt": "You are a helpful assistant." },
     "metadata": { "learning": { "enabled": true } },
-    "skills": [{ "id": "summarise", "tier": "advise" }],
+    "skills": [{ "id": "summarise" }],
     "candidates": [
       {
         "id": "edit-1",

@@ -49,7 +49,7 @@ The manifest defines static metadata and the static domain knowledge files for t
 
 **Domain knowledge delivery is not configurable per Assistant.** On deployment, stage7 seeds every file in `domainKnowledgeFiles` into the instance's **Vector Knowledge Store**, which also holds the Assistant's dynamic learnings. RAG retrieval queries that single unified store (Overview §4.1).
 
-**Approval policy is not declared in the manifest.** Approval gating is derived from each Skill's tier (see §2.2 and §7) and cannot be disabled per Assistant. The manifest may carry additional *domain* policies where an Assistant needs them (for example `enforceGroupIsolation` or `hipaaComplianceEnforced`) under an optional `policies` object.
+**Approval policy is not declared in the manifest.** Approval gating is applied by the runtime (see §7) and cannot be disabled per Assistant. The manifest may carry additional *domain* policies where an Assistant needs them (for example `enforceGroupIsolation` or `hipaaComplianceEnforced`) under an optional `policies` object.
 
 ---
 
@@ -63,28 +63,21 @@ Skills and Tools are declared using the `createDeclarativeCodeSkill` factory fun
 * **Sub-Skill / Lower-Order Tool (`isSkill: false`):** Internal, modular execution step called inside higher-order Skills. Mounts no independent UI and returns a raw data payload to the orchestrator. A lower-order step may be a deterministic Tool (data manipulation, external API adapter, state write) or an LLM-driven sub-skill.
 * **Tool scope:** Assistant-specific tools live in the Assistant's `tools/` folder and are used only by that Assistant. Generalized, multi-assistant tools (File I/O, Slack, Jira, and so on) belong to the global stage7 Portfolio and are not copied into Assistant folders.
 
-### 2.2 Skill Tiers & Risk-Driven Approval
+### 2.2 Approval Gating
 
-Every Skill declares exactly one tier. **The tier is the sole driver of approval behavior.** The runtime derives the gate from the tier; authors do not declare, configure, or opt out of it.
-
-| Tier | Scope | Risk | Runtime behavior |
-| --- | --- | --- | --- |
-| `advise` | Analyzes data, generates assessments and recommendations. Reads state; takes no outbound action. | Low | Runs autonomously. |
-| `aid` | Co-creates work products (drafts, plans, templates) for the user to review, edit, or manually send. | Medium | Runs autonomously to produce the work product; final delivery requires the user's manual action outside the Skill. The handler must not deliver to an external system. |
-| `represent` | Executes actions against external systems on the user's behalf (sending email, committing PRs, calling external APIs). | High | **Mandatory policy gate (`confirmBeforeSend`).** The runtime halts before the handler runs and requires explicit user confirmation. |
+Approval gating is applied by the runtime; authors do not declare, configure, or opt out of it.
 
 Consequences for authors:
 
-* There is no `confirmBeforeSend` field on `SkillConfig`. A `represent` Skill is gated because it is `represent`.
-* The gate applies regardless of trigger. A `represent` Skill fired by a schedule or an event is gated exactly like one fired from the Action Button.
-* Lower-order tools carry no gate of their own. A tool that performs external actions is reachable only through a gated `represent` higher-order Skill. `npm run adk:validate` rejects a `represent`-tier tool that is registered as a standalone entry point.
+* There is no `confirmBeforeSend` field on `SkillConfig`. A Skill that acts on external systems on the user's behalf is gated by the runtime.
+* The gate applies regardless of trigger. A gated Skill fired by a schedule or an event is gated exactly like one fired from the Action Button.
+* Lower-order tools carry no gate of their own. A tool that performs external actions is reachable only through a gated higher-order Skill. `npm run adk:validate` rejects a gated tool that is registered as a standalone entry point.
 
 ```typescript
 export interface SkillConfig {
   id: string;
   name: string;
   description: string;
-  tier: 'advise' | 'aid' | 'represent';   // drives the approval gate; see §2.2
   schemaVersion: number;                   // applies to inputs, configs, and output payloads
   domainKnowledge?: string;
   inputSchema: JSONSchemaObject;
@@ -281,7 +274,6 @@ export const SUPPORT_SENTIMENT_ANALYSIS = createDeclarativeCodeSkill({
   id: 'support-sentiment-analysis',
   name: 'Analyze Ticket Sentiment',
   description: 'Analyze sentiment of customer communications.',
-  tier: 'advise',
   schemaVersion: 1,
   isSkill: false, // Lower-order step: no Overview UX panel
   inputSchema: {
@@ -320,7 +312,7 @@ export const SUPPORT_SENTIMENT_ANALYSIS = createDeclarativeCodeSkill({
 
 ### 6.2 Higher-Order Skill (`skills/manage-ticket.ts`)
 
-The canonical entry point (`isSkill: true`). Tier is `aid`: it produces a draft for the user to review and send, so it records the draft but does not mark the ticket resolved or deliver anything externally.
+The canonical entry point (`isSkill: true`). It produces a draft for the user to review and send, so it records the draft but does not mark the ticket resolved or deliver anything externally.
 
 ```typescript
 // @ts-nocheck
@@ -330,7 +322,6 @@ export const SUPPORT_RESOLVE_TICKET = createDeclarativeCodeSkill({
   id: 'support-resolve-ticket',
   name: 'Resolve Support Ticket',
   description: 'Analyze an incoming customer issue and draft a resolution for review.',
-  tier: 'aid',
   schemaVersion: 2,
   isSkill: true, // Mounts a UX panel on the Overview page
   inputSchema: {
@@ -442,20 +433,19 @@ export const supportWorkflow = createWorkflow({
 
 ---
 
-## 7. Risk-Driven Approval Gating
+## 7. Approval Gating
 
-Approval behavior follows directly from the tier (§2.2); there is nothing to configure per Skill or per Assistant.
+Approval behavior is applied by the runtime (§2.2); there is nothing to configure per Skill or per Assistant.
 
-### 7.1 Authoring a `represent` Skill
+### 7.1 Authoring a Skill that acts on external systems
 
-Set `tier: 'represent'` and write the handler. The runtime applies the `confirmBeforeSend` gate automatically.
+Write the handler. The runtime applies the `confirmBeforeSend` gate automatically.
 
 ```typescript
 export const SEND_EXTERNAL_NOTIFICATION = createDeclarativeCodeSkill({
   id: 'send-external-notification',
   name: 'Send Customer Notification',
   description: 'Sends an official outbound email notification to a customer.',
-  tier: 'represent', // The runtime gates this Skill because of its tier
   schemaVersion: 1,
   isSkill: true,
   // ...
@@ -469,14 +459,14 @@ export const SEND_EXTERNAL_NOTIFICATION = createDeclarativeCodeSkill({
 
 ### 7.2 Runtime behavior
 
-When a `represent` Skill is triggered, from any trigger kind, the harness:
+When a gated Skill is triggered, from any trigger kind, the harness:
 
 1. serializes the pending execution state (the resolved input and merged config),
 2. renders an approval card on the Skill's Overview panel,
 3. sends a notification to the Assistant Chat Window,
 4. does **not** execute the handler until the user confirms.
 
-`aid` Skills never reach an external system from the handler; the user performs final delivery. `advise` Skills run autonomously.
+Skills that hand their output to the user never reach an external system from the handler; the user performs final delivery. Advisory Skills run autonomously.
 
 ---
 
@@ -528,8 +518,8 @@ Triggers declared in code are part of the immutable blueprint. At runtime an Ass
   (`TriggerRecordStore`, Mongo-backed with a local mirror).
 - The `TriggerScheduler` evaluates persisted trigger records at runtime, alongside the
   triggers declared in code, and rebuilds its plan from the tool registry on every tick.
-- Tier gating is unchanged: the scheduler never sends `confirmation`, so a dynamically
-  scheduled `represent` Skill is still gated on every run.
+- Gating is unchanged: the scheduler never sends `confirmation`, so a dynamically
+  scheduled Skill that carries a confirmation gate is still gated on every run.
 
 ### 8.2 Writing a Skill that can be subscribed to
 
@@ -549,7 +539,6 @@ createDeclarativeCodeSkill({
   id: 'vendor-contract-management',
   name: 'Vendor & Contract Management',
   description: 'Manages vendor contracts and payments for events.',
-  tier: 'represent',
   emitEvent: 'vendor.contract.updated',
   // ...
 });
@@ -637,13 +626,13 @@ names a business outcome, and publishing it for a run that broke would claim the
 
 **Never subscribe to your own event.** A subscription is also a dispatch edge, and the runtime resolves
 subscribers by id; naming your own event makes each run trigger another run of the same Skill. For a
-`represent` Skill that performs the action twice. The factory used to append such a self-subscription
+gated Skill that performs the action twice. The factory used to append such a self-subscription
 so the edge would appear in the Overview, and it is gone for this reason. `adk:validate` reports it as
 `self-subscribing-event-trigger` at error severity.
 
 **Do not both delegate and subscribe.** If an orchestrator lists a Skill in `lowerOrderTools` and calls
 it with `ctx.delegate`, do not also subscribe that Skill to the orchestrator's event. Both paths arrive
-on the same run, so a `represent` Skill reached twice allocates resources or sends the message twice.
+on the same run, so a gated Skill reached twice allocates resources or sends the message twice.
 `adk:validate` reports the overlap.
 
 **External producers.** When an event originates outside stage7 — a door scanner, an odds feed, an EHR
@@ -669,7 +658,7 @@ Five rules cover the event graph, all checked by `npm run adk:validate`:
 
 | Rule | Severity | Catches |
 |---|---|---|
-| `emit-event-declared` | warning | A `represent` Skill that changes something and announces only "finished" |
+| `emit-event-declared` | warning | A gated Skill that changes something and announces only "finished" |
 | `matchable-event-trigger` | warning | An event trigger carrying prose instead of an id |
 | `unresolvable-event-id` | warning | A subscription to an id no Skill publishes and no external contract declares |
 | `self-subscribing-event-trigger` | **error** | A Skill subscribed to the event it announces |
@@ -681,7 +670,7 @@ The last two exist because source-text matching was not enough. `emit-event-decl
 Skill in a differently-named file read as declaring nothing, and a factory can accept `emitEvent`
 without forwarding it into the manifest, leaving a declaration that announces nothing.
 
-`altersData` is likewise tier-based (`represent` and nothing else). It previously also treated "has an
+`altersData` is likewise derived by the runtime from what the Skill does. It previously also treated "has an
 external `system`" as mutating, which flagged six read-only analyzers — content analytics, learner
 insight, market research, audience insights, product metrics, songwriter trend analysis — as Skills that
 change data. Declaring a business event for a reader would have invented six.
@@ -719,7 +708,7 @@ Assistants can be validated locally using the ADK test runner without a full sta
 
 ```bash
 # Validate blueprint structure, manifest integrity, folder-rule compliance
-# (no assistant-specific env vars or out-of-folder references), and tier rules
+# (no assistant-specific env vars or out-of-folder references), and approval-gate rules
 npm run adk:validate src/assistants/<assistant-id>
 
 # Run unit tests for Assistant skills and tools against a local mock context
@@ -731,8 +720,7 @@ npm run adk:test src/assistants/<assistant-id>
 ## Appendix A — Open items to confirm
 
 1. **`ctx` additions (§4.2):** `llm`, `knowledge`, `chat`, `tools`, and `config`. `config` follows from Overview §5.1(4); the rest are proposed to support Overview §2.3, §4.1, and §3.1.
-2. **Tool tiers:** v9 lists a tier for every tool. This guide treats tool tier as risk classification inherited through the calling Skill, with the gate applied at the `represent` higher-order Skill (§2.2). Confirm.
-3. **Hydration adapter registration:** how an adapter is attached to a collection (index.ts export, manifest entry, or factory option) is not specified.
-4. **Store concurrency:** `store.load`/`store.save` operate on whole collections. With concurrent user, scheduled, and event-triggered runs this risks lost updates; per-document operations may be needed.
-5. **Event loops:** an event trigger on a collection that the triggered Skill itself writes can re-fire indefinitely. A runtime loop guard (origin marker or depth limit) should be specified.
-6. **Approval at scale:** the runtime semantics of pending approvals for scheduled or event-triggered `represent` runs (queueing, expiry, idempotency, and stale-input handling) are not yet defined.
+2. **Hydration adapter registration:** how an adapter is attached to a collection (index.ts export, manifest entry, or factory option) is not specified.
+3. **Store concurrency:** `store.load`/`store.save` operate on whole collections. With concurrent user, scheduled, and event-triggered runs this risks lost updates; per-document operations may be needed.
+4. **Event loops:** an event trigger on a collection that the triggered Skill itself writes can re-fire indefinitely. A runtime loop guard (origin marker or depth limit) should be specified.
+5. **Approval at scale:** the runtime semantics of pending approvals for scheduled or event-triggered gated runs (queueing, expiry, idempotency, and stale-input handling) are not yet defined.

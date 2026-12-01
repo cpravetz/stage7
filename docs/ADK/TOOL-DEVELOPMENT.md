@@ -122,7 +122,7 @@ replayed. Prefix a question with `[secret:<key>] ` to render a password field an
 directly to Vault. Only the resulting `vault://` reference is sent to the Agent.
 
 When ToolExecutor discovers an MCP capability that needs consent, the mission pauses with a
-permission card showing the tool, trust tier, side effects, data classes, credential requirements,
+permission card showing the tool, trust level, side effects, data classes, credential requirements,
 and scope choices. Granting or denying permission resumes the interrupted task with the decision.
 Pending MCP permission requests are persisted under `TOOL_PERMISSION_REQUEST_STORE_DIR` (default
 `/tmp/stage7-tool-permissions`) so a ToolExecutor process restart does not silently discard the
@@ -330,7 +330,6 @@ higher-order Skill's planning or user interaction.
 | `endpointEnvVar`    | `string`                                      | Env var holding the external API endpoint URL                  |
 | `configSchema`      | `SchemaRecord`                                | Documents the operator-supplied configuration; credential sources are declared inline on each property (`vaultSecretId`, `envVar`, `configKey`, `label`, `sensitive`) |
 | `confirmBeforeSend` | `boolean`                                     | Requires user confirmation before the skill runs               |
-| `tier`              | `'advise' \| 'aid' \| 'represent'`            | Action tier metadata used by the existing runtime              |
 | `domainKnowledge`   | `string`                                      | Domain guidance handed to the model                            |
 | `triggers`          | `SkillTrigger[]`                              | User, schedule, event, or data triggers                        |
 | `timeoutMs`         | `number`                                      | Execution budget                                                |

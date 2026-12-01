@@ -26,7 +26,6 @@ The Restaurant Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.1 `restaurant-menu-engineering-cost-strategist`
 * **Purpose:** Analyzes menu item popularity and profitability (Stars, Plowhorses, Puzzles, Dogs) to optimize menu layouts and pricing.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly menu review
 * **Inputs Schema:**
   ```json
@@ -45,7 +44,6 @@ The Restaurant Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.2 `restaurant-shift-prep-list-copilot`
 * **Purpose:** Generates station prep checklists based on POS sales forecasts and target par levels.
-* **Tier:** `aid`
 * **Trigger:** **Schedule** — Daily prep run
 * **Inputs Schema:**
   ```json
@@ -65,7 +63,6 @@ The Restaurant Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.3 `restaurant-manage-reservation`
 * **Purpose:** Processes table reservation bookings, modifications, and cancellations.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Booking request received
 * **Inputs Schema:**
   ```json
@@ -85,7 +82,6 @@ The Restaurant Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.4 `restaurant-update-guest-profile`
 * **Purpose:** Updates guest loyalty data, dietary allergies, favorite tables, and VIP notes.
-* **Tier:** `aid`
 * **Trigger:** **User** — Profile edit requested
 * **Inputs Schema:**
   ```json
@@ -105,7 +101,6 @@ The Restaurant Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.5 `restaurant-supply-chain-inventory-reorder-manager`
 * **Purpose:** Monitors ingredient stock levels and issues purchase order drafts to vendors when stock drops below par levels.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Low inventory threshold reached
 * **Inputs Schema:**
   ```json
@@ -125,7 +120,6 @@ The Restaurant Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.6 `restaurant-financial-forecast-evaluator`
 * **Purpose:** Evaluates prime costs, food sales mix, labor expenditure, and monthly financial P&L statements.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Monthly financial run
 * **Inputs Schema:**
   ```json

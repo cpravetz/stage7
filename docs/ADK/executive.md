@@ -26,7 +26,6 @@ The Executive Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.1 `executive-leadership-advisory`
 * **Purpose:** Provides strategic leadership guidance, C-suite decision support, and stakeholder alignment strategies.
-* **Tier:** `advise`
 * **Trigger:** **User** — Leadership guidance requested
 * **Inputs Schema:**
   ```json
@@ -45,7 +44,6 @@ The Executive Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.2 `executive-dev-career`
 * **Purpose:** Assesses executive career development, core competency gaps, and long-term trajectory.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Monthly review
 * **Inputs Schema:**
   ```json
@@ -64,7 +62,6 @@ The Executive Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.3 `executive-feedback`
 * **Purpose:** Synthesizes raw 360-degree feedback from board members, peers, and direct reports into actionable themes.
-* **Tier:** `advise`
 * **Trigger:** **Event** — 360 feedback ingested
 * **Inputs Schema:**
   ```json
@@ -83,7 +80,6 @@ The Executive Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.4 `executive-risk-scenario`
 * **Purpose:** Models strategic corporate risks, market disruptions, and scenario impact matrices.
-* **Tier:** `advise`
 * **Trigger:** **User** — Scenario modeling requested
 * **Inputs Schema:**
   ```json
@@ -102,7 +98,6 @@ The Executive Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.5 `executive-speech-communication-copilot`
 * **Purpose:** Crafts executive speeches, keynotes, board presentations, and town hall scripts.
-* **Tier:** `aid`
 * **Trigger:** **User** — Speech draft requested
 * **Inputs Schema:**
   ```json
@@ -122,7 +117,6 @@ The Executive Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.6 `executive-strategic-time-proxy`
 * **Purpose:** Audits executive calendar allocations against strategic priorities to prevent operational drift.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly calendar audit
 * **Inputs Schema:**
   ```json

@@ -25,7 +25,6 @@ The Wealth Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.1 `investment-market-data`
 * **Purpose:** Refreshes live market security prices, equity indices, and mutual fund NAVs from brokerage feeds.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Schedule** — 15-minute refresh
 * **Inputs Schema:**
   ```json
@@ -51,7 +50,6 @@ The Wealth Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.2 `portfolio-risk-advisory`
 * **Purpose:** Analyzes portfolio allocation drift, calculates Sharpe ratio metrics, and provides rebalancing advice.
-* **Tier:** `advise`
 * **Trigger:** **Event** — Market data updated
 * **Inputs Schema:**
   ```json
@@ -70,7 +68,6 @@ The Wealth Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.3 `bill-pay-rebalancing`
 * **Purpose:** Executes recurring bill payments and trade rebalance orders through connected custodial accounts.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Schedule** — Monthly cycle
 * **Inputs Schema:**
   ```json
@@ -89,7 +86,6 @@ The Wealth Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.4 `research-planning`
 * **Purpose:** Synthesizes market research, asset class fundamentals, and macro trends into client research reports.
-* **Tier:** `aid`
 * **Trigger:** **User** — Research requested
 * **Inputs Schema:**
   ```json

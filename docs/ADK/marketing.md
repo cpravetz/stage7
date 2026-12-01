@@ -25,7 +25,6 @@ The Marketing Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.1 `plan-campaign`
 * **Purpose:** Outlines multi-channel growth campaigns, channel allocations, budget schedules, and target CAC/ROAS targets.
-* **Tier:** `advise`
 * **Trigger:** **User** — Campaign plan request
 * **Inputs Schema:**
   ```json
@@ -45,7 +44,6 @@ The Marketing Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.2 `analyze-performance`
 * **Purpose:** Evaluates marketing telemetry, ad spend, conversion rates, and ROAS performance across active channels.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly performance scan
 * **Inputs Schema:**
   ```json
@@ -64,7 +62,6 @@ The Marketing Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.3 `marketing-campaign-execution-orchestrator`
 * **Purpose:** Orchestrates multi-platform campaign launches across email, social media, and paid search.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Execute campaign
 * **Inputs Schema:**
   ```json
@@ -83,7 +80,6 @@ The Marketing Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.4 `marketing-reports-scheduled`
 * **Purpose:** Generates scheduled weekly metric reports summarizing campaign performance.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly report
 * **Inputs Schema:**
   ```json
@@ -109,7 +105,6 @@ The Marketing Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.5 `marketing-seo`
 * **Purpose:** Executes technical SEO audits, site speed assessments, and keyword ranking tracking.
-* **Tier:** `aid`
 * **Trigger:** **Schedule** — Monthly audit
 * **Inputs Schema:**
   ```json
@@ -128,7 +123,6 @@ The Marketing Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.6 `marketing-market-research`
 * **Purpose:** Gathers competitive intelligence, market share data, and industry benchmarks.
-* **Tier:** `aid`
 * **Trigger:** **User** — Research query
 * **Inputs Schema:**
   ```json
@@ -147,7 +141,6 @@ The Marketing Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.7 `marketing-audience-insights`
 * **Purpose:** Analyzes customer demographic data and constructs target audience personas.
-* **Tier:** `aid`
 * **Trigger:** **Schedule** — Ongoing monitoring
 * **Inputs Schema:**
   ```json
@@ -168,16 +161,13 @@ The Marketing Assistant loads static domain knowledge from its `knowledge/` dire
 ## 4. Assistant Scoped Tools (`isSkill: false`)
 
 1. **`marketing-content-generation`**:
-   * **Tier:** `aid`
    * **Inputs:** `contentType` (string), `brief` (object)
    * **Purpose:** Generates ad copy variations, social media posts, and email subjects.
 2. **`marketing-social-media`**:
-   * **Tier:** `represent`
    * **Inputs:** `platform` (string), `message` (string)
    * **Config / Secrets:** `socialToken` (secret)
    * **Purpose:** Posts updates and schedules social media broadcasts (Twitter/X, LinkedIn, Meta).
 3. **`marketing-email`**:
-   * **Tier:** `represent`
    * **Inputs:** `campaignData` (object), `recipients` (array)
    * **Config / Secrets:** `sendgridApiKey` (secret)
    * **Purpose:** Dispatches marketing broadcasts via SendGrid / Mailchimp REST APIs.

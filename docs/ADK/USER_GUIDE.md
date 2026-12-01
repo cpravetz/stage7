@@ -7,8 +7,8 @@ lives.
 ## What is the ADK?
 
 The ADK is a framework for building workflow-driven AI assistants. Unlike free-form chatbots, ADK
-assistants are made of **Skills** — named, versioned capabilities with typed inputs, declared risk
-tiers, and built-in approval gating — hosted in self-contained **blueprint folders** and backed by
+assistants are made of **Skills** — named, versioned capabilities with typed inputs, triggers, and
+built-in approval gating — hosted in self-contained **blueprint folders** and backed by
 persistent state and an audit trail.
 
 ## What changed in this version
@@ -20,7 +20,7 @@ tests in the ADK composition suite.
 |---------------|-------------|
 | Workflow **stages** and **lanes**, `draft`/`review`/`live` **modes** | Removed. An assistant is a flat set of Skills; `flow` is a human-readable label, not an enforced sequence |
 | Advance work with `POST /api/workspaces/:id/transition` with a **transition name** | Progression is trigger-driven. `POST /api/workspaces/:id/transition` still exists but now takes a **workflow state** from the fixed set below |
-| Approval configured per assistant, gated "only in specific workflow states" | Approval is **derived from the Skill's tier** (`advise`/`aid`/`represent`) and cannot be switched off |
+| Approval configured per assistant, gated "only in specific workflow states" | Approval is **applied by the runtime** and cannot be switched off |
 | Approvals queued and answered at `POST /api/workspaces/:id/approvals/:approvalId` | No approval queue. A gated Skill returns `403` on the first call and runs on the re-sent call with `confirmation: true` |
 | `POST /api/workspaces` with `assistantId`/`objectId`/`objectType` | `POST /api/tool-executor/workspaces` with `assistant` and `productObject` |
 | `POST /api/workspaces/:id/skills/execute` | `POST /api/tool-executor/tools/:id/execute` |
@@ -39,8 +39,6 @@ tests in the ADK composition suite.
   steps in a sequence.
 - **Tool** — a lower-order deterministic helper (`isSkill: false`). Tools have no panel and return raw
   payloads to the Skill that called them.
-- **Tier** — exactly one per Skill: `advise`, `aid`, or `represent`. The tier alone decides whether
-  execution is autonomous or gated.
 - **Trigger** — how a Skill gets invoked: `user`, `schedule`, or `event`.
 - **Workspace** — the record of work on one business object (an event, a ticket, a patient). It holds
   the workflow state, execution log, approval log, and revisions.
@@ -138,7 +136,7 @@ The ADK blueprint catalog — one entry per assistant with a skill count:
 curl http://localhost:3900/api/tool-executor/workflows
 ```
 
-The runtime tool catalog — every Skill and Tool with its tier, triggers, and schemas:
+The runtime tool catalog — every Skill and Tool with its triggers and schemas:
 
 ```bash
 curl http://localhost:3900/api/tool-executor/tools
@@ -157,7 +155,7 @@ curl http://localhost:3900/api/tool-executor/workflows/event
 ```
 
 This returns the assistant's product object, flow, and full skill list. Each entry carries `id`,
-`name`, `description`, `tier`, `isSkill`, `triggers`, `inputSchema`, and `configSchema`.
+`name`, `description`, `isSkill`, `triggers`, `inputSchema`, and `configSchema`.
 
 For a view wired to live workspace state, add `?workspaceId=`:
 
@@ -247,23 +245,16 @@ curl -X POST http://localhost:3900/api/tool-executor/executions/EXECUTION_ID/cre
 Anything marked as a secret in the schema is routed to the Vault service rather than stored as plain
 configuration.
 
-## Tiers and approval
+## Approval
 
-Every Skill carries exactly one tier, and the tier is the gate. There is no setting to disable it and
-no configuration key that turns it off.
-
-| Tier | What it does | What happens when you run it |
-|------|--------------|-------------------------------|
-| `advise` | Reads state and produces an assessment, plan, or recommendation. Nothing leaves the system | Runs immediately |
-| `aid` | Co-creates a work product for you to review, edit, and send yourself | Runs immediately; a dry run is also offered |
-| `represent` | Acts on external systems on your behalf — sends, commits, calls APIs | **Requires explicit confirmation** |
+Skills that act on external systems on your behalf carry a runtime-applied confirmation gate. There
+is no setting to disable it and no configuration key that turns it off.
 
 ### Dry run versus approve
 
 For a gated Skill, one of two input flags must be present:
 
-- `"dryRun": true` — validate and show the effect, change nothing. Available on `aid` and
-  `represent`.
+- `"dryRun": true` — validate and show the effect, change nothing. Available on gated Skills.
 - `"confirmation": true` — you have read the summary and approve the real run.
 
 A gated call with neither flag is stopped before the handler runs:
@@ -609,7 +600,7 @@ curl http://localhost:3900/api/tool-executor/events
 curl http://localhost:3900/api/tool-executor/events/by-skill/vendor-contract-management
 ```
 
-Each record names the Skill, the tier, the outcome, the execution, the workspace it touched, and the
+Each record names the Skill, the outcome, the execution, the workspace it touched, and the
 run's output. Failures and aborts also carry the reason.
 
 ### Events from outside
@@ -642,10 +633,10 @@ Escalation cards explain the problem in plain language and never carry a stack t
 ### Plan an event
 
 1. Open or create a workspace for the event (assistant `Event`, product object = your event id).
-2. Run `event-planning-budgeting` (tier `advise`, so no confirmation):
+2. Run `event-planning-budgeting` (no confirmation needed):
    `task` of `plan`, `budget`, or `timeline`.
 3. Review the rendered plan. Nothing was sent anywhere.
-4. When you need to act on vendors, run `event-vendor-contract-management` (tier `represent`). The
+4. When you need to act on vendors, run `event-vendor-contract-management`. The
    first call returns `403`; read the preview summary and re-send with `"confirmation": true`.
 
 ### Handle a support ticket
@@ -660,7 +651,7 @@ Escalation cards explain the problem in plain language and never carry a stack t
 
 1. Create a workspace with assistant `CTO` and the system or incident id.
 2. Diagnose, then plan — both are advisory and run immediately.
-3. The `represent`-tier remediation Skill (for example infrastructure drift repair) stops at `403`
+3. The remediation Skill (for example infrastructure drift repair) stops at `403`
    until you confirm.
 
 ## API reference
@@ -704,7 +695,7 @@ Base URL `http://localhost:3900/api/tool-executor`
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/tools` | List all tools and skills |
-| GET | `/tools/:id` | Get one tool, with schemas, tier, and triggers |
+| GET | `/tools/:id` | Get one tool, with schemas and triggers |
 | POST | `/tools` | Register a tool |
 | DELETE | `/tools/:id` | Unregister a tool |
 | POST | `/tools/:id/execute` | Execute a skill or tool |
@@ -838,7 +829,7 @@ Add `-H "X-Assistant-Id: <assistant-id>"`, or put `assistantId` in the request b
 
 ### Tool requires explicit confirmation before execution (`403`)
 
-Expected for `represent`-tier Skills. Run with `"dryRun": true` to preview, or re-send the same
+Expected for Skills gated for explicit confirmation. Run with `"dryRun": true` to preview, or re-send the same
 request with `"confirmation": true` to approve it.
 
 ### Credentials required (`428`)
@@ -889,10 +880,11 @@ was consulted. Run the Skill that populates that collection first.
 
 ## Best practices
 
-1. **Read the tier before you run.** `advise` runs freely, `represent` will stop and ask.
+1. **Expect the gate on external actions.** Most Skills run immediately; ones that act on external
+   systems will stop and ask.
 2. **Preview gated work first.** `POST /api/tool-executor/tools/:id/preview` shows the affected scope
    without changing anything.
-3. **Prefer `dryRun` when exploring.** It is the safe option on `aid` and `represent` Skills.
+3. **Prefer `dryRun` when exploring.** It is the safe option on any Skill that changes anything.
 4. **Keep one object per workspace.** Resume with `workspaceId` rather than creating a new workspace
    for the same event or ticket.
 5. **Record context as you go.** Anything you want a later run to know belongs in the workspace
@@ -908,7 +900,7 @@ No. `flow` is a description of what the assistant covers. Every Skill of the ass
 every state.
 
 **Why did my Skill call return 403?**
-It is a `represent`-tier Skill. Nothing ran. Preview it, then re-send with `confirmation: true`.
+That Skill requires explicit confirmation. Nothing ran. Preview it, then re-send with `confirmation: true`.
 
 **Is an approval reusable?**
 No. Each execution derives its own gate, including scheduled and event-driven runs. Approval never
