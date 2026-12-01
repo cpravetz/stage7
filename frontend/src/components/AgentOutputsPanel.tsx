@@ -2,6 +2,8 @@ import { memo, useEffect, useRef, useMemo, useState } from 'react';
 import { useFeedStore } from '../stores/feedStore';
 import { canonicalAgentRoleKey, interactionQuestionText, missionAgentRoleLabel, userFacingTaskTitle } from '../utils/missionEvents';
 import { fetchJSON } from '../utils/api';
+import { AgentNetworkGraph } from './AgentNetworkGraph';
+import { agentNodeLabel, buildAgentGraph, layeredLayout, type GraphPlan } from '../utils/agentGraph';
 
 interface AgentInfo {
   id: string;
@@ -17,6 +19,7 @@ interface PlanTask {
   id: string;
   title: string;
   agentRole?: string;
+  dependsOnTaskIds?: string[];
 }
 
 interface PlanPhase {
@@ -296,8 +299,12 @@ function computeSourceAgents(
   return Array.from(merged.values());
 }
 
+type GraphView = 'list' | 'graph';
+
 const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanelProps) => {
   const events = useFeedStore((s) => s.events);
+  const [view, setView] = useState<GraphView>('list');
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -325,6 +332,11 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
     void refreshAgent();
     return () => { mountedRef.current = false; };
   }, []);
+
+  // Selection is transient: a new mission has no node to keep selected.
+  useEffect(() => {
+    setSelectedNodeId(null);
+  }, [missionId]);
 
   const refreshAgent = async () => {
     setError(null);
@@ -379,18 +391,9 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
   };
 
   const eventsByAgent = useMemo(() => {
-    const inferRole = (e: { type: string; metadata?: Record<string, unknown> }): string | undefined => {
-      const role = typeof e.metadata?.agentRole === 'string' ? e.metadata.agentRole : undefined;
-      if (role && role.trim()) return role;
-      if (e.type.startsWith('planner_') || e.type === 'plan_generated') return 'planner';
-      if (e.type.startsWith('phase_') || e.type.startsWith('approval_')) return 'mission-director';
-      if (e.type === 'mission_started' || e.type === 'mission_completed' || e.type === 'mission_failed' || e.type === 'mission_canceled' || e.type === 'mission_incomplete' || e.type === 'mission_needs_review' || e.type === 'mission_paused' || e.type === 'mission_resumed') return 'mission-director';
-      if (e.type === 'agent_delegation' || e.type === 'agent_acknowledgement' || e.type === 'agent_response' || e.type === 'agent_error') return 'mission-director';
-      return undefined;
-    };
     const map = new Map<string, Array<{ type: string; source?: string; message: string; timestamp?: number; metadata?: Record<string, unknown>; id?: string }>>();
     for (const e of events.filter((ev) => ev.missionId === missionId)) {
-      const role = inferRole(e);
+      const role = inferAgentRole(e);
       const key = role
         ? `agent-${missionId}-${canonicalRole(role)}`
         : (e.metadata?.agentId as string | undefined) || e.source || 'unknown';
@@ -403,14 +406,100 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
     return map;
   }, [events, missionId]);
 
+  // Graph model is a pure function of (agents, events, plan): a websocket
+  // tick that changes neither agents nor mission-scoped events cannot
+  // reshuffle nodes or edges.
+  const graph = useMemo(
+    () => buildAgentGraph(agents, events, plan as GraphPlan | null | undefined, missionId),
+    [agents, events, plan, missionId],
+  );
+  const layout = useMemo(
+    () => layeredLayout(graph.nodes, graph.edges),
+    [graph.nodes, graph.edges],
+  );
+
+  // An emptied graph (mission changed, agents gone) has no node to keep selected.
+  useEffect(() => {
+    if (selectedNodeId && !graph.nodes.some((node) => node.id === selectedNodeId)) {
+      setSelectedNodeId(null);
+    }
+  }, [graph.nodes, selectedNodeId]);
+
   if (loading && agents.length === 0) return <div className="agent-outputs-panel">Loading agents...</div>;
   if (error && agents.length === 0) return <div className="agent-outputs-panel error">{error}</div>;
 
+  const header = (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '6px 0' }}>
+      <h4 style={{ margin: 0 }}>Agents</h4>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div role="group" aria-label="Agent view" style={{ display: 'flex', gap: 0 }}>
+          <button
+            onClick={() => setView('list')}
+            aria-pressed={view === 'list'}
+            style={{ fontSize: 12, fontWeight: view === 'list' ? 700 : 400, border: '1px solid #ccc', borderRight: 'none', borderRadius: '4px 0 0 4px', padding: '2px 10px', background: view === 'list' ? '#e2e8f0' : '#fff' }}
+          >
+            List
+          </button>
+          <button
+            onClick={() => setView('graph')}
+            aria-pressed={view === 'graph'}
+            style={{ fontSize: 12, fontWeight: view === 'graph' ? 700 : 400, border: '1px solid #ccc', borderRadius: '0 4px 4px 0', padding: '2px 10px', background: view === 'graph' ? '#e2e8f0' : '#fff' }}
+          >
+            Graph
+          </button>
+        </div>
+        <button onClick={() => refreshAgent()} style={{ fontSize: 12 }}>Refresh</button>
+      </div>
+    </div>
+  );
+
+  const selectedAgent = selectedNodeId ? agents.find((a) => a.id === selectedNodeId) : undefined;
+  const selectedEvents = selectedAgent ? eventsByAgent.get(selectedAgent.id) || [] : [];
+  const selectedTaskEvents = selectedEvents.filter((e) => e.type === 'task_started' || e.type === 'task_completed' || e.type === 'task_incomplete' || e.type === 'task_failed').length;
+
+  const renderDetailStrip = () => {
+    if (!selectedAgent) return null;
+    const latest = selectedEvents[selectedEvents.length - 1];
+    return (
+      <div
+        data-testid="agent-detail-strip"
+        style={{ marginTop: 8, padding: '8px 10px', border: '1px solid #e2e8f0', borderRadius: 6, background: '#f8fafc', fontSize: 12 }}
+      >
+        <div style={{ fontWeight: 600 }}>
+          {agentNodeLabel(selectedAgent)}
+          {selectedAgent.status && <span className={`badge ${selectedAgent.status}`} style={{ marginLeft: 8 }}>{selectedAgent.status}</span>}
+        </div>
+        <div className="muted" style={{ marginTop: 4 }}>
+          Role: {selectedAgent.role || 'unknown'} · {selectedTaskEvents} task{selectedTaskEvents === 1 ? '' : 's'}
+          {selectedAgent.progress && ` · brain calls ${selectedAgent.progress.brainCalls || 0} · tool calls ${selectedAgent.progress.toolCalls || 0}`}
+        </div>
+        {latest && (
+          <div className="muted" style={{ marginTop: 4 }}>
+            Last: {latest.message}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="agent-outputs-panel">
-      <h4 style={{ margin: '6px 0' }}>Agents</h4>
+      {header}
       {error && <div className="error" role="alert">{error}</div>}
       {agents.length === 0 && <div className="muted">No agents recorded for this mission.</div>}
+      {view === 'graph' && agents.length > 0 && (
+        <>
+          <AgentNetworkGraph
+            nodes={graph.nodes}
+            edges={graph.edges}
+            layout={layout}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={(nodeId) => setSelectedNodeId((current) => (current === nodeId ? null : nodeId))}
+          />
+          {renderDetailStrip()}
+        </>
+      )}
+      {view === 'list' && (
       <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
         {agents.map((a) => (
           <li key={a.id} style={{ borderBottom: '1px solid #eee', padding: '6px 0' }}>
@@ -418,7 +507,6 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
               <div>
                 <strong>{displayAgentName(a.name, a.id)}</strong>
                 {(() => {
-                  //const canonical = canonicalRole(String(a.role || ''));
                   const icon = getOversightRoleIcon(a.role || '');
                   const label = getOversightRoleLabel(a.role || '');
                   if (icon && label) {
@@ -434,9 +522,6 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
                   return null;
                 })()}
                 {a.status && <span className={`badge ${a.status}`} style={{ marginLeft: 8 }}>{a.status}</span>}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button onClick={() => refreshAgent()} style={{ fontSize: 12 }}>Refresh</button>
               </div>
             </div>
             <div style={{ marginTop: 8 }}>
@@ -536,6 +621,7 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
           </li>
         ))}
       </ul>
+      )}
     </div>
   );
 };
