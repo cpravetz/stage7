@@ -42,6 +42,7 @@ export const ASSISTANT_IDS = [
   'songwriting',
   'sports',
   'support',
+  'template',
 ] as const;
 
 export type AssistantId = (typeof ASSISTANT_IDS)[number];

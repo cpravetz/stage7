@@ -26,6 +26,8 @@ src/assistants/<assistant-id>/
     └── system-prompt.md
 ```
 
+A **template blueprint** ships at `services/tool-executor/src/assistants/template/` with one file for each of the above slots. Copy it to `services/tool-executor/src/assistants/<your-assistant-id>/` and replace the placeholder values, then wire the new id into `ASSISTANT_IDS` and `REGISTRY` in `src/adk/catalog.ts` and `src/adk/bootstrap.ts`.
+
 The folder is an **immutable blueprint** that changes only at deployment time. Everything that changes at runtime (user configuration, persisted records, learned insights, dynamic trigger records) lives in stage7 persistence, never in this folder.
 
 ### 1.1 `assistant.json` Manifest

@@ -106,6 +106,11 @@ the pull request.
 Skills live under `services/tool-executor/src/assistants/<assistant-id>/skills/`. Validate assistant
 contracts and tool schemas after changing skill definitions:
 
+To scaffold a new assistant, copy `services/tool-executor/src/assistants/template/` to
+`services/tool-executor/src/assistants/<your-assistant-id>/`, replace the placeholder values,
+then register the new id in `ASSISTANT_IDS` (`src/adk/catalog.ts`) and `REGISTRY`
+(`src/adk/bootstrap.ts`).
+
 ```bash
 npm run adk:validate
 npm test --workspace=@stage7/tool-executor -- --runInBand
