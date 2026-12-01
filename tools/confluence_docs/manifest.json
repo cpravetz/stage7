@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "vendor",
-    "codeFile": "vendor.js",
     "vendor": "confluence",
     "configSchema": {
       "type": "object",

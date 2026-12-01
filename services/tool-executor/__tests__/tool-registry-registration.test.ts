@@ -153,4 +153,35 @@ describe('ToolRegistry.register() — lowerOrderTools → isSkill:false enforcem
       expect(registered?.isSkill).toBe(false)
     })
   })
+  describe('scenario f — retired tool ids resolve through a registry alias', () => {
+    it('get(aliasId) returns the surviving tool and list() excludes the alias', () => {
+      const survivor = makeCodeSkill({ id: 'file_storage', name: 'File Storage', isSkill: false })
+      registry.register(survivor)
+      registry.registerAlias('file_ops', 'file_storage')
+
+      expect(registry.get('file_ops')).toBe(survivor)
+      expect(registry.get('file_storage')).toBe(survivor)
+      expect(registry.list().map((t) => t.id)).toEqual(['file_storage'])
+    })
+
+    it('aliasing to an unregistered tool throws', () => {
+      expect(() => registry.registerAlias('file_ops', 'file_storage')).toThrow(/unregistered tool 'file_storage'/)
+    })
+
+    it('a direct registration wins over the alias, and unregister removes the alias', () => {
+      const survivor = makeCodeSkill({ id: 'file_storage', name: 'File Storage', isSkill: false })
+      registry.register(survivor)
+      registry.registerAlias('file_ops', 'file_storage')
+
+      const replacement = makeCodeSkill({ id: 'file_ops', name: 'File Operations', isSkill: false })
+      registry.register(replacement)
+      expect(registry.get('file_ops')).toBe(replacement)
+
+      registry.unregister('file_ops')
+      expect(registry.get('file_ops')).toBe(survivor)
+
+      registry.unregister('file_ops')
+      expect(registry.get('file_ops')).toBeUndefined()
+    })
+  })
 })

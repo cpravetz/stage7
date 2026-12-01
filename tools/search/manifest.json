@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "search",
-    "codeFile": "search.js",
     "configSchema": {
       "type": "object",
       "properties": {

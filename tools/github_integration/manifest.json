@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "vendor",
-    "codeFile": "vendor.js",
     "vendor": "github",
     "configSchema": {
       "type": "object",

@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "math",
-    "codeFile": "math.js",
     "configSchema": {
       "type": "object",
       "properties": {},

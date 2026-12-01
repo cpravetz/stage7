@@ -1,11 +1,27 @@
 import fs from 'fs';
 import path from 'path';
 import type { Tool } from '../types';
+import { VENDOR_IDS } from '../types/manifest';
+import { isResolvableExecutorKey } from './ExecutorBindings';
 import logger from '../utils/logger';
 
 export interface LoadedTool {
   tool: Tool;
-  codeFile: string;
+  /** Absolute path of the folder-hosted code file, when the manifest declares one. */
+  codeFile?: string;
+}
+
+/**
+ * A manifest that cannot dispatch the way it claims: an executor key with no
+ * in-process binding, or a vendor tool naming a vendor no executor serves.
+ * Thrown out of loadAll() so the service fails at boot — the pre-validation
+ * behavior was to skip the folder with a warning and break at execution time.
+ */
+export class ToolManifestValidationError extends Error {
+  constructor(toolFolder: string, problems: string[]) {
+    super(`Invalid tool manifest in ${toolFolder}: ${problems.join('; ')}`);
+    this.name = 'ToolManifestValidationError';
+  }
 }
 
 export class ToolManifestLoader {
@@ -31,6 +47,7 @@ export class ToolManifestLoader {
       try {
         results.push(...this.loadFromRoot(root));
       } catch (err) {
+        if (err instanceof ToolManifestValidationError) throw err;
         logger.error({ err: err instanceof Error ? err.message : String(err), dir: root }, 'Failed to scan root tools folder');
       }
     }
@@ -58,6 +75,9 @@ export class ToolManifestLoader {
           results.push(loaded);
         }
       } catch (err) {
+        // Validation failures are fatal at boot; structural problems (missing
+        // manifest, bad JSON) stay per-folder warnings.
+        if (err instanceof ToolManifestValidationError) throw err;
         logger.warn({ toolFolder, err: err instanceof Error ? err.message : String(err) }, 'Failed to load tool folder');
       }
     }
@@ -98,12 +118,25 @@ export class ToolManifestLoader {
     }
 
     const manifestRecord = manifest as Record<string, unknown>;
-    const codeFileName = (manifestRecord.codeFile as string) || `${id as string}.js`;
-    const codePath = path.join(toolFolder, codeFileName);
+    this.validateExecutorBinding(toolFolder, type as string, manifestRecord);
 
-    if (!fs.existsSync(codePath)) {
-      logger.warn({ toolFolder, codePath }, 'Code file not found for manifest, skipping');
-      return undefined;
+    // Native tools bind in-process and carry no code file. A folder-hosted
+    // code tool declares one, and the file must exist at load.
+    const declaredCodeFile = typeof manifestRecord.codeFile === 'string' ? manifestRecord.codeFile : undefined;
+    let codePath: string | undefined;
+    if (declaredCodeFile) {
+      codePath = path.join(toolFolder, declaredCodeFile);
+      if (!fs.existsSync(codePath)) {
+        logger.warn({ toolFolder, codePath }, 'Code file not found for manifest, skipping');
+        return undefined;
+      }
+    } else if (type === 'code') {
+      const defaultCodePath = path.join(toolFolder, `${id as string}.js`);
+      if (!fs.existsSync(defaultCodePath)) {
+        logger.warn({ toolFolder, codePath: defaultCodePath }, 'Code file not found for manifest, skipping');
+        return undefined;
+      }
+      codePath = defaultCodePath;
     }
 
     const now = new Date();
@@ -112,10 +145,9 @@ export class ToolManifestLoader {
       name: name as string,
       description: (raw.description as string) || '',
       type: type as Tool['type'],
-      manifest: {
-        ...manifestRecord,
-        codeFile: codePath,
-      },
+      manifest: codePath
+        ? { ...manifestRecord, codeFile: codePath }
+        : { ...manifestRecord },
       inputSchema: raw.inputSchema as Record<string, unknown> | undefined,
       outputSchema: raw.outputSchema as Record<string, unknown> | undefined,
       configSchema: raw.configSchema as Record<string, unknown> | undefined,
@@ -127,6 +159,34 @@ export class ToolManifestLoader {
     this.loadedTools.set(tool.id, { tool, codeFile: codePath });
 
     return { tool, codeFile: codePath };
+  }
+
+  /**
+   * Fails the load when the manifest's executor cannot be bound in-process.
+   * Native: the `executor` key must name a native executor; a vendor tool must
+   * name a served vendor. Mirrors the zod manifest refinements at the folder
+   * boundary, where a mistake has to surface before dispatch.
+   */
+  private validateExecutorBinding(toolFolder: string, type: string, manifestRecord: Record<string, unknown>): void {
+    const problems: string[] = [];
+    const executor = manifestRecord.executor;
+    const vendor = manifestRecord.vendor;
+
+    if (type === 'native') {
+      if (typeof executor !== 'string' || !executor) {
+        problems.push('type "native" requires manifest.executor to be a valid NativeExecutorKey');
+      } else if (!isResolvableExecutorKey(executor)) {
+        problems.push(`manifest.executor '${executor}' is not a resolvable native executor key`);
+      }
+    }
+
+    if (executor === 'vendor' && (typeof vendor !== 'string' || !VENDOR_IDS.includes(vendor as never))) {
+      problems.push(`executor "vendor" requires manifest.vendor to be one of: ${VENDOR_IDS.join(', ')}`);
+    }
+
+    if (problems.length > 0) {
+      throw new ToolManifestValidationError(toolFolder, problems);
+    }
   }
 
   getLoadedTools(): LoadedTool[] {

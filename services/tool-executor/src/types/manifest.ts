@@ -23,6 +23,9 @@ const nativeExecutorValues: NativeExecutorKey[] = [
 
 const vendorValues = ['jira', 'confluence', 'slack', 'github'] as const;
 
+/** Vendor identities VendorApiExecutor serves, for folder-manifest validation. */
+export const VENDOR_IDS: readonly string[] = vendorValues;
+
 const toolManifestSchema = baseManifestSchema
   .refine((manifest) => {
     const type = manifest?.type as string | undefined;

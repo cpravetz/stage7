@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "api_client",
-    "codeFile": "api_client.js",
     "configSchema": {
       "type": "object",
       "properties": {
