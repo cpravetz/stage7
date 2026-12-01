@@ -1,12 +1,8 @@
-# stage7 - Seakaytee's Agent Platform
-
-### Here for the Career Coach Assistant with job search services?
-
-The Career Coach is one of the sample Assistants provided with stage7 and has job search/apply/prep skills. If that is what you are looking for, see the [Job Search Quickstart](./JOBSEARCH_QUICKSTART.md)
+# stage7 - Self-Hosted Multi-Agent Platform and Assistant Development Kit
 
 ## Overview
 
-stage7 is a modern, self-hosted agent platform built on a clean microservices architecture. It provides durable workflow execution, dynamic assistant loading, MCP-native tool integration, and an entity-centric user interface.
+stage7 is a modern, self-hosted agent platform built on a clean microservices architecture. It provides durable workflow execution, dynamic assistant loading, MCP tool integration, and an entity-centric user interface.
 
 The system is composed of independent Node.js services that communicate via REST and WebSocket, with Temporal.io providing durable mission execution and Redis providing caching and task queuing.
 
@@ -23,13 +19,9 @@ The repository contains open product decisions and skills that are not yet shipp
 [the comprehensive audit](./docs/Comprehensive%20Audit%20Report%20-%20Design%20Doc%20v7.md).
 Before relying on a particular assistant, verify its skills, connectors, credentials, and tests.
 
-### Stage7 and legacy code
+### Here for the Career Coach Assistant with job search services?
 
-`services/`, `shared/`, and `frontend/` are the active Stage7 implementation and
-workspace layout. `docs/archive/` contains historical design material, and "legacy" terminology in
-individual modules refers to compatibility paths or older import conventions. This is a mixed
-repository rather than a packaged migration where every legacy surface has already been removed.
-Use the active Stage7 paths above when developing or deploying.
+The Career Coach is one of the sample Assistants provided with stage7 and has job search/apply/prep skills. If that is what you are looking for, see the [Job Search Quickstart](./JOBSEARCH_QUICKSTART.md)
 
 ### Tenancy and organizations
 
@@ -117,7 +109,7 @@ npm test --workspace=@stage7/tool-executor -- --runInBand
 
 ### Core Agentic Services (Primary)
 - **Unified API Gateway**: Single entry point for routing requests to backend services with service registry and health checks.
-- **MCP Server Runtime**: Native Model Context Protocol (MCP) server implementation with tool registry, stdio/HTTP transport.
+- **MCP Client Integration**: Agents discover and call tools from external Model Context Protocol servers. Stage7 is an MCP *client*: it does not run an MCP server or expose its own tools over MCP.
 - **Shared Worker Pool**: Dynamic worker pool for executing assistant tasks with Redis-backed task queue and retry logic.
 - **Brain/LLM Layer**: Modern LLM orchestration with structured output sampling (Zod), semantic Redis caching, token-aware context windows, and cost-based model routing.
 - **Temporal.io Workflow Engine**: Durable workflow execution for missions with state persistence, saga patterns, and crash fault-tolerance.
@@ -154,12 +146,10 @@ The platform requires the following infrastructure services:
 - **Runtime Workflow Views**: Browse registered workflows and build runtime stage/action views through the tool-executor workflow and workspace APIs.
 - **Full Documentation**: See the current [ADK documentation](./docs/ADK/README.md) and [developer guide](./docs/ADK/ADK_DEVELOPER_GUIDE.md). Older architecture documents are historical references.
 
-### Enterprise-Ready Tool Ecosystem
+### Extensible Tool Ecosystem
 - **Extensible Tool Types**: Register tools in TypeScript, Python, any language via Docker containers, or as OpenAPI/MCP tool definitions
-- **Skills as Tools**: Assistant skills are authored declaratively and compiled into tools with JSON input and output schemas by the tool-executor, then discovered through the Tools page and the tool-executor APIs
-- **Mission Learning and Batch Execution**: Successful mission trajectories can be compiled into registered ADK skills, and up to 20 registered tools can be run sequentially under a final output schema.
-- **Definition-Based Tools**: Integrate external APIs and proprietary services using OpenAPI or MCP tool definitions
-- **Unified Discovery**: The gateway and tool-executor expose one registry of tools with schema introspection and health checks
+- **Definition-Based Tools**: Integrate external APIs and proprietary services using OpenAPI definitions, or consume external Model Context Protocol (MCP) servers as a tool source
+- **Unified Discovery**: The gateway and tool-executor expose one internal registry of tools with schema introspection and health checks
 
 For generated-skill review guidance, batch API details, recurring mission requirements, and entity-memory behavior, see the [User Guide](./docs/USER_GUIDE.md) and [Tool & Skill Development Guide](./docs/ADK/TOOL-DEVELOPMENT.md).
 
@@ -312,14 +302,16 @@ the tool-executor and exposed through its APIs.
 - The skill factory (`src/adk/code-skill-factory.ts`) turns each skill into a tool with a JSON input
   and output schema.
 - The **tool-executor** registers those tools and serves discovery and execution endpoints.
-- The **Tools page** in the frontend and the **MCP runtime** expose the same registry to users and
-  agents.
+- The **Tools page** in the frontend exposes that registry to users. Agents reach the same
+  registry at runtime; Stage7 does not serve these tools over MCP.
 
 ### Tool Definition Formats
 
 1. **Skills** – TypeScript modules authored against the ADK contracts.
 2. **OpenAPI Tools** – External API integration described by an OpenAPI 3.0+ definition.
-3. **MCP Tools** – Internal or proprietary services called through Model Context Protocol definitions.
+3. **MCP Tools** – Tools on an external Model Context Protocol server, which agents discover and
+   call. Stage7 acts as the MCP client and proxies calls through the tool-executor; the external
+   server owns the tool. Configure discovery sources with `MCP_DISCOVERY_SOURCES`.
 
 #### Documentation
 
