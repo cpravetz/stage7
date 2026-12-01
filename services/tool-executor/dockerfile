@@ -15,10 +15,15 @@ RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scri
 
 COPY shared/src ./shared/src/
 COPY services/tool-executor/src ./services/tool-executor/src/
+COPY services/tool-executor/scripts ./services/tool-executor/scripts/
 COPY tools ./tools/
 
 RUN cd shared && npx tsc
 RUN cd services/tool-executor && rm -rf dist && npx tsc
+# tsc does not emit the hand-written CommonJS assets (stage7-auth.js,
+# stage7-runtime.js) that CodeExecutor reads from dist/adk/shared/ at
+# runtime — copy them the same way package.json's build script does.
+RUN cd services/tool-executor && node scripts/copy-runtime-assets.js
 
 WORKDIR /usr/src/app/services/tool-executor
 

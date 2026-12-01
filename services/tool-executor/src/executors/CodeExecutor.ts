@@ -276,7 +276,7 @@ urllib.request.urlopen = __stage7_mock_urlopen
  * the module is missing — callers must fail the run rather than generate a
  * script whose `__resolveAuth` is undefined.
  */
-function readAuthPreludeSource(): string {
+export function readAuthPreludeSource(): string {
   try {
     const source = fs.readFileSync(path.resolve(__dirname, '../adk/shared/stage7-auth.js'), 'utf8');
     if (source.trim()) return source;
