@@ -40,7 +40,7 @@ failure envelope — it should not throw raw errors at its caller.
 
 | | Native tool | Code tool |
 |---|---|---|
-| `manifest.json` | `type: "native"`, `executor: <NativeExecutorKey>` | `type: "code"` (or `manifest.language` set) with `sourceCode`, or a folder-hosted source file |
+| `manifest.json` | `type: "native"`, `executor: <NativeExecutorKey>` | `type: "code"` (or `manifest.language` set) with `sourceCode`, or a folder-hosted source file (`codeFile`) |
 | Implementation lives | an executor class in `services/tool-executor/src/executors/` | the tool's own folder or `manifest.sourceCode` |
 | Where `execute` runs | in-process, bound through `ExecutorBindings` | child process, sandboxed by `CodeExecutor` (bwrap isolation in acceptance tests) |
 | Sees credentials | second argument to `executor.execute` | `__skill_credentials` global / `ctx.credentials`, plus per-key env vars for declared `envVar`/`configKey` sources |
