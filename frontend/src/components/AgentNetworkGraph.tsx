@@ -119,7 +119,7 @@ export const AgentNetworkGraph = ({ nodes, edges, layout, selectedNodeId, onSele
               {selected && (
                 <circle cx={point.x} cy={point.y} r={NODE_RADIUS + 4} fill="none" stroke={strokeColor} strokeWidth={1} />
               )}
-              <text x={point.x} y={point.y + NODE_RADIUS + 14} textAnchor="middle" fontSize={12} fontWeight={600} fill="#0f172a">
+              <text x={point.x} y={point.y + NODE_RADIUS + 14} textAnchor="middle" fontSize={12} fontWeight={600} fill="currentColor">
                 {node.label}
               </text>
               {node.status && (
@@ -131,7 +131,7 @@ export const AgentNetworkGraph = ({ nodes, edges, layout, selectedNodeId, onSele
           );
         })}
       </svg>
-      <div style={{ display: 'flex', gap: 16, fontSize: 11, color: '#64748b', marginTop: 4 }} aria-label="Graph legend">
+      <div style={{ display: 'flex', gap: 16, fontSize: 11, color: 'currentColor', opacity: 0.8, marginTop: 4 }} aria-label="Graph legend">
         <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <svg width={28} height={8} aria-hidden="true"><line x1={0} y1={4} x2={28} y2={4} stroke="#64748b" strokeWidth={2} /></svg>
           Observed (feed)
