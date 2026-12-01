@@ -17,49 +17,7 @@ import logger from './utils/logger';
 import { healthRouter } from '@stage7/shared';
 import { toolExecutorErrorMiddleware } from './utils/errorMiddleware';
 import { PluginGenerator } from './services/PluginGenerator';
-
-process.on('unhandledRejection', (reason, promise) => {
-  logger.error({ reason: String(reason) }, 'Unhandled Rejection');
-});
-process.on('uncaughtException', (error) => {
-  logger.error({ error: error.message, stack: error.stack }, 'Uncaught Exception');
-});
-
-import {
-  careerSkills,
-  productSkills,
-  contentSkills,
-  legalSkills,
-  salesSkills,
-  educationSkills,
-  hrSkills,
-  executiveSkills,
-  ctoSkills,
-  hotelSkills,
-  sportsSkills,
-  eventSkills,
-  marketingSkills,
-  supportSkills,
-  analyticsSkills,
-  financeSkills,
-  healthcareSkills,
-  restaurantSkills,
-  investmentSkills,
-  songwritingSkills,
-  songwritingLowerOrderTools,
-  scriptwritingSkills,
-} from './data/skills';
-import {
-  ctoCanonicalSkills,
-  healthcareCanonicalSkills,
-  restaurantCanonicalSkills,
-  careerCanonicalSkills,
-  hrCanonicalSkills,
-} from './data/skills';
-import {
-  careerCanonicalExtendedSkills,
-  careerCanonicalInternalTools,
-} from './adk/career-canonical-extended';
+import { buildDefaultTools } from './defaultTools';
 
 process.on('unhandledRejection', (reason, promise) => {
   logger.error({ reason: String(reason) }, 'Unhandled Rejection');
@@ -71,51 +29,9 @@ process.on('uncaughtException', (error) => {
 const app: express.Application = express();
 app.use(express.json({ limit: '10mb' }));
 
-const canonicalTools = [
-  ...ctoCanonicalSkills,
-  ...healthcareCanonicalSkills,
-  ...restaurantCanonicalSkills,
-  ...careerCanonicalSkills,
-  ...careerCanonicalExtendedSkills,
-  ...hrCanonicalSkills,
-];
-
-const canonicalIds = new Set(canonicalTools.map((t) => t.id));
-
-const domainSkillArrays = [
-  careerSkills,
-  productSkills,
-  contentSkills,
-  legalSkills,
-  salesSkills,
-  educationSkills,
-  hrSkills,
-  executiveSkills,
-  ctoSkills,
-  hotelSkills,
-  sportsSkills,
-  eventSkills,
-  marketingSkills,
-  supportSkills,
-  analyticsSkills,
-  financeSkills,
-  healthcareSkills,
-  restaurantSkills,
-  investmentSkills,
-  songwritingSkills,
-  songwritingLowerOrderTools,
-  scriptwritingSkills,
-];
-
-const skillTools = domainSkillArrays.flatMap((arr) =>
-  arr.filter((t) => !canonicalIds.has(t.id))
-);
-
-const allDefaults = [
-  ...skillTools,
-  ...canonicalTools,
-  ...careerCanonicalInternalTools,
-];
+// The default registration set is composed in ./defaultTools — the single
+// source of truth the catalog/runtime parity test also reads.
+const allDefaults = buildDefaultTools();
 
 // A tool is exposed as a user-facing Skill when it has a user trigger, unless it
 // is explicitly marked isSkill:false or it is a lower-order tool that wrappers

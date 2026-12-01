@@ -230,14 +230,16 @@ describe('Tool Reference Integrity', () => {
     expect(unresolved).toEqual([]);
   });
 
-  it('the default registry composition stays in sync with src/index.ts allDefaults', () => {
+  it('the default registry composition stays in sync with src/defaultTools.ts allDefaults', () => {
     // A tool that exists in source but is never spread into allDefaults is
     // registered nowhere: skills delegating to it fail at runtime. The
     // resolution set above cannot detect that on its own, so the composition
-    // is compared against the real list in src/index.ts. The file is read as
-    // text rather than imported because importing src/index.ts boots the whole
-    // service (registry hydration, plugin adoption, ~15s).
-    const indexPath = path.join(__dirname, '..', 'src', 'index.ts');
+    // is compared against the real list in src/defaultTools.ts. The file is
+    // read as text rather than imported because importing the service entry
+    // point boots the whole service (registry hydration, plugin adoption,
+    // ~15s). The composition lives in src/defaultTools.ts (imported by
+    // src/index.ts), shared with the catalog/runtime parity test.
+    const indexPath = path.join(__dirname, '..', 'src', 'defaultTools.ts');
     const source = fs.readFileSync(indexPath, 'utf8');
     const block = source.match(/const allDefaults = \[([\s\S]*?)\];/);
     expect(block).not.toBeNull();
@@ -245,14 +247,17 @@ describe('Tool Reference Integrity', () => {
     const spreads = (src: string): string[] =>
       Array.from(src.matchAll(/\.\.\.([A-Za-z0-9_]+)/g)).map((m) => m[1]);
 
-    // canonicalTools is a local in src/index.ts that regroups the canonical
-    // arrays; expand it so the comparison is against real source arrays.
+    // canonicalTools is a local in src/defaultTools.ts that regroups the
+    // canonical arrays; expand it so the comparison is against real source
+    // arrays.
     const canonicalBlock = source.match(/const canonicalTools = \[([\s\S]*?)\];/);
     expect(canonicalBlock).not.toBeNull();
     const canonicalNames = spreads(canonicalBlock?.[1] ?? '');
 
     // skillTools is a local derived from the domain arrays; coverage of those
-    // arrays is asserted separately below.
+    // arrays is asserted separately below. The allDefaults block in
+    // defaultTools.ts ends with a first-wins dedupe filter, whose arrow body
+    // contributes no spreads.
     const referencedInIndex = spreads(block?.[1] ?? '')
       .filter((n) => n !== 'skillTools')
       .flatMap((n) => (n === 'canonicalTools' ? canonicalNames : [n]));
