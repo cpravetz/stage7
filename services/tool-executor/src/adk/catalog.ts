@@ -42,8 +42,14 @@ export const ASSISTANT_IDS = [
   'songwriting',
   'sports',
   'support',
-  'template',
 ] as const;
+
+// `template` is deliberately absent: `src/assistants/template/` is the
+// scaffolding blueprint for new Assistants (placeholder descriptions, example
+// Skill and Tool). It is not a live Assistant — the runtime registry has never
+// carried it — so it stays out of the catalog too. Validating it would
+// advertise `template-example-*` tools no runtime can serve. To start a new
+// Assistant, copy that folder, rename the ids, and add the id here.
 
 export type AssistantId = (typeof ASSISTANT_IDS)[number];
 
