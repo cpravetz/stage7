@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { ToolExecutor } from '../src/services/ToolExecutor';
 import { ToolManifestLoader } from '../src/services/ToolManifestLoader';
+import { runAcceptanceTests, deriveDummyCredentials } from '../src/services/AcceptanceTestRunner';
 import { Tool, ToolExecution, CredentialRequiredError, NativeExecutorKey } from '../src/types';
 
 const ALL_TOOLS: Tool[] = new ToolManifestLoader([
@@ -183,8 +184,8 @@ describe('native tool integration: every advertised tool is reachable', () => {
   ];
 
   it('advertises exactly the tools discovered from the tools/ manifests', () => {
-    expect(ALL_TOOLS).toHaveLength(15);
-    expect(new Set(ALL_TOOLS.map((t) => t.id)).size).toBe(15);
+    expect(ALL_TOOLS).toHaveLength(16);
+    expect(new Set(ALL_TOOLS.map((t) => t.id)).size).toBe(16);
     // Native tools bind in-process — no shim file may reach back into a
     // compiled service build.
     for (const tool of ALL_TOOLS.filter((t) => t.type === 'native')) {
@@ -198,7 +199,9 @@ describe('native tool integration: every advertised tool is reachable', () => {
     expect(github.manifest.server).toBe('github-mcp');
     expect(github.manifest.mcpToolNameField).toBe('operation');
     expect(github.manifest.mcpTools).toEqual(['list_issues', 'list_pull_requests']);
-    expect(PROBES.map((p) => p.id).sort()).toEqual(ALL_TOOLS.filter((t) => t.id !== 'github_integration').map((t) => t.id).sort());
+    // text_fingerprint is excluded: it is credential-gated (signingKey) and
+    // covered by the dedicated folder-tool tests in Group 6.
+    expect(PROBES.map((p) => p.id).sort()).toEqual(ALL_TOOLS.filter((t) => t.id !== 'github_integration' && t.id !== 'text_fingerprint').map((t) => t.id).sort());
   });
 
   it.each(PROBES.map((p) => [p.id, p.input] as [string, Record<string, unknown>]))(
@@ -599,6 +602,59 @@ describe('native tool integration: every advertised tool is reachable', () => {
     expect(result.status).toBe('completed');
     expect(errorOf(result)).not.toMatch(/code file/i);
     expect(outputOf(result).results).toBeDefined();
+  });
+
+  // -------------------------------------------------------------------------
+  // Group 6 - folder-carries-code: a /tools folder with a real source file
+  // -------------------------------------------------------------------------
+
+  it('the folder tool loads with its source inlined and its contract intact', () => {
+    const tool = byId('text_fingerprint');
+    expect(tool.type).toBe('code');
+    expect(tool.manifest.language).toBe('javascript');
+    // The loader inlined the folder's real source file — no shim, no dist.
+    const sourceCode = tool.manifest.sourceCode as string;
+    expect(typeof sourceCode).toBe('string');
+    expect(sourceCode).toContain('createHmac');
+    expect(tool.manifest.codeFile).toContain('text_fingerprint.js');
+    // The declared acceptance contract survived load-time validation.
+    const contract = tool.manifest.testContract as { cases: Array<{ name: string }> };
+    expect(contract.cases).toHaveLength(3);
+  });
+
+  it('the folder tool executes in the sandbox path with credentials injected', async () => {
+    const result = await run(byId('text_fingerprint'), { text: 'stage7' }, { signingKey: 'test-key-1' });
+    expect(result.status).toBe('completed');
+    // Code-tool output nests one level: `output` is the tool's stdout JSON string.
+    const payload = JSON.parse(String(outputOf(result).output));
+    expect(payload.success).toBe(true);
+    expect(payload.fingerprint).toBe('a431d551aea8b61328f3c9a42dae224d84227e5cb17cbf217ca94328339d3f8e');
+  });
+
+  it('the folder tool gates on its credential with an actionable error', async () => {
+    // signingKey is a required credential: without it the executor pauses for
+    // credentials (428 semantics) instead of running the tool keyless — the
+    // same gate email_sender proves for native tools.
+    const executor = new ToolExecutor();
+    const result = await executor.executeOrRequestCredentials(byId('text_fingerprint'), { text: 'stage7' });
+    expect(result).toBeInstanceOf(CredentialRequiredError);
+    if (result instanceof CredentialRequiredError) {
+      expect(result.request.missingCredentials).toHaveLength(1);
+      expect(result.request.missingCredentials[0].key).toBe('signingKey');
+    }
+  });
+
+  it('the folder tool passes its PluginGenerator acceptance contract in isolation', async () => {
+    const tool = byId('text_fingerprint');
+    const contract = tool.manifest.testContract as Parameters<typeof runAcceptanceTests>[0]['testContract'];
+    const acceptance = await runAcceptanceTests({
+      language: tool.manifest.language as 'javascript',
+      sourceCode: tool.manifest.sourceCode as string,
+      testContract: contract,
+      dummyCredentials: deriveDummyCredentials(tool.manifest.configSchema),
+    });
+    expect(acceptance.passed).toBe(true);
+    expect(acceptance.failedCases).toEqual([]);
   });
 
   it('the suite never issues a real network request', () => {

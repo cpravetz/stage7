@@ -3,6 +3,7 @@ import path from 'path';
 import type { Tool } from '../types';
 import { VENDOR_IDS } from '../types/manifest';
 import { isResolvableExecutorKey } from './ExecutorBindings';
+import { pluginTestContractSchema } from './AcceptanceTestRunner';
 import logger from '../utils/logger';
 
 export interface LoadedTool {
@@ -23,6 +24,15 @@ export class ToolManifestValidationError extends Error {
     this.name = 'ToolManifestValidationError';
   }
 }
+
+/** Folder extensions that carry executable source, mapped to their sandbox language. */
+const CODE_FILE_LANGUAGES: Record<string, 'javascript' | 'typescript' | 'python'> = {
+  '.js': 'javascript',
+  '.mjs': 'javascript',
+  '.cjs': 'javascript',
+  '.ts': 'typescript',
+  '.py': 'python',
+};
 
 export class ToolManifestLoader {
   private rootToolFolders: string[];
@@ -137,6 +147,49 @@ export class ToolManifestLoader {
         return undefined;
       }
       codePath = defaultCodePath;
+    }
+
+    // Folder-hosted code: the file's source is inlined as manifest.sourceCode so
+    // dispatch needs no special case — folder tools and runtime-built plugins
+    // travel the identical sandbox path. `codeFile` stays on the manifest as
+    // provenance. An unreadable file fails the boot (the shim-era failure mode
+    // was a silent skip that broke at execution time); a missing file stays a
+    // skip, pinned by the loader tests.
+    let sourceCode: string | undefined;
+    if (codePath) {
+      const language = CODE_FILE_LANGUAGES[path.extname(codePath).toLowerCase()];
+      if (!language) {
+        throw new ToolManifestValidationError(toolFolder, [
+          `code file '${path.basename(codePath)}' has an unsupported extension; supported: ${Object.keys(CODE_FILE_LANGUAGES).join(', ')}`,
+        ]);
+      }
+      try {
+        sourceCode = fs.readFileSync(codePath, 'utf-8');
+      } catch (err) {
+        throw new ToolManifestValidationError(toolFolder, [
+          `code file '${path.basename(codePath)}' exists but could not be read: ${err instanceof Error ? err.message : String(err)}`,
+        ]);
+      }
+      if (!sourceCode.trim()) {
+        throw new ToolManifestValidationError(toolFolder, [
+          `code file '${path.basename(codePath)}' is empty`,
+        ]);
+      }
+      // The extension wins over a declared language: the sandbox must run the
+      // source with the interpreter that can actually parse it.
+      manifestRecord.language = language;
+      manifestRecord.sourceCode = sourceCode;
+      // A folder tool may ship the same acceptance contract PluginGenerator
+      // enforces for generated plugins; a malformed one is a boot error, not a
+      // silent pass.
+      if (manifestRecord.testContract !== undefined) {
+        const contract = pluginTestContractSchema.safeParse(manifestRecord.testContract);
+        if (!contract.success) {
+          throw new ToolManifestValidationError(toolFolder, [
+            `manifest.testContract failed validation: ${contract.error.issues.map((issue) => `${issue.path.join('.') || 'contract'} ${issue.message}`).join('; ')}`,
+          ]);
+        }
+      }
     }
 
     const now = new Date();

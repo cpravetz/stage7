@@ -117,4 +117,95 @@ describe('ToolManifestLoader executor validation', () => {
 
     expect(() => new ToolManifestLoader([root]).loadAll()).toThrow(/broken/);
   });
+
+  // ---------------------------------------------------------------------------
+  // Folder-carries-code: source inlining, language derivation, contract validation
+  // ---------------------------------------------------------------------------
+
+  const codeManifest = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: 'codeprobe',
+    name: 'Code Probe',
+    description: 'probe folder code tool',
+    type: 'code',
+    manifest: { codeFile: 'impl.js', ...extra },
+    inputSchema: { type: 'object', properties: {} },
+    outputSchema: {},
+    isSkill: false,
+  });
+
+  it('a folder code tool loads with its source inlined and language derived', () => {
+    writeManifest('codeprobe', codeManifest());
+    fs.writeFileSync(path.join(root, 'codeprobe', 'impl.js'), 'module.exports = 1;');
+
+    const loaded = new ToolManifestLoader([root]).loadAll();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].tool.manifest.language).toBe('javascript');
+    expect(loaded[0].tool.manifest.sourceCode).toBe('module.exports = 1;');
+    expect(loaded[0].tool.manifest.codeFile).toContain('impl.js');
+  });
+
+  it('a python folder file derives the python language', () => {
+    writeManifest('codeprobe', codeManifest({ codeFile: 'impl.py' }));
+    fs.writeFileSync(path.join(root, 'codeprobe', 'impl.py'), 'print(1)\n');
+
+    const loaded = new ToolManifestLoader([root]).loadAll();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].tool.manifest.language).toBe('python');
+  });
+
+  it('a declared language the file extension contradicts is not silently overridden', () => {
+    // The manifest says python but the file is .js — the extension wins, so the
+    // sandbox runs the source with the interpreter that can actually parse it.
+    writeManifest('codeprobe', codeManifest({ language: 'python' }));
+    fs.writeFileSync(path.join(root, 'codeprobe', 'impl.js'), 'module.exports = 1;');
+
+    const loaded = new ToolManifestLoader([root]).loadAll();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].tool.manifest.language).toBe('javascript');
+  });
+
+  it('a code file with an unsupported extension fails at load', () => {
+    writeManifest('codeprobe', codeManifest({ codeFile: 'impl.rb' }));
+    fs.writeFileSync(path.join(root, 'codeprobe', 'impl.rb'), 'puts 1');
+
+    expect(() => new ToolManifestLoader([root]).loadAll()).toThrow(ToolManifestValidationError);
+    try {
+      new ToolManifestLoader([root]).loadAll();
+    } catch (err) {
+      expect((err as Error).message).toContain('unsupported extension');
+    }
+  });
+
+  it('an empty code file fails at load', () => {
+    writeManifest('codeprobe', codeManifest());
+    fs.writeFileSync(path.join(root, 'codeprobe', 'impl.js'), '   \n');
+
+    expect(() => new ToolManifestLoader([root]).loadAll()).toThrow(/empty/);
+  });
+
+  it('a malformed testContract fails at load with the schema issues', () => {
+    writeManifest('codeprobe', codeManifest({
+      testContract: { description: 'bad', cases: 'not-an-array' },
+    }));
+    fs.writeFileSync(path.join(root, 'codeprobe', 'impl.js'), 'module.exports = 1;');
+
+    expect(() => new ToolManifestLoader([root]).loadAll()).toThrow(/testContract failed validation/);
+  });
+
+  it('a well-formed testContract passes load and is preserved', () => {
+    const testContract = {
+      description: 'deterministic probe contract',
+      cases: [{
+        name: 'echoes input',
+        input: { v: 1 },
+        expectedOutput: { v: 1 },
+      }],
+    };
+    writeManifest('codeprobe', codeManifest({ testContract }));
+    fs.writeFileSync(path.join(root, 'codeprobe', 'impl.js'), 'module.exports = 1;');
+
+    const loaded = new ToolManifestLoader([root]).loadAll();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].tool.manifest.testContract).toEqual(testContract);
+  });
 });
