@@ -507,9 +507,9 @@ describe('native tool integration: every advertised tool is reachable', () => {
         { operation: 'list_issues', owner: 'acme', repo: 'widgets' },
         { githubToken: 'test-token' },
       );
-      expect(!(result instanceof CredentialRequiredError)).toBe(true);
-      expect(result.status).toBe('completed');
-      expect(errorOf(result)).toBe('');
+      expect(result instanceof CredentialRequiredError).toBe(false);
+      expect((result as ToolExecution).status).toBe('completed');
+      expect(errorOf(result as ToolExecution)).toBe('');
       // The facade selected the MCP tool from the `operation` field and
       // stripped the selector from the call arguments. execute() injects
       // executionId/idempotencyKey into every tool's input, so they ride along.

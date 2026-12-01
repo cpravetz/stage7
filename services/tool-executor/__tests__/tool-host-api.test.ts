@@ -243,7 +243,10 @@ describe('Tool Host API — __execute_tool (nested tool execution)', () => {
     const exec = await executor.execute(registry.get('host-chain-0')!, {});
     expect(exec.status).toBe('completed');
     const parsed = parsedOutput(exec);
-    const deepest = parsed.result.result.result.result.result as Record<string, unknown>;
+    // Each nesting level wraps the callee's result in a success envelope; walk
+    // five levels down to reach the depth-guard error.
+    const asRecord = (value: unknown): Record<string, unknown> => value as Record<string, unknown>;
+    const deepest = asRecord(asRecord(asRecord(asRecord(asRecord(parsed.result).result).result).result).result);
     expect(deepest.success).toBe(false);
     expect(String(deepest.error)).toContain('Maximum nesting depth');
   }, 15000);
@@ -254,7 +257,7 @@ describe('Tool Host API — __execute_tool (nested tool execution)', () => {
 
     // Native tool bound in-process (post-#168 dispatch path); the nested bridge
     // normalizes its raw `{ data, durationMs }` result for the caller.
-    const native = {
+    const native: Tool = {
       id: 'host-native-base',
       name: 'Host Native Base',
       description: 'Native math tool',
@@ -406,7 +409,7 @@ describe('Tool Host API — __resolveAuth', () => {
     // Vault is unreachable in tests / secret absent -> Authorization degrades,
     // the execution itself still succeeds.
     expect(parsed.success).toBe(true);
-    expect(parsed.h.type).toBe('bearer');
+    expect((parsed.h as { type: string }).type).toBe('bearer');
   });
 });
 
@@ -415,7 +418,7 @@ describe('Tool Host API — native executor surface', () => {
     const registry = new Map<string, Tool>();
     const executor = new ToolExecutor(registry);
 
-    const native = {
+    const native: Tool = {
       id: 'native-direct',
       name: 'Native Direct',
       description: 'Native math tool',
@@ -437,7 +440,7 @@ describe('Tool Host API — native executor surface', () => {
     const registry = new Map<string, Tool>();
     const executor = new ToolExecutor(registry);
 
-    const native = {
+    const native: Tool = {
       id: 'native-alias',
       name: 'Native Alias',
       description: 'Native math tool',
