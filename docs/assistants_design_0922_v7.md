@@ -379,7 +379,7 @@ Trend research plausibly informs creative production but is not shown as wired t
 - **Performance Group** — `sports-tactical-roster-evaluator`, `sports-battlecard-creator`, `sports-scouting-alert-dispatcher`
 - **Wagering Group** — `sports-matchup-odds-explainer`, `sports-bankroll-co-pilot`, `sports-line-alert-dispatcher`
 
-⚠️ **Missing:** In-Game & Predictive Modeling — not in code.
+In-Game & Predictive Modeling is **in code** as a split: the User half `sports-predictor-ad-hoc` (a person names the matchup and supplies what it models) and the scheduled half `sports-ingame-predictive-modeling-scheduled` (win-probability movement over a configured scope). Both have Part B rows below. The live play-by-play feed the design assumed still does not exist — the scheduled half reads the local live-games store only — so a real feed remains a product decision, not a wiring task.
 
 **Domain Knowledge:** Advanced sports analytics (xG, PER, EPA), bankroll management mathematics, implied probability, line movement analysis
 **Persistent Data:** Group A (Performance): Roster Telemetry, Scouting Archives, Tactical Playbooks. Group B (Wagering): User Bankroll Rules, Unit Limits, Line Alert Specs.
@@ -617,7 +617,7 @@ All three are real, implemented, design-matched Skills. The open item is confirm
 | Content | 1 | 3 | Sequential wiring unverified (§2); descriptions derived, verify; Domain KB delivery TBD |
 | Songwriter | 3 | 4 | Descriptions derived, verify; Domain KB delivery TBD |
 | Scriptwriter | 1 | 4 | Sequential wiring unverified (§2); descriptions derived, verify; Domain KB delivery TBD |
-| Sports | 2 (isolated) | 6 | In-Game/Predictive Modeling missing; descriptions derived, verify; Domain KB delivery TBD |
+| Sports | 2 (isolated) | 6 | In-Game/Predictive Modeling now in code as a split (`sports-predictor-ad-hoc` + `sports-ingame-predictive-modeling-scheduled`); live feed still a product decision; descriptions derived, verify; Domain KB delivery TBD |
 | Finance | 4 | 4 | `reporting-data-ops` not implemented; descriptions derived, verify; Domain KB delivery TBD |
 | Wealth | 2 | 4 | Descriptions derived, verify; Domain KB delivery TBD |
 | Healthcare | 3 | 5 | Descriptions derived, verify; Domain KB delivery TBD |

@@ -95,7 +95,7 @@ Ingredient quantities by name
 |----------|--------------|---------------|-------------|------------------|----------------|--------|
 | `cto-architecture-tech-debt-evaluator` | Architecture & Tech Debt Evaluator | Advise | Advise | Schedule | **Schedule** | **MATCH** |
 | `cto-cloud-spend-infrastructure-optimizer` | Cloud Spend & Infrastructure Optimizer | Advise | Advise | Schedule | **Schedule** | **MATCH** |
-| `cto-incident-war-room-synthesizer` | Incident War Room Synthesizer | Advise | Aid | Event | **Event** | Trigger **FIXED**; tier still differs (design Advise, impl Aid) |
+| `cto-incident-war-room-synthesizer` | Incident War Room Synthesizer | Advise | Advise | **User** (reassigned from Event per §0.14) | **User** | **MATCH** — impl now declares `tier: 'advise'` (the earlier "tier still differs" note was stale) and the User trigger matches the design's §0.14 reassignment |
 | `cto-engineering-action-iac-drift-remediation` | Engineering Action & IaC Drift Remediation | Represent | Represent | Event | **Event** | **MATCH** — `confirmBeforeSend=true` |
 | `cto-team-delivery-health-evaluator` | Team Delivery Health Evaluator | Advise | Advise | Schedule | **Schedule** | **FIXED** — now in `ctoSkills` and exported; trigger + tier set |
 | `cto-disaster-recovery-planner` | Disaster Recovery Planner | Advise | Advise | Schedule | **Schedule** | **FIXED** — now in `ctoSkills` and exported; trigger + tier set |
