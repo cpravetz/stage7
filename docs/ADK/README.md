@@ -364,7 +364,7 @@ The Auth service includes RBAC:
 
 - **Worker Pool**: Horizontal scaling via multiple instances (minWorkers: 2, maxWorkers: 50)
 - **Gateway**: Stateless proxy; scale behind load balancer
-- **MCP Runtime**: Tool registry is in-memory; share via Redis pub/sub for multi-instance
+- **MCP Tool Integration**: Agents act as MCP clients, discovering and calling tools on external Model Context Protocol servers. Stage7 does not run an MCP server
 - **Temporal**: Durable workflow engine; scales workers independently
 - **Redis**: Shared queue backing; ensure persistence mode for reliability
 
@@ -414,7 +414,7 @@ The Auth service includes RBAC:
 
 - **Dynamic Registration**: Assistants registered at runtime via API
 - **Worker Pool Execution**: Scalable task queue with retry and concurrency control
-- **MCP Tool Integration**: Standard Model Context Protocol tool registry
+- **MCP Tool Integration**: Agents consume external Model Context Protocol servers as a tool source through the tool-executor
 - **Temporal Workflows**: Durable, long-running agent orchestration
 - **Vault Secrets**: Centralized secrets and envelope encryption
 - **Stage7 Auth**: JWT + RBAC with service account support

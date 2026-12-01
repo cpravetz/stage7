@@ -173,10 +173,10 @@ else
   echo "STAGE7_ASSISTANTS cleared (all assistants will load)"
 fi
 
-# --- 3. Tear down any old / orphan containers before rebuilding ---
+# --- 3. Tear down any old containers before rebuilding ---
 echo ""
-echo "Tearing down previous deployment (if any) to free ports and remove orphans..."
-docker compose down --remove-orphans --timeout 30 || echo "Warning: docker compose down returned a non-zero exit code. Continuing."
+echo "Tearing down previous deployment (if any)..."
+docker compose down --remove-orphans
 
 # --- 4. Build Docker images ---
 # Cap BuildKit's internal parallelism to avoid snapshot corruption and
@@ -196,16 +196,71 @@ echo ""
 echo "--- Starting Stage7 Services ---"
 echo "Initiating Docker Compose..."
 
-# The --wait flag ensures Docker Compose waits for services to be healthy
-# The --timeout flag specifies how long to wait for containers to become healthy (300 seconds)
-COMPOSE_COMMAND="docker compose up -d --wait --timeout 300"
+# Start in dependency tiers. A single monolithic Compose start can leave
+# downstream containers in "Created" when one branch (for example frontend)
+# is slow to initialize.
+start_tier() {
+  echo "Starting: $*"
+  if ! docker compose up -d --remove-orphans "$@"; then
+    echo "Error: Docker compose could not start tier: $*"
+    echo ""
+    echo "Container status:"
+    docker compose ps -a
+    echo ""
+    echo "Recent container logs:"
+    docker compose logs --no-color --tail=100 2>&1
+    exit 1
+  fi
+}
 
-$COMPOSE_COMMAND
+start_tier mongo redis
+sleep 5
+start_tier gateway
+sleep 5
+start_tier artifacts auth vault worker-pool tool-executor
+sleep 5
+start_tier brain agent-runtime temporal frontend
 
-# Check if docker compose failed
-if [ $? -ne 0 ]; then
-  echo "Error: Docker compose up failed."
-  echo "Tip: Check container logs with 'docker compose logs <service-name>' for more details."
+echo "Waiting for core service health endpoints..."
+WAIT_SECONDS=300
+ELAPSED=0
+HEALTH_URLS=(
+  "http://127.0.0.1:3900/api/gateway/health"
+  "http://127.0.0.1:3100/api/brain/health"
+  "http://127.0.0.1:3400/api/agent-runtime/health"
+  "http://127.0.0.1:4100/api/temporal/health"
+  "http://127.0.0.1:4200/api/artifacts/health"
+  "http://127.0.0.1:3500/api/tool-executor/health"
+  "http://127.0.0.1:8080/"
+)
+
+while [ "$ELAPSED" -lt "$WAIT_SECONDS" ]; do
+  ALL_READY=1
+  for URL in "${HEALTH_URLS[@]}"; do
+    if ! curl -fsS --max-time 3 "$URL" >/dev/null 2>&1; then
+      ALL_READY=0
+      break
+    fi
+  done
+  if [ "$ALL_READY" -eq 1 ]; then
+    break
+  fi
+  if [ "$ELAPSED" -eq 60 ]; then
+    echo "Core services are still warming; restarting the application tier once..."
+    docker compose restart brain agent-runtime temporal tool-executor frontend >/dev/null 2>&1 || true
+  fi
+  sleep 5
+  ELAPSED=$((ELAPSED + 5))
+done
+
+if [ "$ALL_READY" -ne 1 ]; then
+  echo "Error: Stage7 services did not become ready within ${WAIT_SECONDS} seconds."
+  echo ""
+  echo "Container status:"
+  docker compose ps -a
+  echo ""
+  echo "Recent container logs:"
+  docker compose logs --no-color --tail=100 2>&1
   exit 1
 fi
 

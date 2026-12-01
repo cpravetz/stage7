@@ -908,7 +908,8 @@ async registerMCPServerWithCredentials(config: MCPServerConfig): Promise<void> {
   if (missing) {
     throw new Error(
       `MCP server '${config.id}' declares credentials ${declarations.map((d) => d.key).join(', ') || '(none)'}, ` +
-      `but a ${missing} placeholder could not be resolved. Store the credential in the Vault or set its environment variable.`,
+      `but the ${missing.map} placeholder \${credentials.${missing.key}} could not be resolved. ` +
+      `Store the credential in the Vault or set its environment variable.`,
     );
   }
   this.registerMCPServer({ ...config, env, headers, credentials: declarations });

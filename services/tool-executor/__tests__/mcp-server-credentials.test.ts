@@ -66,12 +66,12 @@ describe('substituteMcpCredentials', () => {
     expect(result.env).toEqual({ HOME: '/tmp', MIXED: 'prefix-v-suffix' });
   });
 
-  it('reports the map whose placeholder did not resolve', () => {
+  it('reports the map and unresolved key when a placeholder does not resolve', () => {
     const result = mods.substituteMcpCredentials(
       { env: { TOKEN: '${credentials.token}' } },
       { other: 'value' },
     );
-    expect(result.missing).toBe('env');
+    expect(result.missing).toEqual({ map: 'env', key: 'token' });
     expect(result.env).toBeUndefined();
   });
 
@@ -80,7 +80,7 @@ describe('substituteMcpCredentials', () => {
       { headers: { Authorization: 'Bearer ${credentials.token}' } },
       {},
     );
-    expect(result.missing).toBe('headers');
+    expect(result.missing).toEqual({ map: 'headers', key: 'token' });
   });
 });
 

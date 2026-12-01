@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useRef, useMemo, useState } from 'react';
 import { useFeedStore } from '../stores/feedStore';
 import { canonicalAgentRoleKey, interactionQuestionText, missionAgentRoleLabel, userFacingTaskTitle } from '../utils/missionEvents';
 import { fetchJSON } from '../utils/api';
@@ -374,8 +374,7 @@ const AgentOutputsPanel = ({ missionId, missionStatus, plan }: AgentOutputsPanel
       if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (!mountedRef.current) return;
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
 

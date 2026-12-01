@@ -43,35 +43,34 @@ export interface MCPServerCredentialSource {
  * any process spawns or request goes out — an MCP server that starts without
  * its token fails later with an auth error that hides the real cause.
  *
- * @returns the substituted maps, or `missing` naming the map whose placeholders
- *   did not all resolve.
+ * @returns the substituted maps, or `missing` naming the map and the
+ *   unresolved credential key whose placeholder did not resolve.
  */
 export function substituteMcpCredentials(
   templates: { env?: Record<string, string>; headers?: Record<string, string> },
   resolved: Record<string, string | undefined>,
-): { env?: Record<string, string>; headers?: Record<string, string>; missing?: string } {
-  const substitute = (value: string): string | undefined =>
+): { env?: Record<string, string>; headers?: Record<string, string>; missing?: { map: 'env' | 'headers'; key: string } } {
+  const substitute = (value: string): string =>
     value.replace(/\$\{credentials\.([A-Za-z0-9_-]+)\}/g, (match, key: string) => {
       const v = resolved[key];
       return v !== undefined && v !== '' ? v : match;
     });
-  const walk = (map?: Record<string, string>): Record<string, string> | undefined => {
-    if (!map) return undefined;
+  const walk = (map?: Record<string, string>): { out?: Record<string, string>; missingKey?: string } => {
+    if (!map) return {};
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(map)) {
       const substituted = substitute(v);
-      if (substituted === undefined || substituted.includes('${credentials.')) {
-        return undefined;
-      }
+      const unresolved = substituted.match(/\$\{credentials\.([A-Za-z0-9_-]+)\}/);
+      if (unresolved) return { missingKey: unresolved[1] };
       out[k] = substituted;
     }
-    return out;
+    return { out };
   };
   const env = walk(templates.env);
-  if (templates.env && !env) return { missing: 'env' };
+  if (env.missingKey) return { missing: { map: 'env', key: env.missingKey } };
   const headers = walk(templates.headers);
-  if (templates.headers && !headers) return { missing: 'headers' };
-  return { env, headers };
+  if (headers.missingKey) return { missing: { map: 'headers', key: headers.missingKey } };
+  return { env: env.out, headers: headers.out };
 }
 
 export class MCPClient {
