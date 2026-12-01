@@ -10,6 +10,8 @@ export class ToolRegistry {
   private store: ToolStore | undefined
   /** Ids whose files this registry deployed, and may therefore remove on unregister. */
   private pluginDirs: Set<string> = new Set()
+  /** Retired tool ids that resolve to a kept tool (e.g. file_ops → file_storage). */
+  private aliases: Map<string, string> = new Map()
 
   constructor(store?: ToolStore) {
     this.store = store
@@ -103,28 +105,48 @@ export class ToolRegistry {
     this.pluginDirs.add(id)
   }
 
+  /**
+   * Resolves a retired tool id to a registered tool. `get(aliasId)` returns the
+   * target; the alias itself never appears in list() and is not persisted.
+   */
+  registerAlias(aliasId: string, targetId: string): void {
+    if (!this.tools.has(targetId)) {
+      throw new Error(`Cannot alias '${aliasId}' to unregistered tool '${targetId}'`)
+    }
+    this.aliases.set(aliasId, targetId)
+  }
+
   unregister(id: string): boolean {
-    const removed = this.tools.delete(id)
-    if (removed && this.store) {
-      this.store.remove(id)
-    }
-    if (removed && this.pluginDirs.has(id)) {
-      // Only a plugin this registry deployed may have its files removed. A built-in
-      // or skill tool that happens to share an id with a plugin directory name must
-      // not delete someone else's plugin.
-      this.pluginDirs.delete(id)
-      try {
-        const pluginDir = path.resolve(PLUGIN_DEPLOY_DIR, id)
-        fs.rmSync(pluginDir, { recursive: true, force: true })
-      } catch {
-        // Best-effort undeploy; a missing directory is not a deletion failure.
+    // A direct registration shadows its alias (get() checks tools first), so
+    // removal must too: unregister the real tool and leave the alias intact
+    // for the next lookup. The alias entry is removed only when no tool
+    // shadows it.
+    if (this.tools.delete(id)) {
+      if (this.store) {
+        this.store.remove(id)
       }
+      if (this.pluginDirs.has(id)) {
+        // Only a plugin this registry deployed may have its files removed. A built-in
+        // or skill tool that happens to share an id with a plugin directory name must
+        // not delete someone else's plugin.
+        this.pluginDirs.delete(id)
+        try {
+          const pluginDir = path.resolve(PLUGIN_DEPLOY_DIR, id)
+          fs.rmSync(pluginDir, { recursive: true, force: true })
+        } catch {
+          // Best-effort undeploy; a missing directory is not a deletion failure.
+        }
+      }
+      return true
     }
-    return removed
+    return this.aliases.delete(id)
   }
 
   get(id: string): Tool | undefined {
-    return this.tools.get(id)
+    const direct = this.tools.get(id)
+    if (direct) return direct
+    const targetId = this.aliases.get(id)
+    return targetId ? this.tools.get(targetId) : undefined
   }
 
   list(): Tool[] {

@@ -2,7 +2,6 @@ import { Tool } from '../types';
 import logger from '../utils/logger';
 import { httpRequest, llmCallTimeoutMs } from '@stage7/shared';
 import { ErrorHandler } from '../utils/ErrorHandler';
-import path from 'path';
 import type { CodeExecutorCredentials } from '../executors/CodeExecutor';
 import { DockerLocalDriver } from '../runners/DockerLocalDriver';
 import type { SandboxExecutionDriver } from '../runners/SandboxExecutionDriver';
@@ -15,7 +14,7 @@ import { validateAgainstOutputSchema, parseToolOutputJson } from '../utils/schem
 import { extractJsonObject } from '../adk/resilience';
 import { assertPublicUrl } from '../utils/assertPublicUrl';
 import { schemaRecord, type ToolConfigResolver } from './ToolConfig';
-import { resolveNativeBinding } from './ExecutorBindings';
+import { createNativeExecutor, isResolvableExecutorKey, resolveNativeBinding, type NativeExecutor } from './ExecutorBindings';
 
 const BRAIN_URL = process.env.BRAIN_URL || 'http://brain:3100';
 const HEALING_SYSTEM_PROMPT = `You are a senior engineer debugging a failed code execution. Given the error message, source code, and input that caused the failure, provide a corrected version of the code. Output ONLY a single JSON object with this exact shape: { "sourceCode": "corrected code string", "explanation": "brief explanation of the fix" }`;
@@ -54,6 +53,28 @@ function toolFailureMessage(value: unknown, depth = 0): string | undefined {
 export type NestedExecutor = (toolId: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
 /**
+ * The `{ success, error, durationMs, ...data }` envelope every native executor
+ * result follows. A result without a `success` flag is a dispatch failure, not
+ * a silent pass-through.
+ */
+function normalizeNativeResult(
+  result: unknown,
+): { success: boolean; error?: string; durationMs?: number; data: Record<string, unknown> } {
+  if (!result || typeof result !== 'object' || !('success' in result)) {
+    return { success: false, data: {}, error: 'Native executor returned no success flag' };
+  }
+  const { success, error, durationMs, ...data } = result as Record<string, unknown>;
+  if (success !== true) {
+    return { success: false, data: {}, error: typeof error === 'string' ? error : 'Native executor failed' };
+  }
+  return {
+    success: true,
+    ...(durationMs !== undefined ? { durationMs: durationMs as number } : {}),
+    data,
+  };
+}
+
+/**
  * Turns a (tool, input, resolved credentials) triple into an actual execution:
  * native executor binding, sandboxed code (with LLM self-healing), OpenAPI / MCP /
  * reasoning tools, manifest-keyed native bindings, discovery, and plugin auto-generation.
@@ -66,8 +87,6 @@ export class ToolDispatcher {
   private sandboxDriver: SandboxExecutionDriver = new DockerLocalDriver();
   private pluginGenerator = new PluginGenerator();
   private toolDiscovery = new ToolDiscovery();
-
-  private codeModuleCache = new Map<string, any>();
 
   constructor(
     private readonly toolRegistry: Map<string, Tool> | null,
@@ -135,42 +154,13 @@ export class ToolDispatcher {
     }
   }
 
-  private loadCodeModule(codeFile: string): any {
-    if (this.codeModuleCache.has(codeFile)) {
-      return this.codeModuleCache.get(codeFile);
-    }
-    let mod: any;
-    try {
-      mod = require(codeFile);
-    } catch (err) {
-      throw new Error(`Failed to load code module '${codeFile}': ${err instanceof Error ? err.message : String(err)}`);
-    }
-    this.codeModuleCache.set(codeFile, mod);
-    return mod;
-  }
-
-  private resolveCodeFile(tool: Tool): string | undefined {
-    const manifest = tool.manifest as Record<string, unknown> | undefined;
-    const declared = manifest?.codeFile as string | undefined;
-    if (!declared) return undefined;
-    return path.resolve(declared);
-  }
-
-  private async executeNativeModule(
-    codeFile: string,
-    normalizedInput: Record<string, unknown>,
-    resolved: Record<string, string | undefined>,
-  ): Promise<{ success: boolean; error?: string; data: Record<string, unknown> }> {
-    const mod = this.loadCodeModule(codeFile);
-    const result = await mod.execute(normalizedInput, resolved);
-    if (!result.success) {
-      return { success: false, error: result.error, data: {} };
-    }
-    const { success, error, durationMs, ...data } = result;
-    return {
-      success: true,
-      data: { ...data, ...(durationMs !== undefined ? { durationMs } : {}) },
-    };
+  /**
+   * Native tools bind in-process: the manifest's `executor` key names an
+   * executor class in ExecutorBindings, instantiated here. No code file is
+   * loaded — a folder-hosted code tool travels the sandbox path instead.
+   */
+  private bindNativeExecutor(executorKey: string): NativeExecutor | undefined {
+    return isResolvableExecutorKey(executorKey) ? createNativeExecutor(executorKey) : undefined;
   }
 
   /**
@@ -211,22 +201,21 @@ export class ToolDispatcher {
       }
 
       try {
-        const codeFile = this.resolveCodeFile(tool);
-        if (!codeFile) {
-          return { output: { error: `Native tool '${tool.name}' (executor '${executorKey}') resolved to no code file` } };
+        const executor = this.bindNativeExecutor(executorKey);
+        if (!executor) {
+          return { output: { error: `Native tool '${tool.name}' declares executor '${executorKey}', which is not a resolvable native executor` } };
         }
 
-        const mod = this.loadCodeModule(codeFile);
-        const result = await mod.execute(normalizedInput, resolved);
-
-        if (result && typeof result === 'object' && 'success' in result) {
-          if (!result.success) {
-            return { output: { error: result.error } };
-          }
-          // Return success result with data fields and durationMs where available
-          const { success, error, durationMs, ...data } = result;
-          return { ...data, ...(durationMs !== undefined ? { durationMs } : {}) };
+        const result = await executor.execute(normalizedInput, resolved);
+        const normalized = normalizeNativeResult(result);
+        if (!normalized.success) {
+          return { output: { error: normalized.error } };
         }
+        // Return success result with data fields and durationMs where available
+        return {
+          ...normalized.data,
+          ...(normalized.durationMs !== undefined ? { durationMs: normalized.durationMs } : {}),
+        };
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err);
         logger.error({ toolId: tool.id, executorKey, error }, 'Native executor failed');
@@ -482,13 +471,16 @@ export class ToolDispatcher {
     // The binding (payload shape and result mapping) is read from the tool's
     // manifest data — `executor` first, then declared capabilities — never
     // from tool-name substrings.
-    const binding = resolveNativeBinding(manifest, capabilities);
-    if (binding) {
-      const codeFile = this.resolveCodeFile(tool);
-      if (!codeFile) {
-        return { output: { error: `No code file resolved for ${binding.label} tool '${tool.name}'` } };
+    const resolvedBinding = resolveNativeBinding(manifest, capabilities);
+    if (resolvedBinding) {
+      const { key, binding } = resolvedBinding;
+      const executor = this.bindNativeExecutor(key);
+      if (!executor) {
+        return { output: { error: `No executor bound for ${binding.label} tool '${tool.name}'` } };
       }
-      const exec = await this.executeNativeModule(codeFile, binding.buildInput(input, manifest), resolved);
+      const exec = normalizeNativeResult(
+        await executor.execute(binding.buildInput(input, manifest), resolved),
+      );
       if (!exec.success) {
         return { output: { error: exec.error } };
       }

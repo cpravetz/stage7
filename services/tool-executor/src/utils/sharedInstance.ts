@@ -32,9 +32,9 @@ setToolRegistry(toolRegistry);
 
 /**
  * Load native tool manifests from colocated tool folders and register them as
- * built-in defaults. Each tool folder contains its own manifest.json and the
- * JS/Python code file it references — no TypeScript build step is required to
- * add a tool.
+ * built-in defaults. Each tool folder contains its own manifest.json; native
+ * tools bind in-process to tool-executor executor classes, so no code file or
+ * TypeScript build step is required to add one.
  */
 export const toolManifestLoader = new ToolManifestLoader([
   path.resolve(__dirname, '../../../../tools'),
@@ -44,6 +44,12 @@ for (const { tool } of loadedTools) {
   toolRegistry.registerDefault(tool);
 }
 logger.info({ count: loadedTools.length }, 'Native tool manifests loaded');
+
+// file_ops was deduped into file_storage (same executor, same contract).
+// Prompts and skills still reference the retired id, so the registry resolves it.
+if (toolRegistry.get('file_storage')) {
+  toolRegistry.registerAlias('file_ops', 'file_storage');
+}
 
 const TEMPORAL_HTTP_URL = process.env.TEMPORAL_HTTP_URL || 'http://temporal:4100';
 

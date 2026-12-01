@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { ToolExecutor } from '../src/services/ToolExecutor';
 import { ToolManifestLoader } from '../src/services/ToolManifestLoader';
-import { Tool, ToolExecution, CredentialRequiredError } from '../src/types';
+import { Tool, ToolExecution, CredentialRequiredError, NativeExecutorKey } from '../src/types';
 
 const ALL_TOOLS: Tool[] = new ToolManifestLoader([
   path.resolve(__dirname, '../../../tools'),
@@ -167,7 +167,6 @@ describe('native tool integration: every advertised tool is reachable', () => {
     { id: 'get_weather', input: { location: 'Berlin' } },
     { id: 'calculate', input: { expression: '2 + 3 * 4' } },
     { id: 'api_client', input: { path: 'probe' } },
-    { id: 'file_ops', input: { operation: 'exists', path: 'probe.txt' } },
     { id: 'jira_issue_track', input: { operation: 'query_issues' } },
     { id: 'confluence_docs', input: { operation: 'search' } },
     { id: 'data_analysis', input: { dataset: [{ v: 1 }, { v: 2 }], analysisType: 'summary' } },
@@ -183,11 +182,14 @@ describe('native tool integration: every advertised tool is reachable', () => {
   ];
 
   it('advertises exactly the native tools discovered from the tools/ manifests', () => {
-    expect(ALL_TOOLS).toHaveLength(16);
-    expect(new Set(ALL_TOOLS.map((t) => t.id)).size).toBe(16);
+    expect(ALL_TOOLS).toHaveLength(15);
+    expect(new Set(ALL_TOOLS.map((t) => t.id)).size).toBe(15);
     for (const tool of ALL_TOOLS) {
       expect(tool.type).toBe('native');
       expect(tool.manifest.executor).toBeTruthy();
+      // Native tools bind in-process — no shim file may reach back into a
+      // compiled service build.
+      expect(tool.manifest.codeFile).toBeUndefined();
     }
     expect(PROBES.map((p) => p.id).sort()).toEqual(ALL_TOOLS.map((t) => t.id).sort());
   });
@@ -275,9 +277,9 @@ describe('native tool integration: every advertised tool is reachable', () => {
     expect(nonVaultCalls).toHaveLength(0);
   });
 
-  it('file_ops writes and reads back a real file under the temp base path', async () => {
+  it('file_storage writes and reads back a real file under the temp base path', async () => {
     const content = 'stage7 native executor round-trip\nline two\n';
-    const written = await run(byId('file_ops'), {
+    const written = await run(byId('file_storage'), {
       operation: 'write',
       path: 'nested/report.txt',
       content,
@@ -288,11 +290,11 @@ describe('native tool integration: every advertised tool is reachable', () => {
     expect(writeData.bytes).toBe(content.length);
     expect(fs.readFileSync(writeData.path, 'utf-8')).toBe(content);
 
-    const read = await run(byId('file_ops'), { operation: 'read', path: 'nested/report.txt' });
+    const read = await run(byId('file_storage'), { operation: 'read', path: 'nested/report.txt' });
     expect(read.status).toBe('completed');
     expect(outputOf(read).data).toBe(content);
 
-    const listed = await run(byId('file_ops'), { operation: 'list', path: 'nested' });
+    const listed = await run(byId('file_storage'), { operation: 'list', path: 'nested' });
     expect(outputOf(listed).data).toEqual([
       { name: 'report.txt', isDirectory: false, size: Buffer.byteLength(content) },
     ]);
@@ -432,16 +434,43 @@ describe('native tool integration: every advertised tool is reachable', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Group 5 - native tools resolve their code only from the manifest
+  // Group 5 - native tools bind in-process, with no dist dependency
   // -------------------------------------------------------------------------
 
-  it('a native tool without a manifest codeFile fails explicitly instead of routing by name', async () => {
+  it('no file under tools/ requires a compiled service build', () => {
+    // The fresh-checkout proof: a checkout with no services/tool-executor/dist
+    // must load and execute every native tool. The shims that required dist
+    // are gone, so the dependency is structurally impossible.
+    const toolsRoot = path.resolve(__dirname, '../../../tools');
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (fs.readFileSync(full, 'utf-8').includes('tool-executor/dist')) offenders.push(full);
+      }
+    };
+    walk(toolsRoot);
+    expect(offenders).toEqual([]);
+  });
+
+  it('a native tool executes through its in-process binding with no prebuilt dist', async () => {
+    // run() builds a fresh ToolExecutor from source; nothing here reads a
+    // compiled dist — the binding is the executor class itself.
+    const result = await run(byId('calculate'), { expression: '2 + 3 * 4' });
+    expect(result.status).toBe('completed');
+    expect(outputOf(result).result).toBe(14);
+  });
+
+  it('a native tool naming an unknown executor fails explicitly instead of routing by name', async () => {
     const orphanedNativeTool: Tool = {
       id: 'orphaned_native_probe',
       name: 'search',
-      description: 'Native tool that was not loaded from a tools/ manifest folder',
+      description: 'Native tool whose executor key has no in-process binding',
       type: 'native',
-      manifest: { executor: 'search' },
+      // Manifests are parsed from JSON at runtime, so an unknown executor key
+      // is a representable (invalid) state the dispatcher must reject.
+      manifest: { executor: 'no_such_executor' as NativeExecutorKey },
       inputSchema: { type: 'object', properties: {} },
       outputSchema: {},
       createdAt: new Date(),
@@ -450,8 +479,30 @@ describe('native tool integration: every advertised tool is reachable', () => {
 
     const result = await run(orphanedNativeTool, { query: 'legacy path' });
     expect(result.status).toBe('completed');
-    expect(errorOf(result)).toMatch(/resolved to no code file/i);
+    expect(errorOf(result)).toMatch(/not a resolvable native executor/i);
+    expect(errorOf(result)).toContain('no_such_executor');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('a native tool with a valid executor binding needs no manifest codeFile', async () => {
+    // The pre-binding path failed here with "resolved to no code file".
+    // In-process binding makes the code file irrelevant.
+    const unhostedNativeTool: Tool = {
+      id: 'unhosted_native_probe',
+      name: 'search',
+      description: 'Native tool binding straight to the search executor',
+      type: 'native',
+      manifest: { executor: 'search' },
+      inputSchema: { type: 'object', properties: {} },
+      outputSchema: {},
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const result = await run(unhostedNativeTool, { query: 'stage7' });
+    expect(result.status).toBe('completed');
+    expect(errorOf(result)).not.toMatch(/code file/i);
+    expect(outputOf(result).results).toBeDefined();
   });
 
   it('the suite never issues a real network request', () => {

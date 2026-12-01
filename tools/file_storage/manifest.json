@@ -1,11 +1,10 @@
 {
   "id": "file_storage",
   "name": "File Storage",
-  "description": "Read, write, list, delete, check existence, and create directories in a secure sandboxed local file store rooted at FILE_STORAGE_BASE_PATH (default /tmp/stage7-filestore). Supports optional buckets for logical separation. No operator credentials required.",
+  "description": "Read, write, list, delete, check existence, and create directories in a secure sandboxed local file store rooted at FILE_STORAGE_BASE_PATH (default /tmp/stage7-filestore). Supports optional buckets for logical separation. No operator credentials required. (Supersedes the retired file_ops id, which resolves to this tool.)",
   "type": "native",
   "manifest": {
     "executor": "files",
-    "codeFile": "files.js",
     "configSchema": {
       "type": "object",
       "properties": {},

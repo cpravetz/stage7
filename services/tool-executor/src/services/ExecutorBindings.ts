@@ -1,10 +1,65 @@
 import type { NativeExecutorKey } from '../types';
+import { SearchExecutor } from '../executors/SearchExecutor';
+import { WeatherExecutor } from '../executors/WeatherExecutor';
+import { MathExecutor } from '../executors/MathExecutor';
+import { FileStorageExecutor } from '../executors/FileStorageExecutor';
+import { FtpExecutor } from '../executors/FtpExecutor';
+import { WebhookExecutor } from '../executors/WebhookExecutor';
+import { DatabaseExecutor } from '../executors/DatabaseExecutor';
+import { EmailExecutor } from '../executors/EmailExecutor';
+import { VendorApiExecutor } from '../executors/VendorApiExecutor';
+import { DataAnalysisExecutor } from '../executors/DataAnalysisExecutor';
+import { CalendarExecutor } from '../executors/CalendarExecutor';
+import { ApiClientExecutor } from '../executors/ApiClientExecutor';
+import type { ToolCredentials } from './CredentialProvider';
+
+/**
+ * The dispatch-facing native executor contract. Every executor class takes the
+ * manifest-supplied input (validated against its own option shape at runtime)
+ * and the CredentialProvider-resolved credentials. `unknown` on both the input
+ * and the result keeps this table honest: the concrete classes type their own
+ * options and results.
+ */
+export interface NativeExecutor {
+  execute(input: unknown, credentials: ToolCredentials): Promise<unknown>;
+}
+
+/**
+ * One factory per native executor key. Factories, not instances: some executors
+ * (FileStorageExecutor, CalendarExecutor) read their base directories from the
+ * environment at construction, so dispatch binds a fresh executor per
+ * ToolDispatcher instead of sharing a module-level singleton.
+ */
+const NATIVE_EXECUTOR_FACTORIES: Record<NativeExecutorKey, () => NativeExecutor> = {
+  search: () => new SearchExecutor(),
+  weather: () => new WeatherExecutor(),
+  math: () => new MathExecutor(),
+  files: () => new FileStorageExecutor(),
+  ftp: () => new FtpExecutor(),
+  webhook: () => new WebhookExecutor(),
+  database: () => new DatabaseExecutor(),
+  email: () => new EmailExecutor(),
+  vendor: () => new VendorApiExecutor(),
+  data_analysis: () => new DataAnalysisExecutor(),
+  calendar: () => new CalendarExecutor(),
+  api_client: () => new ApiClientExecutor(),
+};
+
+/** True when `key` names a native executor that dispatch can bind in-process. */
+export function isResolvableExecutorKey(key: string): key is NativeExecutorKey {
+  return key in NATIVE_EXECUTOR_FACTORIES;
+}
+
+/** Build the in-process executor for a native manifest binding, or undefined for an unknown key. */
+export function createNativeExecutor(key: NativeExecutorKey): NativeExecutor {
+  return NATIVE_EXECUTOR_FACTORIES[key]();
+}
 
 /**
  * Manifest-keyed dispatch data for the native executors.
  *
  * Every entry answers two questions with data instead of tool-name substrings:
- * which payload a tool's code module expects, and how the module's result maps
+ * which payload the executor expects, and how the executor's result maps
  * back into dispatch's return shape. The manifest's `executor` key is
  * authoritative; `fallbackMatch` keeps manifests that declare their category
  * through other data (capabilities, MCP server) on their existing path. A tool
@@ -24,14 +79,14 @@ type FallbackMatch = (
 ) => boolean;
 
 export interface ExecutorBinding {
-  /** Category name used verbatim in "No code file resolved for X tool" errors. */
+  /** Category name used verbatim in dispatch errors about this binding. */
   readonly label: string;
-  /** Maps raw tool input into the code module's payload. */
+  /** Maps raw tool input into the executor's payload. */
   readonly buildInput: (
     input: Record<string, unknown>,
     manifest: Record<string, unknown> | undefined,
   ) => Record<string, unknown>;
-  /** Maps a successful module result into dispatch's return shape. */
+  /** Maps a successful executor result into dispatch's return shape. */
   readonly mapOutput: (data: Record<string, unknown>) => Record<string, unknown>;
   /** Manifest-data fallback for tools whose manifest does not declare `executor`. */
   readonly fallbackMatch?: FallbackMatch;
@@ -189,6 +244,12 @@ export const EXECUTOR_BINDINGS: Partial<Record<NativeExecutorKey, ExecutorBindin
  */
 const FALLBACK_ORDER: NativeExecutorKey[] = ['database', 'files', 'email', 'search'];
 
+/** A binding resolved from manifest data, with the executor key it dispatches to. */
+export interface ResolvedNativeBinding {
+  readonly key: NativeExecutorKey;
+  readonly binding: ExecutorBinding;
+}
+
 /**
  * Resolve the binding that dispatches this tool, from manifest data only.
  * A declared `executor` key wins even if the key has no binding table entry
@@ -198,14 +259,15 @@ const FALLBACK_ORDER: NativeExecutorKey[] = ['database', 'files', 'email', 'sear
 export function resolveNativeBinding(
   manifest: Record<string, unknown> | undefined,
   capabilities: string[],
-): ExecutorBinding | undefined {
+): ResolvedNativeBinding | undefined {
   const declared = manifest?.executor;
-  if (typeof declared === 'string' && declared) {
-    return EXECUTOR_BINDINGS[declared as NativeExecutorKey];
+  if (typeof declared === 'string' && declared && isResolvableExecutorKey(declared)) {
+    const binding = EXECUTOR_BINDINGS[declared];
+    if (binding) return { key: declared, binding };
   }
   for (const key of FALLBACK_ORDER) {
     const binding = EXECUTOR_BINDINGS[key];
-    if (binding?.fallbackMatch?.(manifest, capabilities)) return binding;
+    if (binding?.fallbackMatch?.(manifest, capabilities)) return { key, binding };
   }
   return undefined;
 }

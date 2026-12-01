@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "email",
-    "codeFile": "email.js",
     "configSchema": {
       "type": "object",
       "properties": {
