@@ -1306,42 +1306,6 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
     return undefined;
   }
 
-async discoverMCPTools(serverId?: string): Promise<Map<string, { tool: Tool; serverId: string }>> {
-const discovered = new Map<string, { tool: Tool; serverId: string }>();
-const servers = serverId ? [serverId] : Array.from(this.mcpServerConfigs.keys());
-
-for (const sid of servers) {
-const client = this.mcpClients.get(sid);
-if (!client) continue;
-
-try {
-const mcpTools = await client.listTools();
-for (const mcpTool of mcpTools) {
-const tool: Tool = {
-id: `${sid}:${mcpTool.name}`,
-name: mcpTool.name,
-description: mcpTool.description,
-type: 'mcp',
-manifest: {
-server: sid,
-capabilities: mcpTool.inputSchema ? Object.keys(mcpTool.inputSchema.properties || {}) : [],
-},
-inputSchema: mcpTool.inputSchema || { type: 'object', properties: {} },
-outputSchema: {},
-createdAt: new Date(),
-updatedAt: new Date(),
-};
-discovered.set(tool.id, { tool, serverId: sid });
-}
-logger.info({ serverId: sid, toolCount: mcpTools.length }, 'MCP tools discovered');
-} catch (err) {
-logger.error({ serverId: sid, err: (err as Error).message }, 'MCP tool discovery failed');
-}
-}
-
-return discovered;
-}
-
   /**
    * Build a runtime-visible workflow snapshot for an execution.
    * Includes assistant/workflow identity, active product object, current stage,
