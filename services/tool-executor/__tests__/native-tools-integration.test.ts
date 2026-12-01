@@ -1,9 +1,11 @@
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { ToolExecutor } from '../src/services/ToolExecutor';
 import { ToolManifestLoader } from '../src/services/ToolManifestLoader';
-import { Tool, ToolExecution, CredentialRequiredError } from '../src/types';
+import { runAcceptanceTests, deriveDummyCredentials } from '../src/services/AcceptanceTestRunner';
+import { Tool, ToolExecution, CredentialRequiredError, NativeExecutorKey } from '../src/types';
 
 const ALL_TOOLS: Tool[] = new ToolManifestLoader([
   path.resolve(__dirname, '../../../tools'),
@@ -119,6 +121,7 @@ const SCRUBBED_ENV = [
   'CONFLUENCE_URL',
   'SLACK_URL',
   'GITHUB_URL',
+  'GITHUB_TOKEN',
 ];
 
 describe('native tool integration: every advertised tool is reachable', () => {
@@ -167,14 +170,12 @@ describe('native tool integration: every advertised tool is reachable', () => {
     { id: 'get_weather', input: { location: 'Berlin' } },
     { id: 'calculate', input: { expression: '2 + 3 * 4' } },
     { id: 'api_client', input: { path: 'probe' } },
-    { id: 'file_ops', input: { operation: 'exists', path: 'probe.txt' } },
     { id: 'jira_issue_track', input: { operation: 'query_issues' } },
     { id: 'confluence_docs', input: { operation: 'search' } },
     { id: 'data_analysis', input: { dataset: [{ v: 1 }, { v: 2 }], analysisType: 'summary' } },
     { id: 'email_sender', input: { to: 'someone@example.org', subject: 'probe' } },
     { id: 'calendar_manager', input: { action: 'list', calendarPath: 'probe.ics' } },
     { id: 'slack_messaging', input: { operation: 'list_channels' } },
-    { id: 'github_integration', input: { operation: 'list_issues', repo: 'acme/widgets' } },
     { id: 'database_query', input: { engine: 'postgres', query: 'SELECT 1' } },
     { id: 'file_storage', input: { operation: 'exists', path: 'probe.txt' } },
     { id: 'webhook_dispatcher', input: { url: 'https://hooks.acme.test/ping', event: 'probe' } },
@@ -182,14 +183,25 @@ describe('native tool integration: every advertised tool is reachable', () => {
     { id: 'ftp', input: { operation: 'list' } },
   ];
 
-  it('advertises exactly the native tools discovered from the tools/ manifests', () => {
+  it('advertises exactly the tools discovered from the tools/ manifests', () => {
     expect(ALL_TOOLS).toHaveLength(16);
     expect(new Set(ALL_TOOLS.map((t) => t.id)).size).toBe(16);
-    for (const tool of ALL_TOOLS) {
-      expect(tool.type).toBe('native');
+    // Native tools bind in-process — no shim file may reach back into a
+    // compiled service build.
+    for (const tool of ALL_TOOLS.filter((t) => t.type === 'native')) {
       expect(tool.manifest.executor).toBeTruthy();
+      expect(tool.manifest.codeFile).toBeUndefined();
     }
-    expect(PROBES.map((p) => p.id).sort()).toEqual(ALL_TOOLS.map((t) => t.id).sort());
+    // github_integration is the MCP conversion: a facade over the official
+    // GitHub MCP server, read-only operations only.
+    const github = byId('github_integration');
+    expect(github.type).toBe('mcp');
+    expect(github.manifest.server).toBe('github-mcp');
+    expect(github.manifest.mcpToolNameField).toBe('operation');
+    expect(github.manifest.mcpTools).toEqual(['list_issues', 'list_pull_requests']);
+    // text_fingerprint is excluded: it is credential-gated (signingKey) and
+    // covered by the dedicated folder-tool tests in Group 6.
+    expect(PROBES.map((p) => p.id).sort()).toEqual(ALL_TOOLS.filter((t) => t.id !== 'github_integration' && t.id !== 'text_fingerprint').map((t) => t.id).sort());
   });
 
   it.each(PROBES.map((p) => [p.id, p.input] as [string, Record<string, unknown>]))(
@@ -275,9 +287,9 @@ describe('native tool integration: every advertised tool is reachable', () => {
     expect(nonVaultCalls).toHaveLength(0);
   });
 
-  it('file_ops writes and reads back a real file under the temp base path', async () => {
+  it('file_storage writes and reads back a real file under the temp base path', async () => {
     const content = 'stage7 native executor round-trip\nline two\n';
-    const written = await run(byId('file_ops'), {
+    const written = await run(byId('file_storage'), {
       operation: 'write',
       path: 'nested/report.txt',
       content,
@@ -288,11 +300,11 @@ describe('native tool integration: every advertised tool is reachable', () => {
     expect(writeData.bytes).toBe(content.length);
     expect(fs.readFileSync(writeData.path, 'utf-8')).toBe(content);
 
-    const read = await run(byId('file_ops'), { operation: 'read', path: 'nested/report.txt' });
+    const read = await run(byId('file_storage'), { operation: 'read', path: 'nested/report.txt' });
     expect(read.status).toBe('completed');
     expect(outputOf(read).data).toBe(content);
 
-    const listed = await run(byId('file_ops'), { operation: 'list', path: 'nested' });
+    const listed = await run(byId('file_storage'), { operation: 'list', path: 'nested' });
     expect(outputOf(listed).data).toEqual([
       { name: 'report.txt', isDirectory: false, size: Buffer.byteLength(content) },
     ]);
@@ -410,7 +422,6 @@ describe('native tool integration: every advertised tool is reachable', () => {
     ['jira_issue_track', { operation: 'query_issues' }, /^Missing jira credentials: baseUrl and apiToken are required$/],
     ['confluence_docs', { operation: 'search' }, /^Missing confluence credentials: baseUrl and apiToken are required$/],
     ['slack_messaging', { operation: 'list_channels' }, /^Missing slack credentials: baseUrl and apiToken are required$/],
-    ['github_integration', { operation: 'list_issues', repo: 'acme/widgets' }, /^Missing github credentials: baseUrl and apiToken are required$/],
     [
       'database_query',
       { engine: 'postgres', query: 'SELECT 1' },
@@ -432,16 +443,133 @@ describe('native tool integration: every advertised tool is reachable', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Group 5 - native tools resolve their code only from the manifest
+  // Group 4b - github_integration: MCP facade, credential-gated, read-only
   // -------------------------------------------------------------------------
 
-  it('a native tool without a manifest codeFile fails explicitly instead of routing by name', async () => {
+  it('github_integration gates on the githubToken credential before any MCP call', async () => {
+    const tool = byId('github_integration');
+    const executor = new ToolExecutor();
+    const result = await executor.executeOrRequestCredentials(tool, { operation: 'list_issues', owner: 'acme', repo: 'widgets' });
+    // The vault/env credential gate fires before dispatch: no MCP server is
+    // registered in this test, so reaching CredentialRequiredError proves the
+    // gate runs first and names the exact missing credential.
+    expect(result).toBeInstanceOf(CredentialRequiredError);
+    if (result instanceof CredentialRequiredError) {
+      expect(result.request.missingCredentials.map((c) => c.key)).toEqual(['githubToken']);
+      expect(result.request.toolName).toBe('GitHub Integration');
+    }
+  });
+
+  it('github_integration dispatches read-only operations through the registered MCP server', async () => {
+    // A local stub MCP HTTP server stands in for the official GitHub MCP
+    // server: it records the tools/call it receives and answers with a fixed
+    // issue list. No real network leaves the process.
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const stub = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        const rpc = JSON.parse(body);
+        if (rpc.method === 'tools/call') {
+          calls.push({ name: rpc.params.name, args: rpc.params.arguments });
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: { content: [{ type: 'text', text: '[]' }], isError: false },
+          }));
+        } else {
+          res.writeHead(400);
+          res.end();
+        }
+      });
+    });
+    await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve));
+    const address = stub.address() as { port: number };
+
+    // This suite mocks global.fetch to keep vendor tools offline; the MCP
+    // HTTP client must reach the local stub, so restore the real fetch here
+    // (afterEach re-mocks for the next test).
+    global.fetch = originalFetch;
+
+    try {
+      const executor = new ToolExecutor();
+      executor.registerMCPServer({
+        id: 'github-mcp',
+        name: 'GitHub MCP (stub)',
+        url: `http://127.0.0.1:${address.port}/`,
+        headers: { Authorization: 'Bearer test-token' },
+      });
+      // Credentials supplied directly: the vault/env gate passes, dispatch
+      // reaches the registered stub server.
+      const result = await executor.executeOrRequestCredentials(
+        byId('github_integration'),
+        { operation: 'list_issues', owner: 'acme', repo: 'widgets' },
+        { githubToken: 'test-token' },
+      );
+      expect(!(result instanceof CredentialRequiredError)).toBe(true);
+      expect(result.status).toBe('completed');
+      expect(errorOf(result)).toBe('');
+      // The facade selected the MCP tool from the `operation` field and
+      // stripped the selector from the call arguments. execute() injects
+      // executionId/idempotencyKey into every tool's input, so they ride along.
+      expect(calls).toEqual([
+        { name: 'list_issues', args: expect.objectContaining({ owner: 'acme', repo: 'widgets' }) },
+      ]);
+      expect(calls[0].args.operation).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => stub.close(() => resolve()));
+    }
+  });
+
+  it('github_integration refuses write operations before they reach the MCP server', async () => {
+    // The allowlist check runs in dispatch before the client lookup, so no MCP
+    // server needs to be registered for the refusal to be proven.
+    const result = await run(byId('github_integration'), { operation: 'create_issue', owner: 'acme', repo: 'widgets', title: 'nope' }, { githubToken: 'test-token' });
+    expect(result.status).toBe('completed');
+    const error = errorOf(result);
+    expect(error).toContain('not allowed');
+    expect(error).toContain('list_issues, list_pull_requests');
+  });
+
+  // -------------------------------------------------------------------------
+  // Group 5 - native tools bind in-process, with no dist dependency
+  // -------------------------------------------------------------------------
+
+  it('no file under tools/ requires a compiled service build', () => {
+    // The fresh-checkout proof: a checkout with no services/tool-executor/dist
+    // must load and execute every native tool. The shims that required dist
+    // are gone, so the dependency is structurally impossible.
+    const toolsRoot = path.resolve(__dirname, '../../../tools');
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (fs.readFileSync(full, 'utf-8').includes('tool-executor/dist')) offenders.push(full);
+      }
+    };
+    walk(toolsRoot);
+    expect(offenders).toEqual([]);
+  });
+
+  it('a native tool executes through its in-process binding with no prebuilt dist', async () => {
+    // run() builds a fresh ToolExecutor from source; nothing here reads a
+    // compiled dist — the binding is the executor class itself.
+    const result = await run(byId('calculate'), { expression: '2 + 3 * 4' });
+    expect(result.status).toBe('completed');
+    expect(outputOf(result).result).toBe(14);
+  });
+
+  it('a native tool naming an unknown executor fails explicitly instead of routing by name', async () => {
     const orphanedNativeTool: Tool = {
       id: 'orphaned_native_probe',
       name: 'search',
-      description: 'Native tool that was not loaded from a tools/ manifest folder',
+      description: 'Native tool whose executor key has no in-process binding',
       type: 'native',
-      manifest: { executor: 'search' },
+      // Manifests are parsed from JSON at runtime, so an unknown executor key
+      // is a representable (invalid) state the dispatcher must reject.
+      manifest: { executor: 'no_such_executor' as NativeExecutorKey },
       inputSchema: { type: 'object', properties: {} },
       outputSchema: {},
       createdAt: new Date(),
@@ -450,8 +578,83 @@ describe('native tool integration: every advertised tool is reachable', () => {
 
     const result = await run(orphanedNativeTool, { query: 'legacy path' });
     expect(result.status).toBe('completed');
-    expect(errorOf(result)).toMatch(/resolved to no code file/i);
+    expect(errorOf(result)).toMatch(/not a resolvable native executor/i);
+    expect(errorOf(result)).toContain('no_such_executor');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('a native tool with a valid executor binding needs no manifest codeFile', async () => {
+    // The pre-binding path failed here with "resolved to no code file".
+    // In-process binding makes the code file irrelevant.
+    const unhostedNativeTool: Tool = {
+      id: 'unhosted_native_probe',
+      name: 'search',
+      description: 'Native tool binding straight to the search executor',
+      type: 'native',
+      manifest: { executor: 'search' },
+      inputSchema: { type: 'object', properties: {} },
+      outputSchema: {},
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const result = await run(unhostedNativeTool, { query: 'stage7' });
+    expect(result.status).toBe('completed');
+    expect(errorOf(result)).not.toMatch(/code file/i);
+    expect(outputOf(result).results).toBeDefined();
+  });
+
+  // -------------------------------------------------------------------------
+  // Group 6 - folder-carries-code: a /tools folder with a real source file
+  // -------------------------------------------------------------------------
+
+  it('the folder tool loads with its source inlined and its contract intact', () => {
+    const tool = byId('text_fingerprint');
+    expect(tool.type).toBe('code');
+    expect(tool.manifest.language).toBe('javascript');
+    // The loader inlined the folder's real source file — no shim, no dist.
+    const sourceCode = tool.manifest.sourceCode as string;
+    expect(typeof sourceCode).toBe('string');
+    expect(sourceCode).toContain('createHmac');
+    expect(tool.manifest.codeFile).toContain('text_fingerprint.js');
+    // The declared acceptance contract survived load-time validation.
+    const contract = tool.manifest.testContract as { cases: Array<{ name: string }> };
+    expect(contract.cases).toHaveLength(3);
+  });
+
+  it('the folder tool executes in the sandbox path with credentials injected', async () => {
+    const result = await run(byId('text_fingerprint'), { text: 'stage7' }, { signingKey: 'test-key-1' });
+    expect(result.status).toBe('completed');
+    // Code-tool output nests one level: `output` is the tool's stdout JSON string.
+    const payload = JSON.parse(String(outputOf(result).output));
+    expect(payload.success).toBe(true);
+    expect(payload.fingerprint).toBe('a431d551aea8b61328f3c9a42dae224d84227e5cb17cbf217ca94328339d3f8e');
+  });
+
+  it('the folder tool gates on its credential with an actionable error', async () => {
+    // signingKey is a required credential: without it the executor pauses for
+    // credentials (428 semantics) instead of running the tool keyless — the
+    // same gate email_sender proves for native tools.
+    const executor = new ToolExecutor();
+    const result = await executor.executeOrRequestCredentials(byId('text_fingerprint'), { text: 'stage7' });
+    expect(result).toBeInstanceOf(CredentialRequiredError);
+    if (result instanceof CredentialRequiredError) {
+      expect(result.request.missingCredentials).toHaveLength(1);
+      expect(result.request.missingCredentials[0].key).toBe('signingKey');
+    }
+  });
+
+  it('the folder tool passes its PluginGenerator acceptance contract in isolation', async () => {
+    const tool = byId('text_fingerprint');
+    const contract = tool.manifest.testContract as Parameters<typeof runAcceptanceTests>[0]['testContract'];
+    const acceptance = await runAcceptanceTests({
+      language: tool.manifest.language as 'javascript',
+      sourceCode: tool.manifest.sourceCode as string,
+      testContract: contract,
+      dummyCredentials: deriveDummyCredentials(tool.manifest.configSchema),
+    });
+    expect(acceptance.passed).toBe(true);
+    expect(acceptance.failedCases).toEqual([]);
   });
 
   it('the suite never issues a real network request', () => {

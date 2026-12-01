@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "calendar",
-    "codeFile": "calendar.js",
     "configSchema": {
       "type": "object",
       "properties": {

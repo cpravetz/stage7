@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "data_analysis",
-    "codeFile": "data_analysis.js",
     "configSchema": {
       "type": "object",
       "properties": {},

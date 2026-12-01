@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "database",
-    "codeFile": "database.js",
     "configSchema": {
       "type": "object",
       "properties": {

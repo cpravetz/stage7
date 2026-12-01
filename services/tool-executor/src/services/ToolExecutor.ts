@@ -9,7 +9,7 @@ import logger from '../utils/logger';
 import { ErrorHandler } from '../utils/ErrorHandler';
 import { SpendLimitReachedError } from '../utils/errors';
 import { credentialProvider } from '../services/CredentialProvider';
-import { MCPClient, MCPHTTPClient, MCPServerConfig } from '../services/MCPClient';
+import { MCPClient, MCPHTTPClient, MCPServerConfig, substituteMcpCredentials } from '../services/MCPClient';
 import { randomUUID } from 'node:crypto';
 import { allWorkflows } from '../data/skills';
 import type { AssistantWorkflow } from '../adk/workflow-common';
@@ -888,6 +888,33 @@ this.mcpClients.set(config.id, new MCPClient(config));
 logger.info({ serverId: config.id, name: config.name }, 'MCP server registered');
 }
 
+/**
+ * Register an MCP server whose env/header values may reference vault-backed
+ * credentials: declare `credentials` sources and use `${credentials.<key>}`
+ * placeholders in `env`/`headers`. Sources resolve through CredentialProvider
+ * (vault first, then env) at registration; an unresolved placeholder fails
+ * registration loudly instead of starting a server that cannot authenticate.
+ */
+async registerMCPServerWithCredentials(config: MCPServerConfig): Promise<void> {
+  const declarations = config.credentials || [];
+  const resolved: Record<string, string | undefined> = {};
+  for (const declaration of declarations) {
+    resolved[declaration.key] = await credentialProvider.resolve({
+      vaultSecretId: declaration.vaultSecretId,
+      envVar: declaration.envVar,
+    });
+  }
+  const { env, headers, missing } = substituteMcpCredentials(config, resolved);
+  if (missing) {
+    throw new Error(
+      `MCP server '${config.id}' declares credentials ${declarations.map((d) => d.key).join(', ') || '(none)'}, ` +
+      `but the ${missing.map} placeholder \${credentials.${missing.key}} could not be resolved. ` +
+      `Store the credential in the Vault or set its environment variable.`,
+    );
+  }
+  this.registerMCPServer({ ...config, env, headers, credentials: declarations });
+}
+
 unregisterMCPServer(id: string): void {
 const client = this.mcpClients.get(id);
 if (client instanceof MCPClient) {
@@ -1305,42 +1332,6 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
     }
     return undefined;
   }
-
-async discoverMCPTools(serverId?: string): Promise<Map<string, { tool: Tool; serverId: string }>> {
-const discovered = new Map<string, { tool: Tool; serverId: string }>();
-const servers = serverId ? [serverId] : Array.from(this.mcpServerConfigs.keys());
-
-for (const sid of servers) {
-const client = this.mcpClients.get(sid);
-if (!client) continue;
-
-try {
-const mcpTools = await client.listTools();
-for (const mcpTool of mcpTools) {
-const tool: Tool = {
-id: `${sid}:${mcpTool.name}`,
-name: mcpTool.name,
-description: mcpTool.description,
-type: 'mcp',
-manifest: {
-server: sid,
-capabilities: mcpTool.inputSchema ? Object.keys(mcpTool.inputSchema.properties || {}) : [],
-},
-inputSchema: mcpTool.inputSchema || { type: 'object', properties: {} },
-outputSchema: {},
-createdAt: new Date(),
-updatedAt: new Date(),
-};
-discovered.set(tool.id, { tool, serverId: sid });
-}
-logger.info({ serverId: sid, toolCount: mcpTools.length }, 'MCP tools discovered');
-} catch (err) {
-logger.error({ serverId: sid, err: (err as Error).message }, 'MCP tool discovery failed');
-}
-}
-
-return discovered;
-}
 
   /**
    * Build a runtime-visible workflow snapshot for an execution.

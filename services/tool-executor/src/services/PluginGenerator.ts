@@ -4,6 +4,11 @@ import { CredentialProvider } from '../services/CredentialProvider';
 import { ToolRegistry } from '../services/ToolRegistry';
 import { ToolDiscovery, DiscoveredTool } from '../services/ToolDiscovery';
 import { CodeExecutor } from '../executors/CodeExecutor';
+import {
+  pluginTestContractSchema,
+  runAcceptanceTests,
+  deriveDummyCredentials,
+} from './AcceptanceTestRunner';
 import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -139,24 +144,6 @@ const MAX_TEST_CONTRACT_BYTES = 32 * 1024;
 const PLUGIN_TEST_TIMEOUT_MS = 10_000;
 const PLUGIN_SYNTAX_CHECK_TIMEOUT_MS = 10_000;
 const MAX_PLUGIN_GENERATION_ATTEMPTS = 4;
-const pluginTestContractSchema = z.object({
-  description: z.string().trim().min(1).max(1_000),
-  cases: z.array(z.object({
-    name: z.string().trim().min(1).max(120),
-    input: z.record(z.string(), z.unknown()),
-    credentials: z.record(z.string(), z.string()).optional(),
-    expectedOutput: z.record(z.string(), z.unknown()),
-    httpMocks: z.array(z.object({
-      method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
-      urlPattern: z.string().trim().min(1).max(512)
-        .refine((value) => /^https?:\/\/[^\s]+$/i.test(value), 'must be an HTTP(S) URL pattern'),
-      expectedRequestBody: z.union([z.string().max(16_384), z.record(z.string(), z.unknown())]).optional(),
-      responseStatus: z.number().int().min(100).max(599),
-      responseHeaders: z.record(z.string(), z.string()).optional(),
-      responseBody: z.record(z.string(), z.unknown()),
-    }).strict()).max(5).optional(),
-  }).strict()).max(5),
-}).strict();
 const pluginValidationSchema = z.object({
   method: z.literal('isolated-contract-tests'),
   passed: z.literal(true),
@@ -476,38 +463,6 @@ function extractFirstJsonArray(content: string): unknown | undefined {
   return undefined;
 }
 
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-
-function describeOutputMismatch(expected: unknown, actual: unknown, path = '$'): string {
-  if (canonicalJson(expected) === canonicalJson(actual)) return '';
-  if (Array.isArray(expected) && Array.isArray(actual)) {
-    if (expected.length !== actual.length) return `${path}: array length differs`;
-    for (let index = 0; index < expected.length; index++) {
-      const difference = describeOutputMismatch(expected[index], actual[index], `${path}[${index}]`);
-      if (difference) return difference;
-    }
-  } else if (expected && actual && typeof expected === 'object' && typeof actual === 'object'
-    && !Array.isArray(expected) && !Array.isArray(actual)) {
-    const expectedRecord = expected as Record<string, unknown>;
-    const actualRecord = actual as Record<string, unknown>;
-    for (const key of Object.keys(expectedRecord).sort()) {
-      const childPath = `${path}.${key.replace(/[^a-zA-Z0-9_-]/g, '?').slice(0, 80)}`;
-      if (!(key in actualRecord)) return `${childPath}: missing field`;
-      const difference = describeOutputMismatch(expectedRecord[key], actualRecord[key], childPath);
-      if (difference) return difference;
-    }
-    if (Object.keys(actualRecord).some((key) => !(key in expectedRecord))) return `${path}: unexpected field`;
-  }
-  return `${path}: value or type differs`;
-}
-
 export class PluginGenerator {
   private credentialProvider = CredentialProvider;
   private readonly codeExecutor = new CodeExecutor();
@@ -706,55 +661,19 @@ export class PluginGenerator {
         updatedAt: new Date(),
       };
 
-      const failedCases: string[] = [];
       // Credential sources are now declared inline on each configSchema property
       // (vaultSecretId / envVar / configKey). Collect the logical keys so the
       // isolated test harness can supply dummy values.
-      const configProperties = (parsed.configSchema.properties as Record<string, Record<string, unknown>> | undefined) ?? {};
-      const dummyCredentials: Record<string, string> = {};
-      for (const [logicalKey, propertySchema] of Object.entries(configProperties)) {
-        const schema = propertySchema || {};
-        const hasCredentialSource = schema.vaultSecretId || schema.envVar || schema.configKey;
-        if (!hasCredentialSource) continue;
-        // Isolated tests cannot receive real credentials (they are rejected by
-        // the executor). Provide dummy values so a generated tool that gates on
-        // `__getCredential` still proceeds to the mocked HTTP call and the
-        // acceptance contract can validate behavior. Real secrets never appear
-        // in test fixtures.
-        dummyCredentials[logicalKey] = `test-${logicalKey}`;
-      }
-      for (const testCase of testContract.cases) {
-        const testCredentials = { ...dummyCredentials, ...testCase.credentials };
-        const execution = await this.codeExecutor.execute({
-          language: parsed.language,
-          code: parsed.sourceCode,
-          input: testCase.input,
-          httpMocks: testCase.httpMocks,
-          timeoutMs: PLUGIN_TEST_TIMEOUT_MS,
-          isolated: true,
-          testCredentials,
-        }, testCredentials);
-        if (!execution.success) {
-          failedCases.push(`${testCase.name}: execution failed: ${(execution.error || 'unknown error').slice(0, 300)}`);
-          continue;
-        }
-        let actualOutput: unknown;
-        try {
-          actualOutput = JSON.parse(execution.output || '');
-        } catch (error) {
-          failedCases.push(`${testCase.name}: output was not one JSON value: ${error instanceof Error ? error.message : String(error)}`);
-          continue;
-        }
-        if (actualOutput === null || typeof actualOutput !== 'object' || Array.isArray(actualOutput)) {
-          failedCases.push(`${testCase.name}: output must be a JSON object`);
-          continue;
-        }
-        if (canonicalJson(actualOutput) !== canonicalJson(testCase.expectedOutput)) {
-          failedCases.push(`${testCase.name}: output did not match the acceptance contract (${describeOutputMismatch(testCase.expectedOutput, actualOutput)})`);
-        }
-      }
-      if (failedCases.length > 0) {
-        const reason = `Generated plugin failed isolated acceptance tests: ${failedCases.join('; ')}`;
+      const dummyCredentials = deriveDummyCredentials(parsed.configSchema);
+      const acceptance = await runAcceptanceTests({
+        language: parsed.language,
+        sourceCode: parsed.sourceCode,
+        testContract,
+        dummyCredentials,
+        timeoutMs: PLUGIN_TEST_TIMEOUT_MS,
+      }, this.codeExecutor);
+      if (!acceptance.passed) {
+        const reason = `Generated plugin failed isolated acceptance tests: ${acceptance.failedCases.join('; ')}`;
         await this.reportBrainComplaint(data.requestId, reason, missionId);
         lastReason = reason;
         // Focused query: current source + only the failing cases to fix.
@@ -762,7 +681,7 @@ export class PluginGenerator {
           description,
           testContract,
           sourceCode: parsed.sourceCode,
-          failedCases,
+          failedCases: acceptance.failedCases,
         });
         continue;
       }
@@ -1023,49 +942,17 @@ export class PluginGenerator {
         updatedAt: new Date(),
       };
 
-      const failedCases: string[] = [];
-      // Credential sources are now declared inline on each configSchema property
-      // (vaultSecretId / envVar / configKey). Collect the logical keys so the
-      // isolated test harness can supply dummy values.
-      const configProperties = (parsed.configSchema?.properties as Record<string, Record<string, unknown>> | undefined) ?? {};
-      const dummyCredentials = Object.fromEntries(
-        Object.entries(configProperties)
-          .filter(([, schema]) => schema && (schema.vaultSecretId || schema.envVar || schema.configKey))
-          .map(([key]) => [key, `test-${key}`]),
-      );
-      for (const testCase of testContract.cases) {
-        const testCredentials = { ...dummyCredentials, ...testCase.credentials };
-        const execution = await this.codeExecutor.execute({
-          language: parsed.language,
-          code: parsed.sourceCode,
-          input: testCase.input,
-          httpMocks: testCase.httpMocks,
-          timeoutMs: PLUGIN_TEST_TIMEOUT_MS,
-          isolated: true,
-          testCredentials,
-        }, testCredentials);
-        if (!execution.success) {
-          failedCases.push(`${testCase.name}: execution failed: ${(execution.error || 'unknown error').slice(0, 300)}`);
-          continue;
-        }
-        let actualOutput: unknown;
-        try {
-          actualOutput = JSON.parse(execution.output || '');
-        } catch (error) {
-          failedCases.push(`${testCase.name}: output was not one JSON value: ${error instanceof Error ? error.message : String(error)}`);
-          continue;
-        }
-        if (actualOutput === null || typeof actualOutput !== 'object' || Array.isArray(actualOutput)) {
-          failedCases.push(`${testCase.name}: output must be a JSON object`);
-          continue;
-        }
-        if (canonicalJson(actualOutput) !== canonicalJson(testCase.expectedOutput)) {
-          failedCases.push(`${testCase.name}: output did not match the acceptance contract (${describeOutputMismatch(testCase.expectedOutput, actualOutput)})`);
-        }
-      }
-      if (failedCases.length > 0) {
-        const reason = `Generated plugin failed isolated acceptance tests: ${failedCases.join('; ')}`;
-        logger.error({ toolId: tool.id, toolName: tool.name, sourceCode: parsed.sourceCode.slice(0, 2_000), testContract, failedCases }, 'Plugin generation failed isolated acceptance tests');
+      const dummyCredentials = deriveDummyCredentials(parsed.configSchema || tool.configSchema);
+      const acceptance = await runAcceptanceTests({
+        language: parsed.language,
+        sourceCode: parsed.sourceCode,
+        testContract,
+        dummyCredentials,
+        timeoutMs: PLUGIN_TEST_TIMEOUT_MS,
+      }, this.codeExecutor);
+      if (!acceptance.passed) {
+        const reason = `Generated plugin failed isolated acceptance tests: ${acceptance.failedCases.join('; ')}`;
+        logger.error({ toolId: tool.id, toolName: tool.name, sourceCode: parsed.sourceCode.slice(0, 2_000), testContract, failedCases: acceptance.failedCases }, 'Plugin generation failed isolated acceptance tests');
         await this.reportBrainComplaint(data.requestId, reason, missionId);
         return await repairRejectedPlugin(reason);
       }

@@ -19,6 +19,58 @@ export interface MCPServerConfig {
   url?: string;
   env?: Record<string, string>;
   headers?: Record<string, string>;
+  /**
+   * Credential sources resolved through CredentialProvider at registration
+   * time. Values substitute into `env`/`headers` via `${credentials.<key>}`
+   * placeholders, so secret values never live in the config itself.
+   */
+  credentials?: MCPServerCredentialSource[];
+}
+
+/** One credential an MCP server needs, resolved executor-side before connect. */
+export interface MCPServerCredentialSource {
+  /** Name the resolved value is exposed under: `${credentials.<key>}`. */
+  key: string;
+  vaultSecretId?: string;
+  envVar?: string;
+}
+
+/**
+ * Substitute `${credentials.<key>}` placeholders in an MCP server's env and
+ * header templates with resolved credential values.
+ *
+ * Pure so registration can fail loudly on an unresolvable placeholder before
+ * any process spawns or request goes out — an MCP server that starts without
+ * its token fails later with an auth error that hides the real cause.
+ *
+ * @returns the substituted maps, or `missing` naming the map and the
+ *   unresolved credential key whose placeholder did not resolve.
+ */
+export function substituteMcpCredentials(
+  templates: { env?: Record<string, string>; headers?: Record<string, string> },
+  resolved: Record<string, string | undefined>,
+): { env?: Record<string, string>; headers?: Record<string, string>; missing?: { map: 'env' | 'headers'; key: string } } {
+  const substitute = (value: string): string =>
+    value.replace(/\$\{credentials\.([A-Za-z0-9_-]+)\}/g, (match, key: string) => {
+      const v = resolved[key];
+      return v !== undefined && v !== '' ? v : match;
+    });
+  const walk = (map?: Record<string, string>): { out?: Record<string, string>; missingKey?: string } => {
+    if (!map) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(map)) {
+      const substituted = substitute(v);
+      const unresolved = substituted.match(/\$\{credentials\.([A-Za-z0-9_-]+)\}/);
+      if (unresolved) return { missingKey: unresolved[1] };
+      out[k] = substituted;
+    }
+    return { out };
+  };
+  const env = walk(templates.env);
+  if (env.missingKey) return { missing: { map: 'env', key: env.missingKey } };
+  const headers = walk(templates.headers);
+  if (headers.missingKey) return { missing: { map: 'headers', key: headers.missingKey } };
+  return { env: env.out, headers: headers.out };
 }
 
 export class MCPClient {
@@ -96,7 +148,7 @@ export class MCPClient {
 
   private sendRequest(method: string, params: Record<string, unknown>): Promise<any> {
     return new Promise((resolve, reject) => {
-      if (!this.process?.stdout) {
+      if (!this.process?.stdin) {
         return reject(new Error(`MCP server ${this.config.id} not connected`));
       }
 
@@ -104,7 +156,10 @@ export class MCPClient {
       this.pendingRequests.set(id, { resolve, reject });
 
       const message = JSON.stringify({ jsonrpc: '2.0', id, method, params });
-      (this.process.stdout as any).write(message + '\n');
+      // Requests go to the child's stdin. Writing to `process.stdout` would
+      // target the parent's read side of the stdout pipe, which silently
+      // swallows the bytes (verified: a live stdio server never receives them).
+      (this.process.stdin as any).write(message + '\n');
     });
   }
 

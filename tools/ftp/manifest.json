@@ -5,7 +5,6 @@
   "type": "native",
   "manifest": {
     "executor": "ftp",
-    "codeFile": "ftp.js",
     "configSchema": {
       "type": "object",
       "properties": {

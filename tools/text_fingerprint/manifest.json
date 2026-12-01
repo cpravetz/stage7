@@ -1,0 +1,78 @@
+{
+  "id": "text_fingerprint",
+  "name": "Text Fingerprint",
+  "description": "Compute a keyed HMAC fingerprint (sha256 or sha512) over input text, using the signingKey credential. Deterministic and offline; the key never leaves the credential layer.",
+  "type": "code",
+  "manifest": {
+    "language": "javascript",
+    "codeFile": "text_fingerprint.js",
+    "configSchema": {
+      "type": "object",
+      "properties": {
+        "signingKey": {
+          "type": "string",
+          "description": "Secret key material for the HMAC",
+          "vaultSecretId": "tool:text_fingerprint:signingKey",
+          "label": "Signing key",
+          "sensitive": true
+        }
+      },
+      "required": ["signingKey"]
+    },
+    "testContract": {
+      "description": "Keyed HMAC fingerprinting over text, with the signingKey credential injected by the sandbox prelude.",
+      "cases": [
+        {
+          "name": "sha256 fingerprint of a known string",
+          "input": { "text": "stage7" },
+          "credentials": { "signingKey": "test-key-1" },
+          "expectedOutput": {
+            "success": true,
+            "text": "stage7",
+            "algorithm": "sha256",
+            "fingerprint": "a431d551aea8b61328f3c9a42dae224d84227e5cb17cbf217ca94328339d3f8e"
+          }
+        },
+        {
+          "name": "sha512 uses the declared algorithm",
+          "input": { "text": "stage7", "algorithm": "sha512" },
+          "credentials": { "signingKey": "test-key-2" },
+          "expectedOutput": {
+            "success": true,
+            "text": "stage7",
+            "algorithm": "sha512",
+            "fingerprint": "16770fa2cacf6b7e332954bcb66987d27eb714242f4db463e98aadc740b5a864ef9f007c3f5efe14026b60a1997134ae36201ae743de140ef1e2007e63e259b8"
+          }
+        },
+        {
+          "name": "unsupported algorithm fails without throwing",
+          "input": { "text": "stage7", "algorithm": "md5" },
+          "expectedOutput": {
+            "success": false,
+            "error": "Unsupported algorithm 'md5'. Supported: sha256, sha512"
+          }
+        }
+      ]
+    }
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "text": { "type": "string", "description": "Text to fingerprint" },
+      "algorithm": { "type": "string", "enum": ["sha256", "sha512"], "description": "HMAC hash algorithm (default sha256)" }
+    },
+    "required": ["text"]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "success": { "type": "boolean" },
+      "text": { "type": "string" },
+      "algorithm": { "type": "string" },
+      "fingerprint": { "type": "string" },
+      "error": { "type": "string" }
+    },
+    "required": ["success"]
+  },
+  "isSkill": false
+}

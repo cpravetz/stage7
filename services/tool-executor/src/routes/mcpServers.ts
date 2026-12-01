@@ -36,8 +36,16 @@ export interface PersistedMCPServerConfig {
   envKeys?: string[]
   /** header KEY names only — values are intentionally dropped before persisting */
   headerKeys?: string[]
+  /** Credential declarations (key + source names); values are re-resolved from the Vault at registration. */
+  credentials?: PersistedMCPCredentialSource[]
   enabled: boolean
   updatedAt: string
+}
+
+export interface PersistedMCPCredentialSource {
+  key: string
+  vaultSecretId?: string
+  envVar?: string
 }
 
 export interface PublicMCPServerView {
@@ -71,6 +79,9 @@ function toPersisted(config: MCPServerConfig): PersistedMCPServerConfig {
     ...(config.url ? { url: config.url } : {}),
     envKeys: Object.keys(config.env || {}),
     headerKeys: Object.keys(config.headers || {}),
+    // Credential declarations are names only (key + source name) — the values
+    // live in the Vault and are re-resolved at registration.
+    ...(config.credentials ? { credentials: config.credentials } : {}),
     enabled: true,
     updatedAt: new Date().toISOString(),
   }
@@ -134,6 +145,17 @@ const mcpServerSchema = z
     args: z.array(z.string()).optional(),
     env: z.record(z.string(), z.string()).optional(),
     headers: z.record(z.string(), z.string()).optional(),
+    credentials: z
+      .array(
+        z.object({
+          key: z.string().min(1),
+          vaultSecretId: z.string().min(1).optional(),
+          envVar: z.string().min(1).optional(),
+        }).refine((c) => Boolean(c.vaultSecretId || c.envVar), {
+          message: 'Each MCP server credential needs a vaultSecretId or envVar source',
+        }),
+      )
+      .optional(),
   })
   .refine((data) => Boolean(data.url) || Boolean(data.command), {
     message: 'Either "url" (http transport) or "command" (stdio transport) is required',
@@ -163,16 +185,28 @@ router.post(
     // needs its Authorization header to work at all). They are never echoed in
     // the response, never logged, and never written to disk: the persisted
     // record keeps env/header KEY NAMES only. A persisted server therefore has
-    // to be re-supplied with its credentials on restart.
+    // to be re-registered after restart; when it declares `credentials`
+    // sources, re-registration resolves them from the Vault.
     const config: MCPServerConfig = {
       id: data.id,
       name: data.name,
       ...(data.url ? { url: data.url } : { command: data.command as string, args: data.args || [] }),
       ...(data.env ? { env: data.env } : {}),
       ...(data.headers ? { headers: data.headers } : {}),
+      ...(data.credentials ? { credentials: data.credentials } : {}),
     }
 
-    executor.registerMCPServer(config)
+    if (data.credentials && data.credentials.length > 0) {
+      // Vault-backed path: resolve declared sources now, substitute the
+      // placeholders, and fail loudly (400) when a credential is missing.
+      try {
+        await executor.registerMCPServerWithCredentials(config)
+      } catch (err) {
+        throw new ValidationError(err instanceof Error ? err.message : String(err))
+      }
+    } else {
+      executor.registerMCPServer(config)
+    }
 
     const persisted = loadPersistedMCPServers().filter((existing) => existing.id !== data.id)
     persisted.push(toPersisted(config))

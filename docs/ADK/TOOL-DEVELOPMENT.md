@@ -42,6 +42,53 @@ not yet supported by the fixture interceptor and will fail closed in the network
 namespace. Live smoke tests require separate explicit authorization and must not run as part of
 automatic plugin creation.
 
+## Folder-hosted code tools
+
+A `/tools` folder may carry a real JavaScript, TypeScript, or Python source file instead of an
+executor binding. This is the folder-carries-code option: the folder is the tool's whole
+implementation, portable by construction, with no compiled service build behind it.
+
+Declare it with `type: "code"` and a `codeFile`:
+
+```json
+{
+  "id": "text_fingerprint",
+  "name": "Text Fingerprint",
+  "description": "...",
+  "type": "code",
+  "manifest": {
+    "language": "javascript",
+    "codeFile": "text_fingerprint.js",
+    "configSchema": { "...": "credential declarations, same conventions as any tool" },
+    "testContract": { "...": "optional, same schema as generated-plugin contracts" }
+  },
+  "inputSchema": { "...": "..." },
+  "outputSchema": { "...": "..." },
+  "isSkill": false
+}
+```
+
+How it executes:
+
+- `ToolManifestLoader` reads the source file at load time and inlines it as
+  `manifest.sourceCode`; dispatch routes the tool through the same `CodeExecutor` sandbox path
+  runtime-built plugins travel. The file extension determines the sandbox language (`js`/`mjs`/`cjs`
+  → JavaScript, `ts` → TypeScript, `py` → Python); the extension wins over a contradictory
+  `manifest.language`.
+- Credentials resolve through the standard `CredentialProvider` flow before dispatch and reach the
+  tool through the sandbox prelude (`__getCredential` / `__skill_credentials`) — see
+  [Tool Host API](./TOOL-HOST-API.md).
+- Load-time validation follows the same fail-loud rules as native manifests: a code file with an
+  unsupported extension, an empty file, or a malformed `testContract` fails the boot with a named
+  error; a missing code file skips the folder with a warning.
+- A folder tool may ship a `testContract` with the same schema generated plugins are held to
+  (up to five deterministic cases, optional HTTP fixtures). The same acceptance runner executes it
+  in the isolated sandbox; the shipped `tools/text_fingerprint` example demonstrates the full
+  contract, including credential-injected cases.
+
+The reference implementation is `tools/text_fingerprint/` — one JS source file, one manifest, no
+shim and no build step.
+
 ## Vault-backed secret schemas
 
 Do not pass a secret as ordinary mission text, a tool default, generated source, or a test
