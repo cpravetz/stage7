@@ -1,0 +1,10 @@
+{
+  "id": "template",
+  "name": "Template Assistant",
+  "description": "Replace with a description of what this assistant does.",
+  "version": "1.0.0",
+  "domainKnowledgeFiles": [
+    "knowledge/best-practices.md",
+    "knowledge/domain-rules.md"
+  ]
+}

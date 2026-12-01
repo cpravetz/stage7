@@ -47,6 +47,7 @@ import * as scriptwriting from '../assistants/scriptwriting';
 import * as songwriting from '../assistants/songwriting';
 import * as sports from '../assistants/sports';
 import * as support from '../assistants/support';
+import * as template from '../assistants/template';
 
 /**
  * Assistant id -> its module and workflow.
@@ -77,6 +78,7 @@ const REGISTRY: Record<AssistantId, { module: { [k: string]: unknown }; workflow
   songwriting: { module: songwriting, workflow: songwriting.songwritingWorkflow },
   sports: { module: sports, workflow: sports.sportsWorkflow },
   support: { module: support, workflow: support.supportWorkflow },
+  template: { module: template, workflow: template.templateWorkflow },
 };
 
 function skillsFor(id: AssistantId): Tool[] {
