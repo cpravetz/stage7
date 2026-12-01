@@ -21,7 +21,7 @@ const nativeExecutorValues: NativeExecutorKey[] = [
   'api_client',
 ];
 
-const vendorValues = ['jira', 'confluence', 'slack', 'github'] as const;
+const vendorValues = ['jira', 'confluence', 'slack'] as const;
 
 /** Vendor identities VendorApiExecutor serves, for folder-manifest validation. */
 export const VENDOR_IDS: readonly string[] = vendorValues;

@@ -1,4 +1,5 @@
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { ToolExecutor } from '../src/services/ToolExecutor';
@@ -119,6 +120,7 @@ const SCRUBBED_ENV = [
   'CONFLUENCE_URL',
   'SLACK_URL',
   'GITHUB_URL',
+  'GITHUB_TOKEN',
 ];
 
 describe('native tool integration: every advertised tool is reachable', () => {
@@ -173,7 +175,6 @@ describe('native tool integration: every advertised tool is reachable', () => {
     { id: 'email_sender', input: { to: 'someone@example.org', subject: 'probe' } },
     { id: 'calendar_manager', input: { action: 'list', calendarPath: 'probe.ics' } },
     { id: 'slack_messaging', input: { operation: 'list_channels' } },
-    { id: 'github_integration', input: { operation: 'list_issues', repo: 'acme/widgets' } },
     { id: 'database_query', input: { engine: 'postgres', query: 'SELECT 1' } },
     { id: 'file_storage', input: { operation: 'exists', path: 'probe.txt' } },
     { id: 'webhook_dispatcher', input: { url: 'https://hooks.acme.test/ping', event: 'probe' } },
@@ -181,17 +182,23 @@ describe('native tool integration: every advertised tool is reachable', () => {
     { id: 'ftp', input: { operation: 'list' } },
   ];
 
-  it('advertises exactly the native tools discovered from the tools/ manifests', () => {
+  it('advertises exactly the tools discovered from the tools/ manifests', () => {
     expect(ALL_TOOLS).toHaveLength(15);
     expect(new Set(ALL_TOOLS.map((t) => t.id)).size).toBe(15);
-    for (const tool of ALL_TOOLS) {
-      expect(tool.type).toBe('native');
+    // Native tools bind in-process — no shim file may reach back into a
+    // compiled service build.
+    for (const tool of ALL_TOOLS.filter((t) => t.type === 'native')) {
       expect(tool.manifest.executor).toBeTruthy();
-      // Native tools bind in-process — no shim file may reach back into a
-      // compiled service build.
       expect(tool.manifest.codeFile).toBeUndefined();
     }
-    expect(PROBES.map((p) => p.id).sort()).toEqual(ALL_TOOLS.map((t) => t.id).sort());
+    // github_integration is the MCP conversion: a facade over the official
+    // GitHub MCP server, read-only operations only.
+    const github = byId('github_integration');
+    expect(github.type).toBe('mcp');
+    expect(github.manifest.server).toBe('github-mcp');
+    expect(github.manifest.mcpToolNameField).toBe('operation');
+    expect(github.manifest.mcpTools).toEqual(['list_issues', 'list_pull_requests']);
+    expect(PROBES.map((p) => p.id).sort()).toEqual(ALL_TOOLS.filter((t) => t.id !== 'github_integration').map((t) => t.id).sort());
   });
 
   it.each(PROBES.map((p) => [p.id, p.input] as [string, Record<string, unknown>]))(
@@ -412,7 +419,6 @@ describe('native tool integration: every advertised tool is reachable', () => {
     ['jira_issue_track', { operation: 'query_issues' }, /^Missing jira credentials: baseUrl and apiToken are required$/],
     ['confluence_docs', { operation: 'search' }, /^Missing confluence credentials: baseUrl and apiToken are required$/],
     ['slack_messaging', { operation: 'list_channels' }, /^Missing slack credentials: baseUrl and apiToken are required$/],
-    ['github_integration', { operation: 'list_issues', repo: 'acme/widgets' }, /^Missing github credentials: baseUrl and apiToken are required$/],
     [
       'database_query',
       { engine: 'postgres', query: 'SELECT 1' },
@@ -431,6 +437,96 @@ describe('native tool integration: every advertised tool is reachable', () => {
     expect(error).not.toContain('MCP server');
     expect(error).not.toContain('Unsupported tool type');
     expect(error).toMatch(expected as RegExp);
+  });
+
+  // -------------------------------------------------------------------------
+  // Group 4b - github_integration: MCP facade, credential-gated, read-only
+  // -------------------------------------------------------------------------
+
+  it('github_integration gates on the githubToken credential before any MCP call', async () => {
+    const tool = byId('github_integration');
+    const executor = new ToolExecutor();
+    const result = await executor.executeOrRequestCredentials(tool, { operation: 'list_issues', owner: 'acme', repo: 'widgets' });
+    // The vault/env credential gate fires before dispatch: no MCP server is
+    // registered in this test, so reaching CredentialRequiredError proves the
+    // gate runs first and names the exact missing credential.
+    expect(result).toBeInstanceOf(CredentialRequiredError);
+    if (result instanceof CredentialRequiredError) {
+      expect(result.request.missingCredentials.map((c) => c.key)).toEqual(['githubToken']);
+      expect(result.request.toolName).toBe('GitHub Integration');
+    }
+  });
+
+  it('github_integration dispatches read-only operations through the registered MCP server', async () => {
+    // A local stub MCP HTTP server stands in for the official GitHub MCP
+    // server: it records the tools/call it receives and answers with a fixed
+    // issue list. No real network leaves the process.
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const stub = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        const rpc = JSON.parse(body);
+        if (rpc.method === 'tools/call') {
+          calls.push({ name: rpc.params.name, args: rpc.params.arguments });
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: { content: [{ type: 'text', text: '[]' }], isError: false },
+          }));
+        } else {
+          res.writeHead(400);
+          res.end();
+        }
+      });
+    });
+    await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve));
+    const address = stub.address() as { port: number };
+
+    // This suite mocks global.fetch to keep vendor tools offline; the MCP
+    // HTTP client must reach the local stub, so restore the real fetch here
+    // (afterEach re-mocks for the next test).
+    global.fetch = originalFetch;
+
+    try {
+      const executor = new ToolExecutor();
+      executor.registerMCPServer({
+        id: 'github-mcp',
+        name: 'GitHub MCP (stub)',
+        url: `http://127.0.0.1:${address.port}/`,
+        headers: { Authorization: 'Bearer test-token' },
+      });
+      // Credentials supplied directly: the vault/env gate passes, dispatch
+      // reaches the registered stub server.
+      const result = await executor.executeOrRequestCredentials(
+        byId('github_integration'),
+        { operation: 'list_issues', owner: 'acme', repo: 'widgets' },
+        { githubToken: 'test-token' },
+      );
+      expect(!(result instanceof CredentialRequiredError)).toBe(true);
+      expect(result.status).toBe('completed');
+      expect(errorOf(result)).toBe('');
+      // The facade selected the MCP tool from the `operation` field and
+      // stripped the selector from the call arguments. execute() injects
+      // executionId/idempotencyKey into every tool's input, so they ride along.
+      expect(calls).toEqual([
+        { name: 'list_issues', args: expect.objectContaining({ owner: 'acme', repo: 'widgets' }) },
+      ]);
+      expect(calls[0].args.operation).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => stub.close(() => resolve()));
+    }
+  });
+
+  it('github_integration refuses write operations before they reach the MCP server', async () => {
+    // The allowlist check runs in dispatch before the client lookup, so no MCP
+    // server needs to be registered for the refusal to be proven.
+    const result = await run(byId('github_integration'), { operation: 'create_issue', owner: 'acme', repo: 'widgets', title: 'nope' }, { githubToken: 'test-token' });
+    expect(result.status).toBe('completed');
+    const error = errorOf(result);
+    expect(error).toContain('not allowed');
+    expect(error).toContain('list_issues, list_pull_requests');
   });
 
   // -------------------------------------------------------------------------

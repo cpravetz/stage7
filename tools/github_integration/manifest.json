@@ -1,42 +1,59 @@
 {
   "id": "github_integration",
   "name": "GitHub Integration",
-  "description": "Create issues, list repository issues, and create pull requests via the GitHub REST API. Requires the `githubToken` credential (GitHub personal access token, e.g. ghp_...) for Bearer auth. Supports create_issue, list_issues, and create_pr operations.",
-  "type": "native",
+  "description": "Read-only GitHub access through the official GitHub MCP server (github/github-mcp-server). Selects the read-only operation with the `operation` argument: list_issues or list_pull_requests. Requires the `githubToken` credential (GitHub personal access token, e.g. ghp_...) — resolved from the Vault (vaultSecretId) or the GITHUB_TOKEN environment variable — and passed to the MCP server as its GITHUB_PERSONAL_ACCESS_TOKEN.",
+  "type": "mcp",
   "manifest": {
-    "executor": "vendor",
-    "vendor": "github",
+    "server": "github-mcp",
+    "mcpToolNameField": "operation",
+    "mcpTools": ["list_issues", "list_pull_requests"],
     "configSchema": {
       "type": "object",
       "properties": {
-        "githubToken": { "type": "string", "title": "GitHub Token", "description": "GitHub personal access token (e.g. ghp_...)", "sensitive": true, "required": false, "envVar": "GITHUB_TOKEN", "label": "GitHub Token" }
+        "githubToken": {
+          "type": "string",
+          "title": "GitHub Token",
+          "description": "GitHub personal access token (e.g. ghp_...)",
+          "sensitive": true,
+          "required": true,
+          "vaultSecretId": "tool:github_integration:githubToken",
+          "envVar": "GITHUB_TOKEN",
+          "label": "GitHub Token"
+        }
       },
-      "required": []
+      "required": ["githubToken"]
     }
   },
   "inputSchema": {
     "type": "object",
     "properties": {
-      "operation": { "type": "string", "enum": ["create_issue", "list_issues", "create_pr"], "description": "GitHub REST operation to perform" },
-      "repo": { "type": "string", "description": "Repository in \"owner/repo\" format (required for all operations)" },
-      "title": { "type": "string", "description": "Issue or pull request title (required for create_issue and create_pr)" },
-      "body": { "type": "string", "description": "Issue or pull request body/description" },
-      "labels": { "type": "array", "items": { "type": "string" }, "description": "Label names to apply (for create_issue)" },
-      "assignees": { "type": "array", "items": { "type": "string" }, "description": "Assignee usernames (for create_issue)" },
-      "state": { "type": "string", "enum": ["open", "closed", "all"], "description": "Issue state filter (for list_issues; defaults to open)" },
-      "perPage": { "type": "integer", "minimum": 1, "description": "Number of issues per page (for list_issues; default 50)" },
-      "head": { "type": "string", "description": "Head branch (required for create_pr)" },
-      "base": { "type": "string", "description": "Base branch (required for create_pr)" }
+      "operation": {
+        "type": "string",
+        "enum": ["list_issues", "list_pull_requests"],
+        "description": "Read-only GitHub MCP operation to perform"
+      },
+      "owner": { "type": "string", "description": "Repository owner (required)" },
+      "repo": { "type": "string", "description": "Repository name (required)" },
+      "state": { "type": "string", "enum": ["open", "closed", "all"], "description": "Issue or PR state filter (defaults to open)" },
+      "perPage": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Results per page (default 30)" },
+      "page": { "type": "integer", "minimum": 1, "description": "Page number (default 1)" },
+      "sort": { "type": "string", "description": "Sort field (e.g. created, updated, comments)" },
+      "direction": { "type": "string", "enum": ["asc", "desc"], "description": "Sort direction" },
+      "since": { "type": "string", "description": "Only issues updated at or after this time (ISO 8601; list_issues only)" },
+      "mentioned": { "type": "string", "description": "User mentioned in the issue (list_issues only)" },
+      "creator": { "type": "string", "description": "Issue creator (list_issues only)" },
+      "assignee": { "type": "string", "description": "Assignee, 'none', or '*' (list_issues only)" },
+      "head": { "type": "string", "description": "Head branch filter, 'owner:branch' (list_pull_requests only)" },
+      "base": { "type": "string", "description": "Base branch filter (list_pull_requests only)" }
     },
-    "required": ["operation", "repo"]
+    "required": ["operation", "owner", "repo"]
   },
   "outputSchema": {
     "type": "object",
     "properties": {
-      "result": { "type": "object", "description": "Created issue, issue list, or pull request object" },
-      "error": { "type": "string" }
-    },
-    "required": ["success"]
+      "content": { "type": "array", "description": "MCP tool result content blocks" },
+      "isError": { "type": "boolean", "description": "True when the MCP server reported the call as an error" }
+    }
   },
   "isSkill": false
 }
