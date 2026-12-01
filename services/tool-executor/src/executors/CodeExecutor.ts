@@ -469,6 +469,9 @@ const code = options.code;
 
         if (hasBridge) {
           const bridgeCode = `const __bridge_url = '${bridgeUrl}';
+// The stage7-runtime module cannot see this script's __execute_tool (module
+// scope), so it reads the bridge URL from globalThis in ctx.delegate.
+globalThis.__STAGE7_BRIDGE_URL = __bridge_url;
 async function __execute_tool(toolId, input) {
   const res = await fetch(__bridge_url, {
     method: 'POST',
