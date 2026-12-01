@@ -1,11 +1,32 @@
-# Open decision: intended trigger for Skills the code cannot settle
+# Decision register: intended trigger for Skills the code could not settle (RESOLVED)
 
-**Status:** awaiting product decision
+**Status:** RESOLVED 2026-12-01 — all nine settled; see the Resolution table below. Product decision (C. Pravetz, 2026-12-01): apply this register's own recommendations; do not invent new product direction. No connectors, rule sets, providers or feed integrations were fabricated to make an automatic trigger viable.
 **Raised:** 2026-10-01, during the Skill-visibility / trigger-reachability audit
-**Blocked on:** product owner per Assistant
+**Blocked on:** resolved — product decision received 2026-12-01 (C. Pravetz)
 **Companion work:** twelve Skills were already reassigned to **User** in the same audit and are *not* listed here. See `docs/assistants_design_0922_v7.md` §0.14 for the rule that was applied and the ids it covered.
 
-## Why these nine are open
+## Resolution (2026-12-01)
+
+Most of these nine were settled in code between this register's last touch (2026-10-13) and this resolution, via the split pattern the design uses elsewhere (a User half plus an automated half — see `docs/skill-class4-split-configs.md`). This table records where each entry landed and why. The underlying review script (`scripts/skill-trigger-review.ts`) confirms none of the nine appear in its open findings after resolution.
+
+| Skill | Register recommendation | Resolution |
+|---|---|---|
+| Legal `contract-document-advisory` | User | Split into `contract-document-advisory-user` (**User**) and `contract-document-advisory-scheduled` (Schedule over configured contract stores). Part B rows present (v7 §4). No document-management connector was fabricated. |
+| Legal `compliance-tracking` | User | Split into `compliance-tracking-user` (**User**) and `compliance-tracking-scheduled` (Schedule). The User half still reports `documentProvided` honestly and asserts no verdict — no rule set or provider exists, none was invented. |
+| Support `response-drafting` | Keep Event **and** declare `manifest.consumes` | **Resolved differently — see note.** The prose edge (`support-resolve-ticket`'s "classification" output) has no producer in code and could not supply the required `customerMessage`, so declaring `consumes` would have been a §0.14 violation, not a fix. The Skill was split into `response-drafting-user` (**User**) and `response-drafting-notifier` (Schedule, drains configured inbound-message queues). The sequential-per-ticket lifecycle the register wanted to protect runs through the notifier. |
+| Education `education-lesson-assessment-drafting` | User + Part B row | Split into `education-lesson-assessment-drafting-user` (**User**) and `-scheduled`. Part B rows present (v7 §10). |
+| HR `hr-trigger-interview-scheduling` | Keep Event; define the payload shape; declare `consumes` | Split into `hr-interview-scheduling-user` (**User**) and `hr-interview-scheduling-automated` (**Event**, `eventId: hr.candidate_assessment.recorded`). The payload shape is a declared `candidate` object (`{ candidateId, candidateName, roundType, interviewers[] }`), and this resolution added the missing `manifest.consumes: ['hr.candidate_assessment.recorded']` to the automated half — the event is emitted by `hr-assess-candidate`'s `manifest.emitEvent`, so the edge is parseable and monitorable (§0.14). |
+| Scriptwriter `scriptwriting-genre-market-evaluator` | User (no market source being built) | User half `scriptwriting-genre-market-evaluator-user` (**User**); Part B row present (v7 §9). The scheduled market-report half reads local project records only (`externalDataFetched: false`). |
+| Sports `sports-ingame-predictive-modeling` | Hold (needs a design decision) | Settled conservatively per the 2026-12-01 product decision: **User-triggered until a real feed exists.** The User half is `sports-predictor-ad-hoc` (**User**); the scheduled half reads the local live-games store only. No play-by-play feed was fabricated. Part B rows present; the stale §11 "not in code" note was updated. |
+| Product `product-data-analysis` | User + Part B row with the trigger recorded | `product-data-analysis-user` (**User**); Part B row present with the trigger recorded (v7 §19). |
+| Marketing `marketing-center` | Decide the §6 consolidation first | The consolidation/decomposition decision was made and executed: `marketing-center` was split+renamed into `marketing-analysis-user` (**User**, per-channel dispatch) and `marketing-reports-scheduled` (Schedule). Part B rows record both (v7 §13). |
+
+**Two call-outs for review:**
+
+- **`response-drafting` deviates from the register's literal recommendation** (keep Event + declare `consumes`). The recommendation predates the discovery that the Event's producer does not exist in code and that its payload could not supply `customerMessage` — the exact §0.14 defect this register exists to prevent. The split preserves the automated lifecycle without a fabricated edge.
+- **`sports-ingame-predictive-modeling` got the conservative default** rather than the register's "hold": User-triggered until a real play-by-play feed exists, per the 2026-12-01 product decision to settle open triggers without inventing integrations.
+
+## Why these nine were open
 
 The other Skills fell into a decidable class: their handler refuses to run when a required input is absent, so the only thing that could ever supply it is a person, and the trigger is User. These nine are different — **their handlers read the input when present and carry on regardless**. There is no guard, no fetch, no base-tool call. They neither block nor self-supply, so the implementation genuinely does not record who was meant to invoke them. Nothing in the repo answers it.
 
