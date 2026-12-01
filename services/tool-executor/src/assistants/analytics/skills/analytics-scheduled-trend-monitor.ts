@@ -15,7 +15,7 @@ export const ANALYTICS_SCHEDULED_TREND_MONITOR = createDeclarativeCodeSkill({
   inputSchema: ANALYTICS_INPUT_SCHEMA,
   outputSchema: ANALYTICS_OUTPUT_SCHEMA,
   triggers: [
-    { kind: 'schedule', cadence: 'Daily metric trend analysis' },
+    { kind: 'schedule', cadence: 'daily' },
   ],
   manifest: {
     configSchema: ANALYTICS_CONFIG_SCHEMA,

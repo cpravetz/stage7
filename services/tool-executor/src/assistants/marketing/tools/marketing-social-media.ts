@@ -4,9 +4,6 @@ import { createExternalActionSkill } from '../../../adk/code-skill-factory';
 import { EXTERNAL_OUTPUT_SCHEMA } from '../marketing-contract';
 
 export const MARKETING_SOCIAL_MEDIA = createExternalActionSkill({
-    triggers: [
-      { kind: 'schedule', cadence: 'Scheduled social content publishing' },
-    ],
     id: 'marketing-social-media',
     tier: 'represent',
     isSkill: false,

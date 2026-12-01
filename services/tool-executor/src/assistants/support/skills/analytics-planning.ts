@@ -32,7 +32,7 @@ export const ANALYTICS_PLANNING = createDeclarativeCodeSkill({
     required: ['success', 'data'],
   },
   triggers: [
-    { kind: 'schedule', cadence: 'Daily CSAT analytics review' },
+    { kind: 'schedule', cadence: 'daily' },
   ],
   isSkill: true,
   manifest: {},

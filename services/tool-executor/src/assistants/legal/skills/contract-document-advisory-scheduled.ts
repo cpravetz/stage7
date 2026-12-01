@@ -60,7 +60,7 @@ const CONTRACT_DOCUMENT_ADVISORY_SCHEDULED = createDeclarativeCodeSkill({
   tier: 'advise',
   domainKnowledge: 'Contract law, commercial negotiation standards, regulatory compliance (GDPR, SOC2, HIPAA), legal/security liability mitigation',
   triggers: [
-    { kind: 'schedule', cadence: 'Weekly contract risk sweep (Mondays 07:00)' },
+    { kind: 'schedule', cron: '0 7 * * 1' },
   ],
   async handler(input, ctx) {
     // Read config, not input: these selectors are operator-scoped.

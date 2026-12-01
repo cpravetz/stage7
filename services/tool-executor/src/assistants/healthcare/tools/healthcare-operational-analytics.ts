@@ -49,7 +49,7 @@ export const OPERATIONAL_ANALYTICS = createDeclarativeCodeSkill({
     required: ['success'],
   },
   triggers: [
-    { kind: 'schedule', cadence: 'Daily healthcare metrics digest' },
+    { kind: 'schedule', cadence: 'daily' },
   ],
   manifest: {},
   handler: async function handler(input, ctx) {

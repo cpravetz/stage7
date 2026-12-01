@@ -17,7 +17,7 @@ import type { Tool } from '../types';
 import { expectedSubfolder, inspectLayout } from './blueprint';
 import { assertNoGateOptOutConfig, declaresMutatingExternalAction, findManualGateDeclarations, gateOf } from './gates';
 import { validateNativeTriggers } from './triggers';
-import { parseCadence } from './cron';
+import { parseCadence, parseCron } from './cron';
 import { altersData, completionEventId, declaredEventIds, emittedEventIds, hasDeclaredEvent, outcomeEventId } from './events';
 import { isGovernanceTier } from './types';
 import type { AssistantBlueprint } from './types';
@@ -43,6 +43,7 @@ export type RuleId =
   | 'declared-emit-event-unreachable'
   | 'redundant-delegation-subscription'
   | 'unschedulable-cadence'
+  | 'invalid-cron-expression'
   | 'emit-event-declared'
   | 'aid-does-not-deliver';
 
@@ -382,11 +383,35 @@ export function validateBlueprint(
         continue;
       }
 
-      if (trigger.kind !== 'schedule' || trigger.cron) continue;
+      if (trigger.kind !== 'schedule') continue;
+
+      // A declared cron is a claim that a schedule exists, so an expression the
+      // parser cannot read is always a bug and fails the build. No shipped
+      // declaration trips this (the scheduler-agreement test pins that), so the
+      // gate is prospective: it stops a new one landing, it does not judge the
+      // old ones.
+      if (typeof trigger.cron === 'string' && trigger.cron.trim() !== '') {
+        const parsed = parseCron(trigger.cron);
+        if (!parsed.valid) {
+          add(
+            'invalid-cron-expression',
+            'error',
+            `${sourceFile}.triggers`,
+            `declares cron "${trigger.cron}" which does not parse: ${parsed.error ?? 'invalid expression'}. ` +
+              'Declare a five-field minute-first cron expression, such as "0 9 * * 1" for Mondays at 09:00.',
+          );
+        }
+        continue;
+      }
 
       // A `cadence` only becomes a live schedule when it has exactly one reading.
       // The rest is prose the scheduler must refuse rather than guess at, so catch
-      // it here where the author can still fix it.
+      // it here where the author can still fix it. A warning rather than an error:
+      // the catalogue still ships cadences that name no period at all ("Periodic
+      // DR readiness check"), a sole trigger cannot simply be deleted from an
+      // isSkill Skill, and picking a time is a product decision — so the dead
+      // declaration is reported and the scheduler leaves it unfired until the
+      // author names a cron or a shorthand.
       const shorthand = typeof trigger.cadence === 'string' ? trigger.cadence : '';
       if (!parseCadence(shorthand).valid) {
         add(

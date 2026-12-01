@@ -39,7 +39,7 @@ export const PRODUCT_INSIGHTS_SCHEDULED = createDeclarativeCodeSkill({
       required: ['metrics'],
       additionalProperties: false,
     },
-    triggers: [{ kind: 'schedule', cadence: 'Hourly metrics sweep' }],
+    triggers: [{ kind: 'schedule', cadence: 'hourly' }],
     async handler(input, ctx) {
       // Scope comes from config, not from the caller.
       const metrics = Array.isArray(ctx.config?.metrics) ? ctx.config.metrics.map(String) : [];

@@ -36,7 +36,7 @@ export const HR_COMPLIANCE_CHECK = createDeclarativeCodeSkill({
   tier: 'advise',
   domainKnowledge: HR_DOMAIN_KNOWLEDGE,
   triggers: [
-    { kind: 'schedule', cadence: 'Monthly compliance audit' },
+    { kind: 'schedule', cadence: 'monthly' },
   ],
   isSkill: true,
   async handler(input, ctx) {

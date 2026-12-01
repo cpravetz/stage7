@@ -39,7 +39,7 @@ const SCRIPTWRITING_MARKET_REPORT_SCHEDULED = createDeclarativeCodeSkill({
     additionalProperties: false,
   },
   triggers: [
-    { kind: 'schedule', cadence: 'Monthly genre market report' },
+    { kind: 'schedule', cadence: 'monthly' },
   ],
   tier: 'advise',
   domainKnowledge: 'Scriptwriting genre conventions, structural readiness analysis, audience alignment',
