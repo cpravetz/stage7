@@ -66,6 +66,12 @@ const HR_INTERVIEW_SCHEDULING_AUTOMATED = createDeclarativeCodeSkill({
     { kind: 'event', on: 'Candidate passed screening', eventId: 'hr.candidate_assessment.recorded' },
   ],
   isSkill: true,
+  manifest: {
+    // §0.14 edge declaration: the screening event this Skill subscribes to is
+    // defined in parseable form — announced by hr-assess-candidate's
+    // manifest.emitEvent and matched exactly by this trigger's eventId.
+    consumes: ['hr.candidate_assessment.recorded'],
+  },
   async handler(input, ctx) {
     const calendarId = typeof ctx.config?.calendarId === 'string' ? ctx.config.calendarId : '';
     const roundTypes = Array.isArray(ctx.config?.roundTypes) ? ctx.config.roundTypes.map(String) : [];
