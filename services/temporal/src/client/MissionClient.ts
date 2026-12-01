@@ -222,11 +222,18 @@ function parseCredentialResponse(
 async function configuredCredentialReferences(
   toolId: string,
   missingCredentials: Array<{ key: string; label: string }>,
-  options: { candidateNames?: Record<string, string[]> } = {},
+  options: { candidateNames?: Record<string, string[]>; headers?: Record<string, string> } = {},
 ): Promise<Record<string, string>> {
   const vaultUrl = (process.env.VAULT_URL || 'http://vault:4000').replace(/\/+$/, '');
   const references: Record<string, string> = {};
   const unresolved: Array<{ key: string; label: string }> = [];
+  const forwardHeaders: Record<string, string> = {};
+  if (options.headers) {
+    const auth = options.headers.authorization;
+    if (typeof auth === 'string' && auth.trim().length > 0) forwardHeaders.authorization = auth;
+    const tenant = options.headers['x-stage7-tenant-id'];
+    if (typeof tenant === 'string' && tenant.trim().length > 0) forwardHeaders['x-stage7-tenant-id'] = tenant;
+  }
 
   for (const { key, label } of missingCredentials) {
     const candidates = candidateSecretNames(key, options.candidateNames?.[key] ?? []);
@@ -238,7 +245,7 @@ async function configuredCredentialReferences(
           `/api/vault/secrets/name/${encodeURIComponent(secretName)}${tenantQuery}`,
           vaultUrl,
         );
-        const response = await httpRequest(String(url), { timeoutMs: interServiceTimeoutMs() });
+        const response = await httpRequest(String(url), { timeoutMs: interServiceTimeoutMs(), headers: forwardHeaders });
         if (!response.ok) continue;
         secret = await response.json() as { id?: unknown };
         break;
@@ -879,6 +886,7 @@ export class MissionClient {
       continueWithMessage?: boolean;
       permissionDecision?: 'granted' | 'denied';
       permissionScope?: string;
+      headers?: Record<string, string>;
     } = {},
   ): Promise<'running' | 'resuming'> {
     const missionId = workflowId.startsWith('mission-') ? workflowId.slice(8) : workflowId;
@@ -1000,6 +1008,7 @@ export class MissionClient {
             const secretName = supplied.slice('secret:'.length);
             const resolved = await configuredCredentialReferences(toolId, [{ key, label: labelByKey.get(key) ?? key }], {
               candidateNames: { [key]: [secretName] },
+              headers: continuation.headers,
             });
             values[key] = resolved[key];
           } else {
@@ -1013,7 +1022,9 @@ export class MissionClient {
         // each key's own name, normalized form, and common aliases.
         for (const key of [...unresolved]) {
           try {
-            const resolved = await configuredCredentialReferences(toolId, [{ key, label: labelByKey.get(key) ?? key }]);
+            const resolved = await configuredCredentialReferences(toolId, [{ key, label: labelByKey.get(key) ?? key }], {
+              headers: continuation.headers,
+            });
             if (resolved[key] !== undefined) {
               values[key] = resolved[key];
               unresolved.splice(unresolved.indexOf(key), 1);
@@ -1033,7 +1044,9 @@ export class MissionClient {
         credentials = values;
       } else {
         try {
-          credentials = await configuredCredentialReferences(toolId, missingCredentials);
+          credentials = await configuredCredentialReferences(toolId, missingCredentials, {
+            headers: continuation.headers,
+          });
         } catch {
           logger.warn({ toolId, toolName, missingCredentials }, 'Configured credentials not found in vault; continuing without resolved credentials');
           credentials = {};

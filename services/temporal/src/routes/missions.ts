@@ -306,6 +306,10 @@ router.post(
         ...(useConfiguredCredentials !== undefined ? { useConfiguredCredentials } : {}),
         ...(permissionDecision ? { permissionDecision } : {}),
         ...(permissionScope ? { permissionScope } : {}),
+        headers: {
+          ...(typeof req.headers.authorization === 'string' ? { authorization: req.headers.authorization } : {}),
+          ...(typeof req.headers['x-stage7-tenant-id'] === 'string' ? { 'x-stage7-tenant-id': req.headers['x-stage7-tenant-id'] } : {}),
+        },
       });
     } catch (error) {
       if (error instanceof Error && /another process still owns its execution lease/i.test(error.message)) {
@@ -333,7 +337,7 @@ router.post(
           },
         );
       }
-      throw error;
+      throw new Stage7Error(error instanceof Error ? error.message : String(error), 500);
     }
     res.status(202).json({ status });
   }),
