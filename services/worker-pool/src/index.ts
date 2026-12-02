@@ -1,6 +1,7 @@
 import express from 'express';
 import workerPoolRoutes from './routes/worker-pool';
 import assistantRoutes from './routes/assistants';
+import knowledgeRoutes from './routes/knowledge';
 import { assistantLoader, knowledgeService, persistence } from './utils/sharedInstance';
 import { buildAssistantManifest, hasManifestSelection, getManifestValidationError } from './data/assistantManifest';
 import { toStoredAuthoredEntry } from './data/assistantKnowledge';
@@ -126,6 +127,7 @@ async function initializeAssistants(): Promise<void> {
 
 app.use('/api/workers', workerPoolRoutes);
 app.use('/api/workers', assistantRoutes);
+app.use('/api/workers', knowledgeRoutes);
 
 // OD-19 D4: terminal JSON handler — nothing falls through to Express's
 // bare-text finalhandler.

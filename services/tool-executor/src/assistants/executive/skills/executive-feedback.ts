@@ -43,7 +43,6 @@ export const FEEDBACK = createDeclarativeCodeSkill({
   name: 'Feedback Collection & Analysis',
   description: 'Feedback collection planning, theme analysis from supplied text, and performance metric tracking. Derives themes from feedback text when not provided. Use focusArea to select.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: '360-degree feedback, performance management, organizational development',
   inputSchema: FEEDBACK_INPUT,
   outputSchema: executiveResultSchema('Feedback collection plan, analysis results, or performance metrics with derived themes'),

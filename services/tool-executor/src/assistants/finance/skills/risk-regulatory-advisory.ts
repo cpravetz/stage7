@@ -39,7 +39,6 @@ const riskRegulatoryAdvisorySkill = createDeclarativeCodeSkill({
   name: 'Risk & Regulatory Advisory',
   description: 'Assess financial and regulatory risk (VaR, ES, CVA, market/credit/operational) with stress testing and concentration analysis on a periodic schedule.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'risk-management',
   inputSchema: riskRegulatoryAdvisoryInputSchema,
   outputSchema: riskRegulatoryAdvisoryOutputSchema,

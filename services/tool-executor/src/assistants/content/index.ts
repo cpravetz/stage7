@@ -16,7 +16,7 @@ export {
   MULTI_CHANNEL_PUBLISHING,
 };
 
-/** Lower-order tools the represent-tier skills delegate to. Not skills in their own right. */
+/** Lower-order tools the gated skills delegate to. Not skills in their own right. */
 const CONTENT_SUPPORT_TOOLS: Tool[] = [
   CONTENT_DRAFTING_ADAPTATION,
   MULTI_CHANNEL_PUBLISHING,

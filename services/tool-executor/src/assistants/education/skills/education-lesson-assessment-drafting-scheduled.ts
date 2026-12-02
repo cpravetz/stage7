@@ -12,7 +12,7 @@ export const LESSON_ASSESSMENT_DRAFTING_SCHEDULED = createDeclarativeCodeSkill({
   name: 'Lesson & Assessment Sweep',
   description: 'Scheduled sweep of configured courses, drafting assessments for courses that have none.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'education.assessment.drafted',
   isSkill: true,
   domainKnowledge: 'Curriculum standards alignment, lesson design, assessment authoring, and rubric construction for teacher review',

@@ -23,7 +23,7 @@ const MARKETING_EXTERNAL_SKILLS: Tool[] = [
 if (!MARKETING_CENTER.domainKnowledge) {
   MARKETING_CENTER.domainKnowledge = 'Marketing frameworks (AIDA, RACE, buyer journey), channel-specific best practices (SEO, paid social, email), content strategy, campaign measurement';
 }
-// Tier and isSkill are declared where each capability is defined, so they are no
+// confirmBeforeSend and isSkill are declared where each capability is defined, so they are no
 // longer re-applied from a table here: a second table could disagree with the
 // definition site and the gate would follow whichever ran last. Domain knowledge
 // is descriptive rather than policy, so the shared default is still filled in.

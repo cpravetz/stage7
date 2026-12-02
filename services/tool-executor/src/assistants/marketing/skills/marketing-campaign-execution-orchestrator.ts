@@ -20,7 +20,7 @@ export const MARKETING_CENTER = createDeclarativeCodeSkill({
   name: 'Campaign Execution',
   description: 'Executes a marketing request by choosing the right single-purpose tool: generates campaign copy, posts to social, sends an email, or manages marketing documents. Reads the request to decide which, and reports what it chose.',
   emitEvent: 'marketing.campaign.executed',
-  tier: 'represent',
+  confirmBeforeSend: true,
   isSkill: true,
   persistenceEnvVar: 'ASSISTANT_HOME',
   inputSchema: {

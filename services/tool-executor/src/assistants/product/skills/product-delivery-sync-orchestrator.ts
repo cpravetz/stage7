@@ -74,7 +74,7 @@ const DELIVERY_SYNC = createDeclarativeCodeSkill({
       phrase_examples: ['Sync this feature to released', 'Push the status change to Jira and Slack'],
     },
   ],
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge:
     'Product delivery operations: feature state transitions, release communication, cross-tool consistency, and rollout sequencing across Jira, Confluence and Slack',
   isSkill: true,

@@ -4,7 +4,7 @@ import { createExternalActionSkill } from '../../../adk/code-skill-factory';
 
 export const PRODUCT_CALENDAR = createExternalActionSkill({
     id: 'product-calendar',
-    tier: 'represent',
+    confirmBeforeSend: true,
     isSkill: false,
     name: 'Calendar Integration',
     description: 'Schedule product reviews, sync events, and manage calendars. Uses configurable calendar API with endpoint and auth.',

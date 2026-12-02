@@ -93,7 +93,6 @@ function toolFromGrant(grant: ToolPermissionGrant): Tool {
     createdAt: new Date(),
     updatedAt: new Date(),
     isSkill: false,
-    tier: 'advise',
     confirmBeforeSend: false,
   } as Tool
 }
@@ -113,25 +112,22 @@ describe('ToolIntegrator', () => {
     const integrated = integrateGrantedTool(grant, cand)
     expect(integrated.tool.id).toBe(`integrated_mcp_${grant.id}`)
     expect(integrated.tool.name).toBe(cand.name)
-    expect(integrated.tool.tier).toBe('advise')
     expect(reg.get(integrated.tool.id)).toBe(integrated.tool)
   })
 
-  it('integrateGrantedTool maps side-effect class to governance tier', () => {
-    const reg = makeRegistry()
-    setToolRegistry(reg)
-    const cases: Array<[SideEffectClass, 'advise' | 'aid' | 'represent']> = [
-      ['read_only', 'advise'],
-      ['writes_data', 'aid'],
-      ['external_action', 'represent'],
+  it('integrateGrantedTool gates only external-action tools', () => {
+    const cases: Array<[SideEffectClass, boolean]> = [
+      ['read_only', false],
+      ['writes_data', false],
+      ['external_action', true],
     ]
-    for (const [cls, tier] of cases) {
+    for (const [cls, gated] of cases) {
       const r = makeRegistry()
       setToolRegistry(r)
       const grant = makeGrant({ sideEffectClass: cls })
       const cand = makeCandidate({ sideEffectClass: cls })
       const integrated = integrateGrantedTool(grant, cand)
-      expect(integrated.tool.tier).toBe(tier)
+      expect(integrated.tool.confirmBeforeSend).toBe(gated)
     }
   })
 

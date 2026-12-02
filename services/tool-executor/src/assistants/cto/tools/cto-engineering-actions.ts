@@ -61,6 +61,6 @@ export const CTO_ENGINEERING_ACTIONS = (() => { const t = createExternalActionSk
     persistenceEnvVar: 'CTO_HOME',
     emitEvent: 'cto.engineering_action.executed',
   },
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: 'Engineering system mutation conventions, change management, rollback planning, and confirmation gating',
   }); (t as any).isSkill = false; return t; })();

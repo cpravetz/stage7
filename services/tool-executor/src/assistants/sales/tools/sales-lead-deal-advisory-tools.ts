@@ -13,7 +13,6 @@ const DELIVERABLE_ONLY_SYSTEM_PROMPT = [
 export const SALES_LEAD_DEAL_ADVISOR: Tool = {
   id: 'sales-lead-deal-advisor',
   domainKnowledge: 'Sales qualification frameworks, lead scoring rubrics, and pipeline prioritization',
-  tier: 'advise',
   schemaVersion: 1,
   name: 'Sales Lead Deal Advisor',
   description: 'Score, rank, and sequence supplied leads using a genuine qualification rubric and produce per-lead rationale, capacity notes, and risks.',

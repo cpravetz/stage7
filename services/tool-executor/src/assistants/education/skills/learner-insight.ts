@@ -67,7 +67,6 @@ export const LEARNER_INSIGHT = createExternalActionSkill({
   },
   outputSchema: EDUCATION_EXTERNAL_OUTPUT_SCHEMA,
   timeoutMs: 60000,
-  tier: 'advise',
   manifest: { actionLabel: 'Review learner insights' },
   isSkill: true,
   triggers: [

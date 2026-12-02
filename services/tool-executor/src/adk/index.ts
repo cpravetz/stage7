@@ -8,9 +8,6 @@
  */
 
 export {
-  GOVERNANCE_TIERS,
-  isGovernanceTier,
-  type GovernanceTier,
   type AssistantManifest,
   type AssistantBlueprint,
   type ExecutionContext,
@@ -32,13 +29,9 @@ export {
 } from './manifest';
 
 export {
-  deriveApproval,
   requiresApproval,
   mayDeliverExternally,
   gateOf,
-  gateFieldsFor,
-  assertNoManualGate,
-  assertNoGateOptOutConfig,
   type ApprovalGate,
 } from './gates';
 

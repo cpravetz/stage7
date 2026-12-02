@@ -66,7 +66,7 @@ const MATTER_DOCUMENT_OPS = createExternalActionSkill({
   timeoutMs: 60000,
   manifest: { actionLabel: 'Operate matter documents', emitEvent: 'legal.matter_document.updated' },
   isSkill: true,
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: 'Matter management, document tagging taxonomies, eDiscovery collection and search (EDRM), custodian mapping, and legal hold procedures',
   triggers: [
     { kind: 'user', phrase_examples: ['Manage this matter', 'Tag this document', 'Review eDiscovery'] },

@@ -36,7 +36,6 @@ export const HR_SCREEN_RESUME = createDeclarativeCodeSkill({
     required: ['resumeText', 'jobRequirements', 'candidateName'],
   },
   outputSchema: hrResultSchema('Screening record with match score, matched keywords, gaps, and persistence path'),
-  tier: 'advise',
   domainKnowledge: HR_DOMAIN_KNOWLEDGE,
   triggers: [
     { kind: 'user', phrase_examples: ['Screen this resume for role fit'] },

@@ -37,7 +37,6 @@ export const HR_DRAFT_JD_INTERVIEW_KIT = createDeclarativeCodeSkill({
     required: ['data'],
   },
   outputSchema: HR_EXTERNAL_OUTPUT_SCHEMA,
-  tier: 'aid',
   domainKnowledge: HR_DOMAIN_KNOWLEDGE,
   triggers: [
     { kind: 'user', phrase_examples: ['Draft job description', 'Create interview scorecard', 'Generate interview kit'] },

@@ -21,7 +21,6 @@ const outreachDrafting = createDeclarativeCodeSkill({
   name: 'Outreach Drafting',
   description:
     'Draft sales outreach from built-in cold, follow-up, and nurture templates using only the recipient and variable values you supply. Templates that need an unsupplied variable are skipped and reported rather than filled with invented text, subject variants are deduplicated, and nothing is ever sent.',
-  tier: 'aid',
   domainKnowledge: 'Sales outreach methodology, personalization frameworks, subject-line testing, and sequence design',
   persistenceEnvVar: 'ASSISTANT_HOME',
   manifest: {

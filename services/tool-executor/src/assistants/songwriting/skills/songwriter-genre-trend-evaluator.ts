@@ -78,7 +78,6 @@ export const songwriterGenreTrendEvaluator = createExternalActionSkill({
   triggers: [
     { kind: 'schedule', cadence: 'weekly' },
   ],
-  tier: 'advise',
   domainKnowledge: 'Music industry trend analysis, genre evolution tracking, chart performance metrics, streaming data interpretation, audience preference shifts',
   timeoutMs: 120000,
   manifest: { actionLabel: 'Evaluate genre trends' },

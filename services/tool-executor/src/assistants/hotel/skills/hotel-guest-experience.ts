@@ -78,7 +78,7 @@ export const GUEST_EXPERIENCE_SKILL = createExternalActionSkill({
   // v9: an aid Skill assembles aids and returns a work product; it does not
 // write to an external system. This one reaches a provider and mutates there,
 // so it is represent and sits behind the approval gate.
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'hotel.guest_experience.updated',
   domainKnowledge: 'Hotel guest services, concierge knowledge, local information, and guest communication',
   triggers: [

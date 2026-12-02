@@ -16,7 +16,6 @@ const DELIVERABLE_ONLY_SYSTEM_PROMPT = [
 export const PRODUCT_PRD_GENERATOR: Tool = {
   id: 'product-prd-generator',
   domainKnowledge: 'Product requirements documents: problem statements, goals, user stories, acceptance criteria, technical and data requirements, UX flows, rollout plans.',
-  tier: 'advise',
   schemaVersion: 1,
   name: 'Product PRD Generator',
   description: 'Generate a structured product requirements document as JSON from product context supplied by the caller.',
@@ -83,7 +82,6 @@ export const PRODUCT_PRD_GENERATOR: Tool = {
 export const PRODUCT_ROADMAP_GENERATOR: Tool = {
   id: 'product-roadmap-generator',
   domainKnowledge: 'Product roadmapping: goals, initiatives, RICE/WSJF prioritization, capacity planning, milestones, risk assessment, themes, OKRs.',
-  tier: 'advise',
   schemaVersion: 1,
   name: 'Product Roadmap Generator',
   description: 'Generate a product roadmap with prioritized goals, sequenced initiatives, capacity plan, milestones, risks, OKRs, and themes as JSON.',

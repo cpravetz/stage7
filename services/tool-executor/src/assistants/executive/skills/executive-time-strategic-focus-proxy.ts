@@ -53,7 +53,6 @@ export const TIME_STRATEGIC_FOCUS_PROXY = createDeclarativeCodeSkill({
   name: 'Time & Strategic Focus Proxy',
   description: 'Manage executive calendar, protect strategic focus time, resolve conflicts, delegate meetings, and optimize the schedule.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Executive calendar management, strategic focus protection, conflict resolution, meeting delegation, time optimization',
   inputSchema: TIME_INPUT,
   outputSchema: executiveResultSchema('Calendar analysis, focus protection plan, conflict resolution, delegation plan, or optimization results derived from supplied inputs'),

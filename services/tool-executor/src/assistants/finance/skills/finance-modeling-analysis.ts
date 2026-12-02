@@ -35,7 +35,6 @@ const financeModelingAnalysisSkill = createDeclarativeCodeSkill({
   name: 'Finance Modeling & Analysis',
   description: 'Produce financial models with revenue projections, FCFF, NPV, IRR, and sensitivity analysis, refreshed on a schedule.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Corporate finance principles, US GAAP/IFRS standards, financial modeling, and capital allocation strategies',
   configSchema: financeModelingAnalysisConfigSchema,
   // Present but empty: every figure is operator config, so there is nothing for

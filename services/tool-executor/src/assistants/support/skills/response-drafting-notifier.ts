@@ -13,7 +13,6 @@ const RESPONSE_DRAFTING_NOTIFIER = createDeclarativeCodeSkill({
   name: 'Response Drafting Notifier',
   description: 'Drafts replies for queued inbound messages and notifies the configured channels.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'aid',
   domainKnowledge: 'Customer success metrics (CSAT, NPS, Churn Rate), SLA management, support escalation tiers, ticket triage',
   inputSchema: {
     type: 'object',

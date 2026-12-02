@@ -5,7 +5,6 @@ import { extractJsonObject } from '../../../adk/resilience';
 
 export const WRITE_PRD = createDeclarativeCodeSkill({
     id: 'write-prd',
-    tier: 'aid',
     isSkill: true,
     name: 'Write PRD',
     description: 'Generate a structured product requirements document with INVEST user stories, Given/When/Then acceptance criteria, technical requirements, data model, UX flows, and phased rollout plan.',

@@ -54,7 +54,7 @@ export const SCRIPT_FORMATTING_SUBMISSION_MANAGER = createDeclarativeCodeSkill({
     // deliver a script there is nothing but a person who can invoke it.
     { kind: 'user', phrase_examples: ['Format this script for submission', 'Lay this out as a Fountain screenplay', 'Prepare this draft for a platform'] },
   ],
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'scriptwriting.script_submission.sent',
   domainKnowledge: 'Screenplay formatting standards (Master Scene Heading style), script submission platforms, industry formatting guidelines',
   isSkill: true,

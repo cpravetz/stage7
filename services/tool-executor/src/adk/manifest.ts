@@ -2,9 +2,9 @@
  * `assistant.json` parsing (ADK_DEVELOPER_GUIDE.md §1.1).
  *
  * The manifest is the whole of an Assistant's static identity. It carries no
- * approval setting: gating is derived from each Skill's tier (§2.2) and cannot
- * be switched off here, which is why `confirmBeforeSend` is rejected rather
- * than ignored if it ever appears.
+ * approval setting: gating is derived from each Skill's `confirmBeforeSend`
+ * (§2.2) and cannot be switched off here, which is why `confirmBeforeSend` is
+ * rejected rather than ignored if it ever appears.
  */
 
 import type { AssistantManifest } from './types';
@@ -63,7 +63,7 @@ export function parseManifest(raw: unknown, path = MANIFEST_FILENAME): { manifes
       issues.push({
         path: `${path}.${key}`,
         message:
-          'approval and knowledge-delivery behaviour is not configurable here; the gate is derived from each Skill tier and static knowledge is always seeded into the Vector Knowledge Store',
+          'approval and knowledge-delivery behaviour is not configurable here; the gate is derived from each Skill’s confirmBeforeSend and static knowledge is always seeded into the Vector Knowledge Store',
       });
     }
   }

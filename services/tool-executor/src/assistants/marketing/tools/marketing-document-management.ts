@@ -8,7 +8,7 @@ export const MARKETING_DOCUMENT_MANAGEMENT = createExternalActionSkill({
       { kind: 'event', on: 'Document update received for marketing asset', externalEvent: true, eventId: 'marketing.external.document_update.received' },
     ],
     id: 'marketing-document-management',
-    tier: 'represent',
+    confirmBeforeSend: true,
     isSkill: false,
     name: 'Marketing Document Management',
     description: 'Create, store, retrieve, and organize marketing assets and campaign documents in a configurable document system.',

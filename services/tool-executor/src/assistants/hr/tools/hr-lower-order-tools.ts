@@ -18,7 +18,6 @@ const DELIVERABLE_ONLY_SYSTEM_PROMPT = [
 export const HR_RESUME_SCREENER: Tool = {
   id: 'hr-resume-screener',
   domainKnowledge: 'Resume screening and role-fit evaluation: skills matching, experience relevance, gap analysis, and hiring recommendations.',
-  tier: 'advise',
   schemaVersion: 1,
   name: 'HR Resume Screener',
   description: 'Evaluate a resume against job requirements and return a structured fit assessment with score, matched keywords, gaps, summary, and recommendation.',
@@ -84,7 +83,6 @@ export const HR_RESUME_SCREENER: Tool = {
 export const HR_CANDIDATE_ASSESSOR: Tool = {
   id: 'hr-candidate-assessor',
   domainKnowledge: 'Candidate assessment: technical and soft skill evaluation, experience analysis, and overall hiring recommendation.',
-  tier: 'advise',
   schemaVersion: 1,
   name: 'HR Candidate Assessor',
   description: 'Evaluate a candidate against supplied assessment criteria and return structured technical/soft skill matches, experience analysis, and recommendation.',

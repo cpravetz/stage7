@@ -55,10 +55,8 @@ describe('Songwriter Creative — Batch A', () => {
       const skill = skillsByName['Represent Lead Sheet & Demo Asset Dispatcher'];
       expect(skill.id).toBe('songwriting_lead_sheet_demo_dispatcher');
       expect(skill.type).toBe('code');
-      // v9 §2: `aid` means the Skill assembles aids and returns a work product
-      // without writing anywhere. This one dispatches an asset to an external
-      // provider, so it is `represent` and the tier itself is the gate.
-      expect(skill.tier).toBe('represent');
+      // This one dispatches an asset to an external provider, so the author
+      // sets `confirmBeforeSend` and the Skill is gated.
       expect(skill.confirmBeforeSend).toBe(true);
     });
   });

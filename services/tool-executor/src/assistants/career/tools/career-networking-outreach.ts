@@ -42,7 +42,7 @@ const CAREER_NETWORKING_OUTREACH_OUTPUT = {
 const CAREER_NETWORKING_OUTREACH = createDeclarativeCodeSkill({
   id: 'career-networking-outreach',
   domainKnowledge: 'Recruiter and referral outreach: cold outreach, follow-ups, thank-you notes, and referral asks across email and LinkedIn.',
-  tier: 'represent',
+  confirmBeforeSend: true,
   isSkill: false,
   name: 'Networking Outreach',
   description: 'Drafts recruiter outreach messages for cold outreach, follow-ups, thank-you notes, and referral asks across email and LinkedIn.',

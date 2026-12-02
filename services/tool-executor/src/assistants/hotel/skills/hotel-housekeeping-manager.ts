@@ -35,7 +35,7 @@ export const HOUSEKEEPING_MANAGER_SKILL = createDeclarativeCodeSkill({
   persistenceEnvVar: 'ASSISTANT_HOME',
   inputSchema: HOUSEKEEPING_INPUT_SCHEMA,
   outputSchema: HOTEL_EXTERNAL_OUTPUT_SCHEMA,
-  tier: 'represent',
+  confirmBeforeSend: true,
   // Four operations, four outcomes. Declared as the set this Skill is capable of;
   // the run returns `emittedEvents` naming the one it performed, so a create never
   // announces a dispatch.

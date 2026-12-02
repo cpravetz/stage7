@@ -14,25 +14,43 @@
  * - __execute_tool: callback for delegating to other tools
  * - process.env.ARTIFACTS_URL: artifacts service URL (optional)
  * - (process.env.ASSISTANT_HOME || process.env[persistenceEnvVar]) (e.g. ASSISTANT_HOME, STORAGE_DIR): local persistence dir
+ *
+ * `ctx` is built here, once, and that is the point. `src/adk/context.ts` is the
+ * typed description of this object for readers; a second implementation there
+ * was never reachable from a running sandbox, so anything added to it (hydration,
+ * the llm/knowledge/chat/tools ports) had no effect on the code Skills actually
+ * execute. If you change the surface, change it here.
+ *
+ * Context options the factory passes in (all optional; every port degrades to an
+ * honest, user-safe failure rather than throwing a TypeError from inside a skill):
+ *
+ *   persistenceEnvVar  store directory selector
+ *   config             merged configuration
+ *   credentials        decrypted secrets
+ *   schemaVersion      the Skill's declared record version (defaults to 1)
+ *   hydration          { collectionName: adapter[] } adapter chains, gathered by bootstrap.ts
+ *   executionId        this run's id
+ *   loop               { origin, depth, maxDepth } cross-tick event-loop marker
+ *   endpoints          { brainUrl, workerUrl, toolExecutorUrl } for llm/knowledge/chat
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
 
 /** Fallback directory for the inter-skill collection store when no env dir is set. */
-const GLOBAL_STORE_DIR = '/tmp/stage7-store';
+const GLOBAL_STORE_DIR = "/tmp/stage7-store";
 /** Remote skill-store calls are best-effort; never let them stall a skill past this. */
 const REMOTE_TIMEOUT_MS = 2000;
+/** LLM completions are long; the port waits as long as the skill budget allows. */
+const LLM_TIMEOUT_MS = Number(process.env.STAGE7_LLM_TIMEOUT_MS) || 120000;
 
 /**
  * `ASSISTANT_HOME` maps to the shared assistant collection. Used as the Mongo-backed
  * collection name on the artifacts service so each domain gets its own bucket.
  */
 function deriveCollection(persistenceEnvVar) {
-  if (persistenceEnvVar === 'ASSISTANT_HOME' || /^ASSISTANT_HOME/i.test(persistenceEnvVar)) {
-    return 'assistant';
-  }
-  return 'assistant';
+  return "assistant";
 }
 
 /**
@@ -41,7 +59,13 @@ function deriveCollection(persistenceEnvVar) {
  * imported: this file is hand-written CommonJS, loaded by spawned Node processes
  * that cannot resolve a TypeScript module, so it shares no imports with the ADK.
  */
-const STORE_WRITE_LOG = '.stage7-store-writes.json';
+const STORE_WRITE_LOG = ".stage7-store-writes.json";
+/**
+ * Sidecar name for this run's dispatch-chain marker (§8.5). Written once at
+ * context creation, read back by the executor, and attached to every event the
+ * run announces so a cross-tick re-fire can be attributed to its chain.
+ */
+const LOOP_MARKER = ".stage7-loop.json";
 
 /**
  * Every store write this process made, for the executor to turn into events once
@@ -71,29 +95,65 @@ function existedBefore(filePaths) {
  * the write path, which cannot await without making `save` async for ~60 call sites.
  */
 function flushWriteLog() {
-  const dir = process.env.STAGE7_SANDBOX_DIR || '';
+  const dir = process.env.STAGE7_SANDBOX_DIR || "";
   if (!dir) return;
   try {
-    fs.writeFileSync(path.join(dir, STORE_WRITE_LOG), JSON.stringify(writeLog), 'utf8');
+    fs.writeFileSync(
+      path.join(dir, STORE_WRITE_LOG),
+      JSON.stringify(writeLog),
+      "utf8",
+    );
   } catch (e) {
     // Best effort: a missing log costs the run its derived events, never its result.
   }
 }
 
 function recordWrite(key, existed) {
-  writeLog.push({ key: key, operation: existed ? 'updated' : 'created' });
+  writeLog.push({ key: key, operation: existed ? "updated" : "created" });
   // Also flushed per write rather than only on exit: a Skill that calls
   // `process.exit()` from inside a handler skips the `exit` handler, and a run that
   // wrote real data would then be announced as having written none.
   flushWriteLog();
 }
+/**
+ * Record the dispatch chain this run belongs to, for the executor to read back
+ * after the process closes (§8.5).
+ *
+ * Best effort like the write log: losing the marker makes a re-fire look like a
+ * fresh run, which the scheduler then treats conservatively, so a failure here
+ * degrades rather than breaks.
+ */
+function writeLoopMarker(marker) {
+  const dir = process.env.STAGE7_SANDBOX_DIR || "";
+  if (!dir) return;
+  try {
+    fs.writeFileSync(
+      path.join(dir, LOOP_MARKER),
+      JSON.stringify(marker),
+      "utf8",
+    );
+  } catch (e) {
+    // Best effort
+  }
+}
 
-if (typeof process !== 'undefined' && typeof process.on === 'function') {
-  process.on('exit', flushWriteLog);
+if (typeof process !== "undefined" && typeof process.on === "function") {
+  process.on("exit", flushWriteLog);
 }
 
 function artifactsUrl() {
-  return (typeof process !== 'undefined' && process.env && process.env.ARTIFACTS_URL) || '';
+  return (
+    (typeof process !== "undefined" &&
+      process.env &&
+      process.env.ARTIFACTS_URL) ||
+    ""
+  );
+}
+
+function collectionFromKey(key) {
+  // The remote skill-store already distinguishes keys from keys; the collection
+  // segment only matters for the event log, which is derived host-side.
+  return "assistant";
 }
 
 /**
@@ -105,37 +165,347 @@ function artifactsUrl() {
  * event loop alive, so the spawned skill process waits for it to settle instead
  * of exiting mid-write.
  */
-function remoteCall(method, collection, key, body) {
+function remoteCall(method, key, body) {
   const base = artifactsUrl();
   if (!base) return Promise.resolve(null);
-  const url = `${base}/api/skill-store/${encodeURIComponent(collection)}/${encodeURIComponent(key)}`;
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS) : null;
-  return fetch(url, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: controller ? controller.signal : undefined,
-  })
-    .then((res) => (res && res.ok ? res.json().catch(() => null) : null))
-    .catch(() => null)
-    .finally(() => {
-      if (timer) clearTimeout(timer);
+  return skillStoreRequest(method, key, body);
+}
+
+/**
+ * Awaitable remote call, used by the per-document write path where the result
+ * decides whether the write was accepted or reconciled.
+ */
+async function skillStoreRequest(method, key, body) {
+  const base = artifactsUrl();
+  if (!base) return null;
+  const controller =
+    typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS * 3)
+    : null;
+  try {
+    const res = await fetch(
+      `${base}/api/tool-executor/skill-store/${encodeURIComponent(collectionFromKey(key))}/${encodeURIComponent(key)}`,
+      {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller ? controller.signal : undefined,
+      },
+    );
+    if (!res || !res.ok) {
+      return { ok: false, status: res ? res.status : 0, body: null };
+    }
+    const parsed = await res.json().catch(() => null);
+    return { ok: true, status: res.status, body: parsed };
+  } catch (e) {
+    return { ok: false, status: 0, body: null };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Store concurrency (ADK_DEVELOPER_GUIDE.md §4.3)                           */
+/* ------------------------------------------------------------------------- */
+
+/** A stable identity for a record: the id a handler would key it by. */
+function recordId(doc) {
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+  for (const field of ["id", "_id", "key"]) {
+    if (typeof doc[field] === "string" && doc[field]) return doc[field];
+    if (typeof doc[field] === "number") return String(doc[field]);
+  }
+  return null;
+}
+
+/** Content hash of a record's data, so an unchanged record is not rewritten. */
+function recordHash(doc) {
+  const copy = {};
+  for (const k of Object.keys(doc || {})) {
+    if (k === "_rev" || k === "_updatedAt") continue;
+    copy[k] = doc[k];
+  }
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify(copy))
+    .digest("hex")
+    .slice(0, 16);
+}
+
+/**
+ * Raised when a per-record write loses an optimistic-concurrency check.
+ *
+ * Deliberately a distinct error shape rather than a silent last-write-wins: the
+ * handler can `load` the collection again and decide, and §9 routes the failure
+ * to the escalation card where the user sees a conflict instead of silent data
+ * loss. `store.save` does NOT throw this — it reconciles server-side (§4.3).
+ */
+function storeConflict(collection, id, expectedRev, actualRev) {
+  const err = new Error(
+    `Store conflict on "${collection}" record "${id}": expected _rev ${expectedRev}, found ${actualRev === undefined ? "none" : actualRev}. ` +
+      "Reload the collection with ctx.store.load() and re-apply the change.",
+  );
+  err.name = "StoreConflictError";
+  err.code = "STORE_CONFLICT";
+  err.collection = collection;
+  err.recordId = id;
+  err.expectedRev = expectedRev;
+  err.actualRev = actualRev;
+  return err;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Hydration (§5)                                                            */
+/* ------------------------------------------------------------------------- */
+
+/** Reads the stored version of a document; an unstamped document is v1. */
+function readSchemaVersion(doc) {
+  const raw = doc && doc._schemaVersion;
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : 1;
+}
+
+/**
+ * Brings one stored document up to `currentVersion` in memory.
+ *
+ * Never writes back: the transform is lazy, so an older record is upgraded each
+ * time it is read and storage only changes when a Skill saves it. A document at
+ * or above `currentVersion` is returned untouched, so a rolled-back blueprint
+ * cannot corrupt records written by a newer one.
+ */
+function hydrateDocument(doc, adapters, currentVersion) {
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return doc;
+  const from = readSchemaVersion(doc);
+  if (
+    !Array.isArray(adapters) ||
+    adapters.length === 0 ||
+    from >= currentVersion
+  )
+    return doc;
+
+  let current = Object.assign({}, doc);
+  let version = from;
+  for (const adapter of adapters) {
+    if (!adapter || typeof adapter.upgrade !== "function") continue;
+    if (adapter.toVersion <= version) continue;
+    if (adapter.toVersion > currentVersion) break;
+    current = adapter.upgrade(current) || current;
+    version = adapter.toVersion;
+  }
+  current._schemaVersion = version;
+  return current;
+}
+
+function stampForWrite(doc, schemaVersion) {
+  const source =
+    doc && typeof doc === "object" && !Array.isArray(doc)
+      ? doc
+      : { value: doc };
+  const stamped = Object.assign({}, source, {
+    _schemaVersion: schemaVersion,
+    _updatedAt: new Date().toISOString(),
+    _rev:
+      schemaVersion +
+      "-" +
+      recordHash(source) +
+      "-" +
+      crypto.randomUUID().slice(0, 8),
+  });
+  return stamped;
+}
+
+/**
+ * Merge a whole collection into the current one by record id (§4.3).
+ *
+ * `save(key, array)` is the API ~60 handlers were written against, and
+ * "replace the collection" is what it looked like it meant. Under concurrent
+ * user / scheduled / event runs that lost every record another run had added.
+ * The array is therefore a projection of the records the caller owns: records
+ * it names are upserted, records it does not name are left alone, and nothing
+ * is pruned. Deletion is `remove` or `delete`, which is what "these are gone"
+ * looks like when it is said on purpose.
+ */
+function reconcile(collection, incoming, current) {
+  const merged = new Map();
+  for (const doc of current || []) {
+    const id = recordId(doc);
+    if (id) merged.set(id, doc);
+  }
+  const owned = new Set();
+  for (const doc of incoming || []) {
+    const id = recordId(doc);
+    if (!id) {
+      // A record with no identity cannot be reconciled; keep it addressable by a
+      // generated id rather than dropping data the caller asked to persist.
+      const generated = "anon-" + crypto.randomUUID();
+      merged.set(generated, Object.assign({ id: generated }, doc));
+      continue;
+    }
+    const existing = merged.get(id);
+    // A conflict is only possible when the caller saw a `_rev`. Without one it
+    // never read the record, so there is nothing to have been inconsistent with.
+    const expected = doc._rev;
+    if (
+      existing &&
+      expected &&
+      existing._rev &&
+      existing._rev !== expected &&
+      recordHash(existing) !== recordHash(doc)
+    ) {
+      throw storeConflict(collection, id, expected, existing._rev);
+    }
+    merged.set(id, existing ? Object.assign({}, existing, doc) : doc);
+    owned.add(id);
+  }
+  return { records: Array.from(merged.values()), owned: owned };
+}
+
+/* ------------------------------------------------------------------------- */
+/* Ports that need the host (§4.2)                                           */
+/* ------------------------------------------------------------------------- */
+
+function unavailable(capability) {
+  return new Error(capability + " is not available in this runtime");
+}
+
+function endpointFrom(config, key, envVar, fallback) {
+  const configured =
+    config && typeof config[key] === "string" && config[key].trim()
+      ? config[key].trim()
+      : "";
+  if (configured) return configured;
+  const fromEnv =
+    process.env && process.env[envVar]
+      ? String(process.env[envVar]).trim()
+      : "";
+  return fromEnv || fallback;
+}
+
+async function postJson(url, body, timeoutMs) {
+  const controller =
+    typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller ? controller.signal : undefined,
     });
+    const text = await res.text().catch(() => "");
+    if (!res.ok) {
+      const detail = text ? text.slice(0, 300) : "";
+      throw new Error(
+        `Request to ${url} failed (HTTP ${res.status})${detail ? ": " + detail : ""}`,
+      );
+    }
+    return text ? JSON.parse(text) : null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Pulls the first JSON object out of an LLM reply that may be fenced or chatty. */
+function extractJson(text) {
+  if (typeof text !== "string") return null;
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1] : text;
+  try {
+    return JSON.parse(candidate);
+  } catch (e) {
+    // fall through to brace scanning
+  }
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(candidate.slice(start, end + 1));
+  } catch (e) {
+    return null;
+  }
+}
+
+/** A minimal JSON-Schema check so `generateStructured` can refuse a bad reply. */
+function schemaViolations(value, schema, at) {
+  const where = at || "$";
+  if (!schema || typeof schema !== "object") return [];
+  const issues = [];
+  if (schema.type === "object") {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      return [`${where}: expected object`];
+    for (const key of schema.required || []) {
+      if (!(key in value)) issues.push(`${where}.${key}: required`);
+    }
+    const props = schema.properties || {};
+    for (const key of Object.keys(props)) {
+      if (value[key] === undefined) continue;
+      issues.push.apply(
+        issues,
+        schemaViolations(value[key], props[key], `${where}.${key}`),
+      );
+    }
+  } else if (schema.type === "array") {
+    if (!Array.isArray(value)) return [`${where}: expected array`];
+    if (schema.items) {
+      value.forEach(function (item, index) {
+        issues.push.apply(
+          issues,
+          schemaViolations(item, schema.items, `${where}[${index}]`),
+        );
+      });
+    }
+  } else if (schema.type === "string") {
+    if (typeof value !== "string") issues.push(`${where}: expected string`);
+    else if (Array.isArray(schema.enum) && schema.enum.indexOf(value) < 0)
+      issues.push(`${where}: expected one of ${schema.enum.join(", ")}`);
+  } else if (schema.type === "number" || schema.type === "integer") {
+    if (typeof value !== "number" || !Number.isFinite(value))
+      issues.push(`${where}: expected number`);
+    else if (schema.type === "integer" && !Number.isInteger(value))
+      issues.push(`${where}: expected integer`);
+  } else if (schema.type === "boolean") {
+    if (typeof value !== "boolean") issues.push(`${where}: expected boolean`);
+  }
+  return issues;
+}
+
+function systemPromptFor(schema) {
+  return (
+    "Reply with a single JSON object and nothing else. It must conform to this JSON Schema:\n" +
+    JSON.stringify(schema) +
+    "\nDo not wrap the JSON in prose or markdown fences."
+  );
 }
 
 function createRuntimeContext(opts) {
   const options = opts || {};
-  const input = typeof __tool_input !== 'undefined' ? __tool_input : {};
+  const input = typeof __tool_input !== "undefined" ? __tool_input : {};
   // Prefer the values the caller passes in. The globals are only a fallback for
   // direct in-module use: this file is pulled in with require(), so it has a
   // scope of its own and cannot see the calling script's variables. Reading them
   // here always yielded an empty config, so every Skill silently ran with no
   // settings and no credentials.
-  const config = options.config
-    || (typeof __skill_config !== 'undefined' && __skill_config ? __skill_config : {});
-  const credentials = options.credentials
-    || (typeof __skill_credentials !== 'undefined' && __skill_credentials ? __skill_credentials : {});
+  const config =
+    options.config ||
+    (typeof __skill_config !== "undefined" && __skill_config
+      ? __skill_config
+      : {});
+  const credentials =
+    options.credentials ||
+    (typeof __skill_credentials !== "undefined" && __skill_credentials
+      ? __skill_credentials
+      : {});
+
+  const schemaVersion =
+    typeof options.schemaVersion === "number" && options.schemaVersion >= 1
+      ? options.schemaVersion
+      : 1;
+  const hydration =
+    options.hydration && typeof options.hydration === "object"
+      ? options.hydration
+      : {};
 
   /**
    * Resolve one declared credential, or undefined when it is not configured.
@@ -143,21 +513,30 @@ function createRuntimeContext(opts) {
    */
   function getCredential(logicalKey) {
     const value = credentials[logicalKey];
-    return typeof value === 'string' && value.length > 0 ? value : undefined;
+    return typeof value === "string" && value.length > 0 ? value : undefined;
   }
 
-  const persistenceEnvVar = options.persistenceEnvVar || 'ASSISTANT_HOME';
-  const baseDir = (typeof process !== 'undefined' && process.env && (process.env.ASSISTANT_HOME || (process.env.ASSISTANT_HOME || process.env[persistenceEnvVar]))) || '/tmp/stage7';
-  const collection = deriveCollection(process.env.ASSISTANT_HOME ? 'ASSISTANT_HOME' : persistenceEnvVar);
+  const persistenceEnvVar = options.persistenceEnvVar || "ASSISTANT_HOME";
+  const baseDir =
+    (typeof process !== "undefined" &&
+      process.env &&
+      (process.env.ASSISTANT_HOME || process.env[persistenceEnvVar])) ||
+    "/tmp/stage7";
+  const collection = deriveCollection(
+    process.env.ASSISTANT_HOME ? "ASSISTANT_HOME" : persistenceEnvVar,
+  );
 
   function readLocal(key, defaultValue) {
     const fallback = defaultValue === undefined ? [] : defaultValue;
     // Check the domain dir first, then the shared collection store, so a value
     // another skill wrote globally is still visible when this domain dir is cold.
-    for (const filePath of [path.join(baseDir, `${key}.json`), path.join(GLOBAL_STORE_DIR, `${key}.json`)]) {
+    for (const filePath of [
+      path.join(baseDir, `${key}.json`),
+      path.join(GLOBAL_STORE_DIR, `${key}.json`),
+    ]) {
       try {
         if (fs.existsSync(filePath)) {
-          return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+          return JSON.parse(fs.readFileSync(filePath, "utf8"));
         }
       } catch (e) {
         // Fall through to the next candidate / the default
@@ -174,16 +553,82 @@ function createRuntimeContext(opts) {
       // save was swallowed by the catch below.
       const filePath = path.join(baseDir, `${key}.json`);
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+      fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
     } catch (e) {
       // Best effort save
     }
     // Also sync to the global persistent collection store for inter-skill access.
     try {
       fs.mkdirSync(GLOBAL_STORE_DIR, { recursive: true });
-      fs.writeFileSync(path.join(GLOBAL_STORE_DIR, `${key}.json`), JSON.stringify(data, null, 2), 'utf8');
+      fs.writeFileSync(
+        path.join(GLOBAL_STORE_DIR, `${key}.json`),
+        JSON.stringify(data, null, 2),
+        "utf8",
+      );
     } catch (e) {
       // Best effort sync
+    }
+  }
+
+  /** Run a collection through its registered adapter chain (§5). */
+  function hydrate(collectionName, docs) {
+    const adapters = Array.isArray(hydration[collectionName])
+      ? hydration[collectionName]
+      : [];
+    if (adapters.length === 0 || !Array.isArray(docs)) return docs;
+    return docs.map(function (doc) {
+      return hydrateDocument(doc, adapters, schemaVersion);
+    });
+  }
+
+  /**
+   * Read the current remote array for a key, or null when artifacts is absent or
+   * unreachable. `loadAsync` uses this too, so a per-document write and a full
+   * read always reconcile against the same copy.
+   */
+  async function readRemote(key) {
+    const res = await skillStoreRequest("GET", key);
+    if (!res || !res.ok || !res.body) return null;
+    const body = res.body;
+    let data = body.data !== undefined ? body.data : body;
+    // The skill-store wraps the payload: { key, collection, data: <payload> }.
+    if (
+      data &&
+      typeof data === "object" &&
+      !Array.isArray(data) &&
+      data.data !== undefined &&
+      data.collection
+    ) {
+      data = data.data;
+    }
+    return data === undefined ? null : data;
+  }
+
+  function readCurrent(key, defaultValue) {
+    return readLocal(key, defaultValue);
+  }
+
+  /** Records that differ from the current copy, for a per-document `_rev` check. */
+  function conflictCheck(collectionName, incoming, current) {
+    const byId = new Map();
+    for (const doc of current || []) {
+      const id = recordId(doc);
+      if (id) byId.set(id, doc);
+    }
+    for (const doc of incoming || []) {
+      const id = recordId(doc);
+      if (!id) continue;
+      const expected = doc._rev;
+      const existing = byId.get(id);
+      if (
+        expected &&
+        existing &&
+        existing._rev &&
+        existing._rev !== expected &&
+        recordHash(existing) !== recordHash(doc)
+      ) {
+        throw storeConflict(collectionName, id, expected, existing._rev);
+      }
     }
   }
 
@@ -194,66 +639,196 @@ function createRuntimeContext(opts) {
     },
     /**
      * Synchronous read from the local file, falling back to the global
-     * collection store. Stays synchronous on purpose: ~40 skill handlers call
-     * `ctx.store.load(...)` and use the return value directly, so returning a
-     * Promise here would hand every one of them a Promise to iterate. Use
-     * `loadAsync` when the caller can await and wants the Mongo copy first.
+     * collection store, hydrated through the collection's adapters. Stays
+     * synchronous on purpose: ~40 skill handlers call `ctx.store.load(...)` and
+     * use the return value directly, so returning a Promise here would hand
+     * every one of them a Promise to iterate. Use `loadAsync` when the caller
+     * can await and wants the Mongo copy first.
      */
     load(key, defaultValue) {
-      return readLocal(key, defaultValue);
+      return hydrate(key, readLocal(key, defaultValue));
     },
     /**
      * Remote-first read: prefers the Mongo-backed artifacts copy and falls back
      * to the local file when artifacts is unset, unreachable, or missing the key.
      */
     async loadAsync(key, defaultValue) {
-      const remote = await remoteCall('GET', collection, key);
-      if (remote && typeof remote === 'object' && remote.data !== undefined) {
+      const remote = await readRemote(key);
+      if (remote !== null) {
         // Refresh the local mirror so later synchronous loads stay consistent.
-        writeLocal(key, remote.data);
-        return remote.data;
+        writeLocal(key, remote);
+        return hydrate(key, remote);
       }
-      return readLocal(key, defaultValue);
+      return hydrate(key, readLocal(key, defaultValue));
     },
+    /**
+     * Persists a collection. Reconciles against the current remote copy by record
+     * id (§4.3) instead of replacing it, so a concurrent run's records survive.
+     * Throws `StoreConflictError` when a record the caller read by `_rev` has
+     * changed underneath it.
+     */
     save(key, data) {
-      recordWrite(key, existedBefore([path.join(baseDir, key + '.json'), path.join(GLOBAL_STORE_DIR, key + '.json')]));
-      writeLocal(key, data);
+      const current = readCurrent(key, []);
+      const merged = reconcile(key, data, current);
+      // Only stamp records this run touched; a record it merely carried along
+      // keeps the version a previous run wrote.
+      const stamped = merged.records.map(function (doc) {
+        const id = recordId(doc);
+        const touched =
+          !id ||
+          merged.owned.has(id) ||
+          !current.some(function (c) {
+            return recordId(c) === id;
+          });
+        return touched ? stampForWrite(doc, schemaVersion) : doc;
+      });
+      recordWrite(
+        key,
+        existedBefore([
+          path.join(baseDir, key + ".json"),
+          path.join(GLOBAL_STORE_DIR, key + ".json"),
+        ]),
+      );
+      writeLocal(key, stamped);
       // Mirror to Mongo. Intentionally not awaited: `save` is sync by contract.
-      void remoteCall('POST', collection, key, {
-        data,
+      void remoteCall("POST", key, {
+        data: stamped,
         persistedAt: new Date().toISOString(),
         source: `skill:${key}`,
+        reconcile: true,
       });
+      return undefined;
+    },
+    /**
+     * Create one record. Fails when the id is already present.
+     * Synchronous like `load`; the remote mirror is best-effort.
+     */
+    put(key, doc) {
+      const id = recordId(doc);
+      if (!id)
+        throw new Error(
+          `ctx.store.put("${key}", doc) requires a record with an "id", "_id" or "key" field`,
+        );
+      const current = readCurrent(key, []);
+      if (
+        current.some(function (c) {
+          return recordId(c) === id;
+        })
+      ) {
+        throw storeConflict(
+          key,
+          id,
+          undefined,
+          (
+            current.find(function (c) {
+              return recordId(c) === id;
+            }) || {}
+          )._rev,
+        );
+      }
+      const stamped = stampForWrite(doc, schemaVersion);
+      const next = current.concat([stamped]);
+      recordWrite(key, false);
+      writeLocal(key, next);
+      void remoteCall("POST", key, {
+        data: next,
+        persistedAt: new Date().toISOString(),
+        source: `skill:${key}`,
+        reconcile: true,
+      });
+      return stamped;
+    },
+    /**
+     * Update one record in place by id. When the caller passes a doc carrying
+     * the `_rev` it read, the update fails rather than overwriting a concurrent
+     * change.
+     */
+    update(key, doc) {
+      const id = recordId(doc);
+      if (!id)
+        throw new Error(
+          `ctx.store.update("${key}", doc) requires a record with an "id", "_id" or "key" field`,
+        );
+      const current = readCurrent(key, []);
+      const index = current.findIndex(function (c) {
+        return recordId(c) === id;
+      });
+      if (index < 0) throw storeConflict(key, id, doc._rev, undefined);
+      conflictCheck(key, [doc], [current[index]]);
+      const stamped = stampForWrite(
+        Object.assign({}, current[index], doc),
+        schemaVersion,
+      );
+      const next = current.slice();
+      next[index] = stamped;
+      recordWrite(key, true);
+      writeLocal(key, next);
+      void remoteCall("POST", key, {
+        data: next,
+        persistedAt: new Date().toISOString(),
+        source: `skill:${key}`,
+        reconcile: true,
+      });
+      return stamped;
+    },
+    /** Remove one record by id. Returns whether it was there. */
+    remove(key, id) {
+      const current = readCurrent(key, []);
+      const next = current.filter(function (c) {
+        return recordId(c) !== id;
+      });
+      const removed = next.length !== current.length;
+      if (removed) {
+        writeLog.push({ key: key, operation: "deleted" });
+        flushWriteLog();
+        writeLocal(key, next);
+        void remoteCall("POST", key, {
+          data: next,
+          persistedAt: new Date().toISOString(),
+          source: `skill:${key}`,
+          reconcile: true,
+        });
+      }
+      return removed;
     },
     /** Remove both the local files and the remote Mongo copy. Best effort. */
     delete(key) {
-      writeLog.push({ key: key, operation: 'deleted' });
+      writeLog.push({ key: key, operation: "deleted" });
       flushWriteLog();
-      for (const filePath of [path.join(baseDir, `${key}.json`), path.join(GLOBAL_STORE_DIR, `${key}.json`)]) {
+      for (const filePath of [
+        path.join(baseDir, `${key}.json`),
+        path.join(GLOBAL_STORE_DIR, `${key}.json`),
+      ]) {
         try {
           if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
         } catch (e) {
           // Best effort delete
         }
       }
-      void remoteCall('DELETE', collection, key);
+      void remoteCall("DELETE", key);
     },
     /** Remote copy only - does not touch local files. */
     async list() {
       const base = artifactsUrl();
       if (!base) return [];
       try {
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS) : null;
-        const res = await fetch(`${base}/api/skill-store/${encodeURIComponent(collection)}`, {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller ? controller.signal : undefined,
-        });
+        const controller =
+          typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = controller
+          ? setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS)
+          : null;
+        const res = await fetch(
+          `${base}/api/tool-executor/skill-store/${encodeURIComponent(collection)}`,
+          {
+            method: "GET",
+            headers: { "Content-Type": "application/json" },
+            signal: controller ? controller.signal : undefined,
+          },
+        );
         if (timer) clearTimeout(timer);
         if (!res.ok) return [];
         const body = await res.json();
-        return (body && Array.isArray(body.keys)) ? body.keys : [];
+        return body && Array.isArray(body.keys) ? body.keys : [];
       } catch (e) {
         return [];
       }
@@ -266,11 +841,15 @@ function createRuntimeContext(opts) {
       const output = {
         success: true,
         ...(res.data !== undefined ? { data: res.data } : {}),
-        status: res.status || 'ok',
+        status: res.status || "ok",
         present: res.present || [],
         ...res,
       };
-      if (output.error === null || output.error === undefined || output.error === '') {
+      if (
+        output.error === null ||
+        output.error === undefined ||
+        output.error === ""
+      ) {
         delete output.error;
       }
       console.log(JSON.stringify(output));
@@ -278,17 +857,20 @@ function createRuntimeContext(opts) {
     },
     failure(error, result) {
       const res = result || {};
-      const message = typeof error === 'string' ? error : (error && error.message) || String(error);
+      const message =
+        typeof error === "string"
+          ? error
+          : (error && error.message) || String(error);
       const output = {
         success: false,
         data: res.data || null,
-        status: res.status || 'failed',
+        status: res.status || "failed",
         error: message,
         present: res.present || [
           {
-            id: 'error-summary',
-            title: 'Error',
-            kind: 'text',
+            id: "error-summary",
+            title: "Error",
+            kind: "text",
             body: message,
           },
         ],
@@ -298,18 +880,21 @@ function createRuntimeContext(opts) {
       return output;
     },
     notConnected(reason, details) {
-      const why = reason === undefined ? 'Required endpoint or configuration is missing' : reason;
-      const extra = details === undefined ? '' : details;
+      const why =
+        reason === undefined
+          ? "Required endpoint or configuration is missing"
+          : reason;
+      const extra = details === undefined ? "" : details;
       const output = {
         success: false,
-        status: 'not-connected',
+        status: "not-connected",
         data: null,
         error: `Not connected: ${why}`,
         present: [
           {
-            id: 'not-connected',
-            title: 'Connection required',
-            kind: 'text',
+            id: "not-connected",
+            title: "Connection required",
+            kind: "text",
             body: extra ? `${why}\n${extra}` : why,
           },
         ],
@@ -319,8 +904,15 @@ function createRuntimeContext(opts) {
     },
   };
 
+  /**
+   * The one delegation path: invokes another registered Skill or Tool THROUGH the
+   * harness, so retry, self-correction, schema stamping and the nesting-depth
+   * guard all apply. `ctx.delegate` and `ctx.tools.call` are the same function;
+   * the two names exist because §4.1 shipped `delegate` and §4.2 proposed
+   * `tools.call`, and having them behave differently would be the bug.
+   */
   const delegate = async (toolId, toolInput) => {
-    if (typeof __execute_tool === 'function') {
+    if (typeof __execute_tool === "function") {
       return await __execute_tool(toolId, toolInput);
     }
     // Module scope: the runtime cannot see the wrapper script's __execute_tool.
@@ -329,28 +921,217 @@ function createRuntimeContext(opts) {
     const bridgeUrl = globalThis.__STAGE7_BRIDGE_URL;
     if (bridgeUrl) {
       const res = await fetch(bridgeUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ toolId: toolId, input: toolInput }),
       });
-      if (!res.ok) throw new Error('Tool execution failed: ' + await res.text());
+      if (!res.ok)
+        throw new Error("Tool execution failed: " + (await res.text()));
       return await res.json();
     }
-    throw new Error(`Tool execution environment does not support delegation to ${toolId}`);
+    throw new Error(
+      `Tool execution environment does not support delegation to ${toolId}`,
+    );
   };
 
   const render = {
     text(id, title, bodyOrLines) {
-      const body = Array.isArray(bodyOrLines) ? bodyOrLines.join('\n') : String(bodyOrLines);
-      return { id, title, kind: 'text', body };
+      const body = Array.isArray(bodyOrLines)
+        ? bodyOrLines.join("\n")
+        : String(bodyOrLines);
+      return { id, title, kind: "text", body };
     },
     markdown(id, title, bodyOrLines) {
-      const body = Array.isArray(bodyOrLines) ? bodyOrLines.join('\n') : String(bodyOrLines);
-      return { id, title, kind: 'markdown', body };
+      const body = Array.isArray(bodyOrLines)
+        ? bodyOrLines.join("\n")
+        : String(bodyOrLines);
+      return { id, title, kind: "markdown", body };
     },
     list(id, title, items) {
-      const body = items.map((i) => `- ${i}`).join('\n');
-      return { id, title, kind: 'text', body };
+      const body = (items || []).map((i) => `- ${i}`).join("\n");
+      return { id, title, kind: "text", body };
+    },
+  };
+
+  // Endpoints come from run options first, then the merged config, then the
+  // container network defaults. An operator points them at a different host in
+  // Skill configuration; the defaults are what docker-compose already provides.
+  const endpoints = options.endpoints || {};
+  const brainUrl = (
+    endpoints.brainUrl ||
+    endpointFrom(config, "brainEndpoint", "BRAIN_URL", "http://brain:3100")
+  ).replace(/\/+$/, "");
+  const workerUrl = (
+    endpoints.workerUrl ||
+    endpointFrom(
+      config,
+      "workerEndpoint",
+      "WORKER_POOL_URL",
+      "http://worker-pool:3200",
+    )
+  ).replace(/\/+$/, "");
+  const toolExecutorUrl = (
+    endpoints.toolExecutorUrl ||
+    endpointFrom(
+      config,
+      "toolExecutorEndpoint",
+      "TOOL_EXECUTOR_URL",
+      "http://tool-executor:3500",
+    )
+  ).replace(/\/+$/, "");
+  const assistantId =
+    typeof options.assistantId === "string" ? options.assistantId : "";
+  const tenantId = typeof options.tenantId === "string" ? options.tenantId : "";
+
+  /* --- Event-loop marker (§8.5) ------------------------------------------- */
+  //
+  // A Skill subscribed to an event its own run announces re-fires itself. The
+  // in-process guard catches that within one dispatch chain; it cannot see a
+  // re-fire that arrives on a later tick, from the scheduler or a durable event
+  // stream. Every event therefore carries the dispatch chain it belongs to, and
+  // the value the sandbox hands back on a write is what lets the executor
+  // continue that chain across processes.
+  //
+  // Declared before `chat` because `chat.notify` names the origin, and written
+  // to the sidecar now so the executor still has the marker when a handler exits
+  // the process early.
+  const loop =
+    options.loop && typeof options.loop === "object"
+      ? {
+          origin:
+            typeof options.loop.origin === "string" && options.loop.origin
+              ? options.loop.origin
+              : options.executionId || "",
+          depth: Number.isFinite(options.loop.depth) ? options.loop.depth : 0,
+          maxDepth: Number.isFinite(options.loop.maxDepth)
+            ? options.loop.maxDepth
+            : 3,
+        }
+      : { origin: options.executionId || "", depth: 0, maxDepth: 3 };
+  writeLoopMarker(loop);
+
+  /* --- ctx.llm (§4.2) ------------------------------------------------------ */
+  const llm = {
+    /**
+     * Routes a completion through the stage7 LLM interface (Brain) and holds the
+     * reply to `outputSchema`. A reply that does not conform is thrown, not
+     * returned, so the harness self-correction protocol (§9) sees a real
+     * validation failure instead of a half-typed object the handler has to
+     * guess about.
+     */
+    async generateStructured(prompt, outputSchema) {
+      if (typeof prompt !== "string" || !prompt.trim())
+        throw new Error("ctx.llm.generateStructured requires a prompt");
+      const payload = await postJson(
+        `${brainUrl}/api/brain/complete`,
+        {
+          prompt,
+          systemPrompt: systemPromptFor(outputSchema),
+          options: { temperature: 0.2, outputFormat: "json" },
+          assistantId: assistantId || undefined,
+          tenantId: tenantId || undefined,
+        },
+        LLM_TIMEOUT_MS,
+      );
+      const raw =
+        payload && (payload.content || payload.summary || payload.text);
+      const parsed =
+        typeof raw === "object" && raw !== null
+          ? raw
+          : extractJson(String(raw || ""));
+      if (parsed === null) {
+        throw new Error(
+          "ctx.llm.generateStructured: the model reply contained no JSON object",
+        );
+      }
+      const issues = schemaViolations(parsed, outputSchema);
+      if (issues.length > 0) {
+        throw new Error(
+          `ctx.llm.generateStructured: reply did not match the requested schema — ${issues.slice(0, 5).join("; ")}`,
+        );
+      }
+      return parsed;
+    },
+  };
+
+  /* --- ctx.knowledge (§4.2) ------------------------------------------------ */
+  const knowledge = {
+    async query(text, queryOpts) {
+      if (typeof text !== "string" || !text.trim()) return [];
+      const topK =
+        queryOpts && Number.isFinite(queryOpts.topK) && queryOpts.topK > 0
+          ? Math.floor(queryOpts.topK)
+          : 5;
+      const url =
+        `${workerUrl}/api/workers/knowledge/search?q=${encodeURIComponent(text)}&topK=${topK}` +
+        (assistantId ? `&assistantId=${encodeURIComponent(assistantId)}` : "");
+      try {
+        const controller =
+          typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = controller
+          ? setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS * 3)
+          : null;
+        const res = await fetch(url, {
+          headers: tenantId ? { "x-stage7-tenant-id": tenantId } : {},
+          signal: controller ? controller.signal : undefined,
+        });
+        if (timer) clearTimeout(timer);
+        if (!res.ok) return [];
+        const body = await res.json();
+        const results = body && Array.isArray(body.results) ? body.results : [];
+        return results
+          .filter(function (r) {
+            return r && typeof r.text === "string";
+          })
+          .map(function (r) {
+            return {
+              text: r.text,
+              source: typeof r.source === "string" ? r.source : "",
+            };
+          });
+      } catch (e) {
+        // Retrieval is enrichment, not a precondition: an unreachable store gives
+        // the handler no guidance, which is a truthful empty answer.
+        return [];
+      }
+    },
+  };
+
+  /* --- ctx.chat (§4.2) ----------------------------------------------------- */
+  //
+  // `notify` reaches the Assistant Chat Window; `ask` does not, and cannot.
+  // A clarifying question needs a human answer, and a sandboxed run has no turn
+  // to hand one back through — the executor answers synchronously. So `ask`
+  // fails loudly with the user-safe reason §4.2 requires rather than hanging the
+  // run on a reply that never arrives. Skills that need input validation return
+  // `{ success: false, error }` and let §9 escalate.
+  const chat = {
+    async ask(question) {
+      const err = unavailable("ctx.chat.ask");
+      err.message =
+        "ctx.chat.ask cannot pause a run for a reply: the Assistant Chat Window cannot answer mid-execution. " +
+        `Return { success: false, error } naming the missing input instead. (question was: ${String(question).slice(0, 120)})`;
+      throw err;
+    },
+    async notify(message) {
+      const body = typeof message === "string" ? message.trim() : "";
+      if (!body) return;
+      try {
+        await postJson(
+          `${toolExecutorUrl}/api/tool-executor/chat/notifications`,
+          {
+            message: body,
+            assistantId: assistantId || undefined,
+            executionId: options.executionId,
+            tenantId: tenantId || undefined,
+            origin: loop.origin,
+          },
+          5000,
+        );
+      } catch (e) {
+        // A notification is advisory. Losing one must never fail the work it
+        // was reporting on, so the run continues and the run result stands.
+      }
     },
   };
 
@@ -359,14 +1140,27 @@ function createRuntimeContext(opts) {
     config,
     credentials,
     getCredential,
+    assistantId,
+    executionId: options.executionId,
     store,
     emit,
     delegate,
+    tools: { call: delegate },
+    llm,
+    knowledge,
+    chat,
     render,
+    loop: { origin: loop.origin, depth: loop.depth, maxDepth: loop.maxDepth },
   };
 }
 
 module.exports = {
   context: createRuntimeContext,
   createRuntimeContext,
+  // Exposed for the harness tests and for the executor's hydration parity check;
+  // the sandbox itself only ever calls `context`.
+  hydrateDocument,
+  stampForWrite,
+  recordId,
+  reconcile,
 };

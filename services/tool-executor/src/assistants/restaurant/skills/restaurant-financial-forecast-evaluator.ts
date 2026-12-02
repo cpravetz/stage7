@@ -44,7 +44,6 @@ export const RESTAURANT_FINANCIAL_FORECAST_EVALUATOR = createDeclarativeCodeSkil
     { kind: 'schedule', cadence: 'Periodic financial forecast review from the configured data source' },
   ],
   isSkill: true,
-  tier: 'advise',
   domainKnowledge: 'Restaurant P&L accounting, variance analysis, demand forecasting, menu engineering economics, and inventory reorder logic',
   manifest: {
     configSchema: FINANCIAL_FORECAST_CONFIG

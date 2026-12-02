@@ -63,7 +63,7 @@ const evolveSchema = z.object({
     .array(
       z.object({
         id: z.string().min(1),
-        tier: z.enum(['advise', 'aid', 'represent']).optional(),
+        confirmBeforeSend: z.boolean().optional(),
         manifest: z.record(z.string(), z.any()).optional(),
       }),
     )

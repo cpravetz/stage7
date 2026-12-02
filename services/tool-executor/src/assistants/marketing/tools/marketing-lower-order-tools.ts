@@ -19,7 +19,6 @@ export const MARKETING_CAMPAIGN_PLANNER: Tool = {
   id: 'marketing-campaign-planner',
   domainKnowledge:
     'Marketing campaign planning, channel strategy, budget allocation, timeline phasing, KPI definition, audience targeting, and messaging',
-  tier: 'advise',
   schemaVersion: 1,
   name: 'Marketing Campaign Planner',
   description:

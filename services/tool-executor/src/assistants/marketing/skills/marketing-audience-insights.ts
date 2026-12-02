@@ -8,7 +8,6 @@ export const MARKETING_AUDIENCE_INSIGHTS = createExternalActionSkill({
       { kind: 'schedule', cadence: 'Ongoing audience segment monitoring' },
     ],
     id: 'marketing-audience-insights',
-    tier: 'aid',
     manifest: { actionLabel: 'Review audience insights' },
     isSkill: true,
     name: 'Marketing Audience Insights',

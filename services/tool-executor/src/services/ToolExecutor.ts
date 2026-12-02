@@ -11,10 +11,14 @@ import { SpendLimitReachedError } from '../utils/errors';
 import { credentialProvider } from '../services/CredentialProvider';
 import { MCPClient, MCPHTTPClient, MCPServerConfig, substituteMcpCredentials } from '../services/MCPClient';
 import { randomUUID } from 'node:crypto';
+import type { SandboxRuntimeOptions } from '../executors/CodeExecutor';
 import { allWorkflows } from '../data/skills';
 import type { AssistantWorkflow } from '../adk/workflow-common';
 import { AssistantWorkspaceManager } from './AssistantWorkspaceManager';
-import type { StoreWrite } from '../adk/events';
+import type { StoreWrite, EventOrigin } from '../adk/events';
+import { MAX_EVENT_LOOP_DEPTH } from '../adk/events';
+import { createPendingApproval } from '../adk/approvals';
+import { pendingApprovalStore as defaultPendingApprovalStore, type PendingApprovalStore } from './PendingApprovalStore';
 import { createInMemoryEventLog, type EventLog } from './EventLog';
 import { createExecutionRecordStore, type ExecutionRecordStore } from './ExecutionRecordStore';
 import { ToolConfigResolver, redactSecrets } from './ToolConfig';
@@ -127,16 +131,24 @@ export class ToolExecutor {
   private readonly dispatcher: ToolDispatcher;
   private readonly events: ToolEventDispatcher;
   private readonly executionRecordStore: ExecutionRecordStore;
+  /**
+   * Queue of approvals a gated run left behind (§7.3). Injected so a test — or an
+   * operator who runs without persistence — can swap it, and so the approve/
+   * reject path resolves the same records the gated runs wrote.
+   */
+  readonly pendingApprovals: PendingApprovalStore;
 
   constructor(
     toolRegistry?: Map<string, Tool>,
     workspaceManager?: AssistantWorkspaceManager,
     eventLog: EventLog = createInMemoryEventLog(),
     executionRecordStore: ExecutionRecordStore = createExecutionRecordStore(),
+    pendingApprovals: PendingApprovalStore = defaultPendingApprovalStore,
   ) {
     this.toolRegistry = toolRegistry || null;
     this.workspaceManager = workspaceManager || null;
     this.executionRecordStore = executionRecordStore;
+    this.pendingApprovals = pendingApprovals;
     // Collaborators share the registry / MCP map / override map by reference, so
     // tools registered after construction stay visible to all of them.
     const nestedExecutor = this.nestedExecutorCallback();
@@ -149,8 +161,115 @@ export class ToolExecutor {
     return this.events.findDownstreamEventTriggers(eventId, emitterId);
   }
 
-  dispatchEventTrigger(tool: Tool, upstreamData: unknown, workspaceId?: string): Promise<void> {
-    return this.events.dispatchEventTrigger(tool, upstreamData, workspaceId);
+  dispatchEventTrigger(tool: Tool, upstreamData: unknown, workspaceId?: string, loop?: EventOrigin): Promise<void> {
+    return this.events.dispatchEventTrigger(tool, upstreamData, workspaceId, loop);
+  }
+
+  /**
+   * The dispatch chain this execution belongs to (§8.5).
+   *
+   * Read off the context every dispatch path already threads through, so a
+   * re-fire that arrives on a later tick carries the depth of the chain that
+   * caused it. Absent for a run nothing triggered — a button press or a plain
+   * schedule — which starts a chain of its own at depth 0.
+   */
+  private loopOf(opts?: { context?: Record<string, unknown>; executionId?: string }): EventOrigin | undefined {
+    const raw = opts?.context?.__stage7Loop as Record<string, unknown> | undefined;
+    if (!raw || typeof raw !== 'object') return undefined;
+    const origin = typeof raw.origin === 'string' && raw.origin ? raw.origin : opts?.executionId;
+    const depth = Number.isFinite(raw.depth) ? Number(raw.depth) : 0;
+    return origin ? { origin, depth } : undefined;
+  }
+
+  /**
+   * The `__stage7Loop` marker is a transport for the dispatcher, not an input.
+   * A handler that echoed `input` back into a public payload would otherwise
+   * publish internal dispatch bookkeeping, so it is stripped before the Skill
+   * sees its input. Read it from `opts.context` instead.
+   */
+  private stripLoopMarker(input: Record<string, unknown>, opts?: { context?: Record<string, unknown> }): Record<string, unknown> {
+    if (!('__stage7Loop' in input)) return input;
+    const { __stage7Loop: _loop, ...rest } = input;
+    return rest;
+  }
+
+  /**
+   * Persist a pending approval for a gated run (§7.3).
+   *
+   * The workspace history entry above records *that* the run stopped; this record
+   * is what makes the stop actionable. It carries the resolved input and merged
+   * config so the approve path resumes exactly the run the user was shown, the
+   * execution id so a re-fired trigger reuses this record instead of stacking a
+   * second card, and hashes of both so an approval against a changed
+   * configuration is refused rather than silently executed.
+   *
+   * Best effort by design: a run that cannot queue its approval still throws
+   * `ConfirmationRequiredError`, and the caller still sees the confirmation card
+   * on the workspace. Losing the queue entry degrades the UX; it does not open a
+   * gate.
+   */
+  private async enqueueApproval(
+    tool: Tool,
+    input: Record<string, unknown>,
+    executionId: string,
+    opts?: { workspaceId?: string; assistantId?: string; context?: Record<string, unknown> },
+  ): Promise<void> {
+    try {
+      const config = this.config.resolveSkillConfig(tool, input);
+      const trigger = (opts?.context || {}) as Record<string, unknown>;
+      const triggerKind = typeof trigger.triggeredBy === 'string'
+        ? (trigger.triggeredBy as 'user' | 'schedule' | 'event')
+        : 'user';
+      const approval = createPendingApproval({
+        executionId,
+        toolId: tool.id,
+        toolName: tool.name,
+        assistantId: opts?.assistantId || this.normalizeAssistantId(tool.id),
+        ...(opts?.workspaceId ? { workspaceId: opts.workspaceId } : {}),
+        triggerKind,
+        ...(typeof trigger.triggerKey === 'string' ? { triggerKey: trigger.triggerKey } : {}),
+        input,
+        config,
+        ...(typeof trigger.approvalTtlMs === 'number' ? { ttlMs: trigger.approvalTtlMs } : {}),
+      });
+      await this.pendingApprovals.save(approval);
+      logger.info(
+        { executionId, toolId: tool.id, triggerKind, expiresAt: approval.expiresAt },
+        'Gated run queued for approval',
+      );
+    } catch (error) {
+      logger.warn(
+        { executionId, toolId: tool.id, err: error instanceof Error ? error.message : String(error) },
+        'Could not queue pending approval; the confirmation card on the workspace is still authoritative',
+      );
+    }
+  }
+
+  /**
+   * The per-run values the sandbox needs (§4, §5, §8.5).
+   *
+   * Assembled here rather than in the dispatcher because only the executor knows
+   * this run's id, the chain it belongs to, and the Skill's declared record
+   * version. Endpoints are resolved from the Skill's configuration by the runtime
+   * itself, so nothing here names a host.
+   */
+  private runtimeFor(
+    tool: Tool,
+    executionId: string,
+    opts?: { assistantId?: string; context?: Record<string, unknown> },
+  ): SandboxRuntimeOptions {
+    const declared = (tool as { schemaVersion?: unknown }).schemaVersion;
+    const loop = this.loopOf({ ...opts, executionId });
+    return {
+      executionId,
+      ...(opts?.assistantId ? { assistantId: opts.assistantId } : {}),
+      ...(typeof opts?.context?.tenantId === 'string' ? { tenantId: opts.context.tenantId as string } : {}),
+      schemaVersion: typeof declared === 'number' && declared >= 1 ? declared : 1,
+      // Continued chain, or a fresh one rooted at this execution.
+      loop: loop
+        ? { origin: loop.origin, depth: loop.depth, maxDepth: MAX_EVENT_LOOP_DEPTH }
+        : { origin: executionId, depth: 0, maxDepth: MAX_EVENT_LOOP_DEPTH },
+    };
   }
 
   private normalizeAssistantId(assistantId?: string): string {
@@ -515,6 +634,7 @@ export class ToolExecutor {
     const workspace = this.ensureWorkspace(tool, input, opts);
     if (workspace.workspaceId) opts = { ...opts, workspaceId: workspace.workspaceId };
     const workflow = workspace.workflow;
+    input = this.stripLoopMarker(input, opts);
 
     logger.info({ executionId, idempotencyKey: executionId, toolId: tool.id, toolName: tool.name, toolType: tool.type, workspaceId: opts?.workspaceId, assistantId: opts?.assistantId }, 'Tool execution started');
 
@@ -531,21 +651,23 @@ export class ToolExecutor {
       }
       const { resolved, sources } = await this.config.resolveCredentials(tool, input, executionId);
       const hydratedInput = await this.config.hydrateSecretInputs(tool, { ...input, executionId, idempotencyKey: executionId }, secretValues);
-      const rawOutput = await this.dispatcher.dispatch(tool, hydratedInput, { resolved, sources });
+      const rawOutput = await this.dispatcher.dispatch(tool, hydratedInput, { resolved, sources }, this.runtimeFor(tool, executionId, opts));
       const storedOutput = await this.config.storeSecretOutputs(tool, rawOutput, opts?.context?.tenantId, secretValues);
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
       this.pendingCredentialOverrides.delete(tool.id);
       const executionFailed = Boolean(output && output.error !== undefined);
+      const loop = this.loopOf({ ...opts, executionId });
       // `dispatch` reports failure as `{ error }` rather than throwing, so a
       // tool that "succeeded" with an error payload must not emit its event.
       if (!executionFailed) {
         this.events.dispatchUpstreamEvents(
           tool, output, opts?.workspaceId, opts?.assistantId, executionId, input,
           (output as { storeWrites?: StoreWrite[] } | undefined)?.storeWrites,
+          loop,
         );
       } else {
         this.events.dispatchOutcomeEvent(
-          tool, 'failed', String(output.error), opts?.workspaceId, opts?.assistantId, executionId,
+          tool, 'failed', String(output.error), opts?.workspaceId, opts?.assistantId, executionId, loop,
         );
       }
       const completedAt = new Date();
@@ -593,13 +715,14 @@ export class ToolExecutor {
       this.recordWorkspaceExecution(result, tool, opts, workflow);
       await this.saveExecutionRecord({ ...(result as any), version: 0, pendingCredentialRequest: undefined });
       return result;
-    } catch (error) {
-      if (error instanceof ConfirmationRequiredError) {
-        this.events.dispatchOutcomeEvent(
-          tool, 'aborted', 'awaiting user confirmation', opts?.workspaceId, opts?.assistantId, executionId,
-        );
-        throw error;
-      }
+      } catch (error) {
+        if (error instanceof ConfirmationRequiredError) {
+          this.events.dispatchOutcomeEvent(
+            tool, 'aborted', 'awaiting user confirmation', opts?.workspaceId, opts?.assistantId, executionId,
+            this.loopOf({ ...opts, executionId }),
+          );
+          throw error;
+        }
       if (error instanceof SpendLimitReachedError) {
         // The Brain refused the tool's LLM completion at the user's spending
         // cap (OD-5 finding B): rethrow so the route answers 429 with the
@@ -696,6 +819,7 @@ export class ToolExecutor {
     const workspace = this.ensureWorkspace(tool, input, opts);
     if (workspace.workspaceId) opts = { ...opts, workspaceId: workspace.workspaceId };
     const workflow = workspace.workflow;
+    input = this.stripLoopMarker(input, opts);
 
     logger.info({ executionId, idempotencyKey: executionId, toolId: tool.id, toolName: tool.name, toolType: tool.type, workspaceId: opts?.workspaceId, assistantId: opts?.assistantId }, 'Tool execution started');
 
@@ -716,21 +840,23 @@ export class ToolExecutor {
       }
       const { resolved, sources } = await this.config.resolveCredentials(tool, input, executionId);
       const hydratedInput = await this.config.hydrateSecretInputs(tool, { ...input, executionId, idempotencyKey: executionId }, secretValues);
-      const rawOutput = await this.dispatcher.dispatch(tool, hydratedInput, { resolved, sources });
+      const rawOutput = await this.dispatcher.dispatch(tool, hydratedInput, { resolved, sources }, this.runtimeFor(tool, executionId, opts));
       const storedOutput = await this.config.storeSecretOutputs(tool, rawOutput, opts?.context?.tenantId, secretValues);
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
       this.pendingCredentialOverrides.delete(tool.id);
       const executionFailed = Boolean(output && output.error !== undefined);
+      const loop = this.loopOf({ ...opts, executionId });
       // `dispatch` reports failure as `{ error }` rather than throwing, so a
       // tool that "succeeded" with an error payload must not emit its event.
       if (!executionFailed) {
         this.events.dispatchUpstreamEvents(
           tool, output, opts?.workspaceId, opts?.assistantId, executionId, input,
           (output as { storeWrites?: StoreWrite[] } | undefined)?.storeWrites,
+          loop,
         );
       } else {
         this.events.dispatchOutcomeEvent(
-          tool, 'failed', String(output.error), opts?.workspaceId, opts?.assistantId, executionId,
+          tool, 'failed', String(output.error), opts?.workspaceId, opts?.assistantId, executionId, loop,
         );
       }
       const completedAt = new Date();
@@ -823,6 +949,7 @@ export class ToolExecutor {
           tool, 'aborted', 'awaiting user confirmation', opts?.workspaceId, opts?.assistantId, executionId,
         );
         this.recordWorkspaceApproval(tool, input, executionId, opts);
+        await this.enqueueApproval(tool, input, executionId, opts);
         throw error;
       }
       if (error instanceof SpendLimitReachedError) {
@@ -1263,7 +1390,7 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
       // Skills are allowed to delegate to lower-order skills. MAX_NESTING_DEPTH is the real
       // recursion guard, so an isSkill check here only disabled the delegation half of every
       // composite skill (the caller swallowed the refusal and still reported success).
-      // A represent-tier skill that would really act still needs approval: a dry run is safe to
+      // A gated skill that would really act still needs approval: a dry run is safe to
       // nest, a live one is not.
       // The approval the caller already cleared propagates. The caller only reaches this
       // callback after enforceConfirmation approved it, so re-deriving the requirement here

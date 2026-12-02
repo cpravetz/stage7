@@ -19,7 +19,6 @@ export const SUPPORT_SENTIMENT_ANALYSIS = createDeclarativeCodeSkill({
   name: 'Analyze Ticket Sentiment',
   description: 'Analyze sentiment of customer communications. Triggered automatically on new ticket receipt.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Customer sentiment analysis, support ticket prioritization, and emotional tone detection.',
   inputSchema: {
     type: 'object',
@@ -66,7 +65,6 @@ export const SUPPORT_ISSUE_ANALYSIS = createDeclarativeCodeSkill({
   name: 'Analyze Support Issue',
   description: 'Analyze and classify support issues for escalation. Triggered when ticket is escalated to tier 2.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Issue classification, root cause analysis, support escalation patterns, and customer context evaluation.',
   inputSchema: {
     type: 'object',
@@ -114,7 +112,6 @@ export const SUPPORT_SEARCH_KB = createDeclarativeCodeSkill({
   name: 'Search Knowledge Base',
   description: 'Search the support knowledge base for relevant articles. Triggered automatically on new ticket receipt.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Knowledge base search, article retrieval, support documentation lookup, and self-service resolution.',
   inputSchema: {
     type: 'object',

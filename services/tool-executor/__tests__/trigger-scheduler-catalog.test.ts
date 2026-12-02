@@ -145,7 +145,7 @@ describe('shipped schedule triggers', () => {
   it('reports the gate a scheduled run will hit, so a schedule cannot look harmless', () => {
     const gated = scheduler.list().schedules.filter((schedule) => schedule.requiresApproval);
     for (const schedule of gated) {
-      expect(schedule.tier).toBe('represent');
+      expect(schedule.confirmBeforeSend).toBe(true);
     }
   });
 

@@ -10,9 +10,9 @@
  *   executor entry point a user does, without `confirmation: true`. A gated Skill
  *   therefore stops with `confirmation-required` and leaves a `draft` approval
  *   on its workspace, exactly as a user-initiated run would. That is the point
- *   of `createDynamicTriggerRecord` capturing the tier: a cron schedule is not a
- *   standing authorisation, and treating it as one is the failure this design
- *   exists to prevent.
+ *   of `createDynamicTriggerRecord` capturing the approval flag: a cron schedule
+ *   is not a standing authorisation, and treating it as one is the failure this
+ *   design exists to prevent.
  * - **One timer, not one loop per trigger.** The watch scheduler started an
  *   endless loop per watch, so N watches meant N sleepers and one bad document
  *   could not be cancelled without reaching into the loop. Here the plan is
@@ -21,6 +21,11 @@
  * - **A failed tick is a reported tick.** Every run writes a record, and a run
  *   that throws is recorded as failed rather than swallowed, because the previous
  *   behaviour — silence — is what let a whole missing subsystem go unnoticed.
+ *
+ * It also owns the two guards that keep a recurring gated Skill from turning into
+ * a queue nobody reads (§7.3) or a run nobody can stop (§8.5): an approval still
+ * waiting suppresses that trigger's re-fire, and a dispatch chain past its depth
+ * limit is skipped rather than continued.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -45,9 +50,19 @@ import type { Tool, ToolExecution } from '../types';
 import logger from '../utils/logger';
 import { CredentialRequiredError, ConfirmationRequiredError } from '../types';
 import { createInMemoryTriggerRecordStore, type TriggerRecordStore } from './TriggerRecordStore';
+import { isExpired } from '../adk/approvals';
+import { MAX_EVENT_LOOP_DEPTH } from '../adk/events';
+import { pendingApprovalStore as defaultPendingApprovalStore, type PendingApprovalStore } from './PendingApprovalStore';
 
 /** Default tick. A minute is the finest granularity cron can express here. */
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
+
+/**
+ * How long an unanswered approval from a scheduled run stays actionable (§7.3).
+ * A day: the cron re-fires on its own, so an unanswered card is a missed window,
+ * not a lost action, and a week-old approval would act on a different world.
+ */
+const SCHEDULE_APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type ScheduledRunStatus =
   | 'started'
@@ -104,6 +119,13 @@ export interface TriggerSchedulerOptions {
   ) => Promise<ToolExecution | CredentialRequiredError>;
   runMission?: (mission: MissionScheduleDispatch) => Promise<{ workflowId: string }>;
   store?: TriggerRecordStore;
+  /**
+   * The approval queue a gate writes to (§7.3). The scheduler reads it and only
+   * reads it: an unanswered approval suppresses a re-fire, and an expired one is
+   * swept. Nothing here approves anything — a cron schedule is not a standing
+   * authorisation.
+   */
+  approvals?: PendingApprovalStore;
   pollIntervalMs?: number;
   catchUpWindowMs?: number;
   /** Injected so tests can advance time instead of waiting for the wall clock. */
@@ -111,8 +133,11 @@ export interface TriggerSchedulerOptions {
 }
 
 export class TriggerScheduler {
-  private readonly options: Required<Omit<TriggerSchedulerOptions, 'store'>> & {
+  /** Approval keys already reported as suppressing a re-fire, so one log line per trigger per tick at most. */
+  private readonly suppressed = new Set<string>();
+  private readonly options: Required<Omit<TriggerSchedulerOptions, 'store' | 'approvals'>> & {
     store: TriggerRecordStore;
+    approvals: PendingApprovalStore;
   };
   private records: PersistedTriggerRecord[] = [];
   private readonly lastFiredAt = new Map<string, Date>();
@@ -129,6 +154,7 @@ export class TriggerScheduler {
         throw new Error('Mission scheduling is not connected to the Temporal service');
       }),
       store: options.store ?? createInMemoryTriggerRecordStore(),
+      approvals: options.approvals ?? defaultPendingApprovalStore,
       pollIntervalMs: options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS,
       catchUpWindowMs: options.catchUpWindowMs ?? 15 * 60 * 1000,
       now: options.now ?? (() => new Date()),
@@ -157,13 +183,13 @@ export class TriggerScheduler {
     for (const tool of this.options.getTools()) {
       const assistantId = owners.get(tool.id);
       if (!assistantId) continue;
-      const tier = (tool as { tier?: Tool['tier'] }).tier;
+      const confirmBeforeSend = (tool as { confirmBeforeSend?: boolean }).confirmBeforeSend === true;
       for (const trigger of tool.triggers ?? []) {
         if (trigger.kind !== 'schedule') continue;
         candidates.push({
           skillId: tool.id,
           assistantId,
-          tier: tier === 'advise' || tier === 'aid' || tier === 'represent' ? tier : 'advise',
+          confirmBeforeSend,
           cron: trigger.cron,
           ...(trigger.cadence ? { cadence: trigger.cadence } : {}),
           defaultInput: trigger.defaultInput ?? {},
@@ -262,14 +288,14 @@ export class TriggerScheduler {
     const tool = tools.find((candidate) => candidate.id === input.skillId);
     if (!tool) throw new Error(`Unknown skill: ${input.skillId}`);
 
-    const tier = (tool as { tier?: Tool['tier'] }).tier;
+    const confirmBeforeSend = (tool as { confirmBeforeSend?: boolean }).confirmBeforeSend === true;
     const record = createDynamicTriggerRecord({
       id: input.id ?? `trigger-${randomUUID()}`,
       skillId: input.skillId,
       assistantId: input.assistantId,
       kind: { kind: 'schedule', cron: input.cron },
       input: input.skillInput ?? {},
-      tier: tier === 'advise' || tier === 'aid' || tier === 'represent' ? tier : 'advise',
+      confirmBeforeSend,
       ...(input.origin ? { origin: input.origin } : {}),
       now: this.options.now(),
     });
@@ -347,6 +373,7 @@ export class TriggerScheduler {
     if (this.ticking) return [];
     this.ticking = true;
     try {
+      await this.sweepApprovals();
       const now = this.options.now();
       const { triggers, issues } = this.plan();
       for (const issue of issues) {
@@ -360,6 +387,27 @@ export class TriggerScheduler {
       const due = dueTriggers(triggers, now, this.lastFiredAt, this.options.catchUpWindowMs);
       const results: ScheduledRunResult[] = [];
       for (const trigger of due) {
+        // An unanswered approval for this trigger means the previous occurrence is
+        // still waiting for a human. Firing again would stack a second card for an
+        // action nobody has approved yet, so the occurrence is skipped — and
+        // recorded as skipped, because silence here reads as "it ran".
+        const blocking = await this.blockingApproval(trigger);
+        if (blocking) {
+          results.push({
+            key: trigger.key,
+            target: 'skill',
+            skillId: trigger.skillId,
+            assistantId: trigger.assistantId,
+            firedAt: now.toISOString(),
+            status: 'skipped',
+            reason: `awaiting approval for execution ${blocking.executionId}`,
+            executionId: blocking.executionId,
+          });
+          this.lastFiredAt.set(trigger.key, now);
+          const checkpointError = await this.persistLastFiredAt(trigger.key, now);
+          if (checkpointError) results[results.length - 1]!.checkpointError = checkpointError;
+          continue;
+        }
         const result = await this.fire(trigger, now);
         results.push(result);
         // Recorded whether or not the run succeeded. A trigger that throws every
@@ -397,6 +445,61 @@ export class TriggerScheduler {
     }
   }
 
+  /**
+   * The pending approval that blocks this trigger, if any (§7.3).
+   *
+   * Keyed on the trigger, not the execution: a fresh execution id is minted each
+   * fire, so the only thing that links two occurrences of one schedule is the
+   * trigger key recorded on the approval.
+   */
+  private async blockingApproval(trigger: ScheduledTrigger): Promise<{ executionId: string } | undefined> {
+    let pending;
+    try {
+      pending = (await this.options.approvals.list()).filter(
+        (approval) => approval.status === 'pending' && approval.triggerKey === trigger.key,
+      );
+    } catch (err) {
+      logger.warn(
+        { key: trigger.key, err: err instanceof Error ? err.message : String(err) },
+        'Could not read the approval queue; firing as usual',
+      );
+      return undefined;
+    }
+    const live = pending.find((approval) => !isExpired(approval, this.options.now()));
+    if (live) {
+      this.suppressed.add(trigger.key);
+      return { executionId: live.executionId };
+    }
+    return undefined;
+  }
+
+  /**
+   * Mark approvals whose window has closed as expired (§7.3).
+   *
+   * Swept on the scheduler's tick because that is the only clock in the system
+   * that runs whether or not anyone is looking at the UI. An expired record is
+   * not deleted: it is the audit trail for "nobody answered this", which is the
+   * question an operator asks after an action did not happen.
+   */
+  private async sweepApprovals(): Promise<void> {
+    const now = this.options.now();
+    try {
+      const pending = await this.options.approvals.list();
+      for (const approval of pending) {
+        if (approval.status !== 'pending' || !isExpired(approval, now)) continue;
+        await this.options.approvals.resolve(approval.executionId, 'expired', {
+          reason: `Expired at ${approval.expiresAt} before anyone approved it.`,
+        });
+        logger.info(
+          { executionId: approval.executionId, toolId: approval.toolId, triggerKind: approval.triggerKind },
+          'Pending approval expired',
+        );
+      }
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Approval expiry sweep failed');
+    }
+  }
+
   private async fire(trigger: ScheduledTrigger, now: Date): Promise<ScheduledRunResult> {
     const base: Omit<ScheduledRunResult, 'status'> = {
       key: trigger.key,
@@ -414,7 +517,14 @@ export class TriggerScheduler {
     try {
       const result = await this.options.execute(tool, trigger.defaultInput, {
         assistantId: trigger.assistantId,
-        context: { triggeredBy: 'schedule', triggerKey: trigger.key, cron: trigger.cron },
+        context: {
+          triggeredBy: 'schedule',
+          triggerKey: trigger.key,
+          cron: trigger.cron,
+          // A schedule is not a standing authorisation, so an approval a human
+          // granted for one occurrence does not carry into the next (§7.2).
+          ...(trigger.confirmBeforeSend ? { approvalTtlMs: SCHEDULE_APPROVAL_TTL_MS } : {}),
+        },
       });
 
       if (result instanceof CredentialRequiredError) {
@@ -430,14 +540,15 @@ export class TriggerScheduler {
       if (result.status === 'failed') {
         return { ...base, status: 'failed', executionId, error: result.error ?? 'execution reported failed' };
       }
+      this.suppressed.delete(trigger.key);
       return { ...base, status: 'completed', executionId };
     } catch (err) {
       if (err instanceof ConfirmationRequiredError) {
         // The expected outcome for a gated Skill, not a failure: the run stopped
-        // and left a `draft` approval on the workspace for a human.
+        // and the approval queue now holds the record a human answers (§7.3).
         logger.info(
           { skillId: trigger.skillId, key: trigger.key },
-          'Scheduled run needs confirmation; left a draft approval for a human',
+          'Scheduled run needs confirmation; queued for approval',
         );
         return { ...base, status: 'confirmation-required' };
       }

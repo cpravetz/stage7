@@ -14,7 +14,7 @@ export const LESSON_ASSESSMENT_DRAFTING_USER = createDeclarativeCodeSkill({
   name: 'Lesson & Assessment Drafting',
   description: 'Drafts lesson plans, quizzes, activities, and multimedia-integrated content for a teacher to review, from the subject and topic you give it.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'education.drafting.drafted',
   isSkill: true,
   domainKnowledge: 'Curriculum standards alignment, lesson design, assessment authoring, and rubric construction for teacher review',

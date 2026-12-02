@@ -51,7 +51,7 @@ export const RESTAURANT_SUPPLY_CHAIN_INVENTORY_REORDER_MANAGER = createDeclarati
   ],
   emitEvent: 'restaurant.supply_order.placed',
   isSkill: true,
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: 'Restaurant supply chain management, inventory reorder points, EOQ calculations, and supplier status tracking',
   manifest: {
     configSchema: RESTAURANT_SUPPLY_CHAIN_INVENTORY_REORDER_MANAGER_CONFIG

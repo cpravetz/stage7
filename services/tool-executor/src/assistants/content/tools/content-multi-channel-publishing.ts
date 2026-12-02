@@ -10,7 +10,7 @@ import { CONTENT_EXTERNAL_OUTPUT_SCHEMA } from './content-external-schema';
 export const MULTI_CHANNEL_PUBLISHING = createExternalActionSkill({
   id: 'content-multi-channel-publishing',
   domainKnowledge: 'Multi-channel publishing: blog, social, video and newsletter distribution, scheduling, and status handling per channel.',
-  tier: 'represent',
+  confirmBeforeSend: true,
   name: 'Multi-Channel Publishing',
   description: 'Publish, schedule, and manage content across blog, social, video, and newsletter channels. One skill with a channel parameter replaces four near-duplicate platform wrappers.',
   system: 'content_publishing',

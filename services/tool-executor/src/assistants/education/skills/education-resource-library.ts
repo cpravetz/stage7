@@ -75,7 +75,7 @@ export const RESOURCE_LIBRARY_OPS = createExternalActionSkill({
   // v9: an aid Skill assembles aids and returns a work product; it does not
 // write to an external system. This one reaches a provider and mutates there,
 // so it is represent and sits behind the approval gate.
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'education.resources.managed',
   manifest: { actionLabel: 'Manage resource library' },
   isSkill: true,

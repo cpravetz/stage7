@@ -24,7 +24,7 @@ export const INVENTORY_MANAGER_SKILL = createDeclarativeCodeSkill({
   persistenceEnvVar: 'ASSISTANT_HOME',
   inputSchema: INVENTORY_INPUT_SCHEMA,
   outputSchema: HOTEL_EXTERNAL_OUTPUT_SCHEMA,
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'hotel.inventory.stock_adjusted',
   domainKnowledge: 'Hotel supply chain: par levels and reorder thresholds, linen and amenity consumption rates per occupied room, stock count reconciliation, and vendor lead-time planning.',
   triggers: [

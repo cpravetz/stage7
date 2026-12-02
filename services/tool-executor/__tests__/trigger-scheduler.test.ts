@@ -58,7 +58,7 @@ const NEXT_MONDAY = new Date(2026, 9, 12, 9, 5, 0, 0); // Monday 12 October 2026
 describe('buildScheduledTriggers', () => {
   it('turns a blueprint schedule trigger into a schedulable entry and reports nothing wrong', () => {
     const set = buildScheduledTriggers(
-      [{ skillId: 'event-planning-budgeting', assistantId: 'event', tier: 'advise', cron: '0 9 * * 1' }],
+      [{ skillId: 'event-planning-budgeting', assistantId: 'event', confirmBeforeSend: false, cron: '0 9 * * 1' }],
       [],
     );
     expect(set.issues).toEqual([]);
@@ -67,7 +67,6 @@ describe('buildScheduledTriggers', () => {
       key: 'blueprint:event-planning-budgeting',
       skillId: 'event-planning-budgeting',
       assistantId: 'event',
-      tier: 'advise',
       source: 'blueprint',
       defaultInput: {},
     });
@@ -75,7 +74,7 @@ describe('buildScheduledTriggers', () => {
 
   it('reports an unparseable cron instead of silently dropping the schedule', () => {
     const set = buildScheduledTriggers(
-      [{ skillId: 'broken', assistantId: 'event', tier: 'advise', cron: 'every other tuesday' }],
+      [{ skillId: 'broken', assistantId: 'event', confirmBeforeSend: false, cron: 'every other tuesday' }],
       [],
     );
     expect(set.triggers).toHaveLength(0);
@@ -90,12 +89,12 @@ describe('buildScheduledTriggers', () => {
       skillId: 'vendor-check',
       assistantId: 'event',
       kind: { kind: 'schedule', cron: '30 9 * * 1' },
-      tier: 'represent',
+      confirmBeforeSend: true,
       now: AT_0905,
     });
 
     const set = buildScheduledTriggers(
-      [{ skillId: 'vendor-check', assistantId: 'event', tier: 'represent', cron: '0 9 * * 1' }],
+      [{ skillId: 'vendor-check', assistantId: 'event', confirmBeforeSend: true, cron: '0 9 * * 1' }],
       [record],
     );
 
@@ -112,24 +111,24 @@ describe('buildScheduledTriggers', () => {
       skillId: 'vendor-check',
       assistantId: 'event',
       kind: { kind: 'schedule', cron: '30 9 * * 1' },
-      tier: 'represent',
+      confirmBeforeSend: true,
       now: AT_0905,
     });
     const set = buildScheduledTriggers([], [{ ...record, enabled: false }]);
     expect(set.triggers).toHaveLength(0);
   });
 
-  it('carries the tier forward onto an adaptation so the listing stays honest', () => {
+  it('carries the approval flag forward onto an adaptation so the listing stays honest', () => {
     const record = createDynamicTriggerRecord({
       id: 'record-1',
       skillId: 'vendor-check',
       assistantId: 'event',
       kind: { kind: 'schedule', cron: '30 9 * * 1' },
-      tier: 'represent',
+      confirmBeforeSend: true,
       now: AT_0905,
     });
     const set = buildScheduledTriggers([], [record]);
-    expect(set.triggers[0].tier).toBe('represent');
+    expect(set.triggers[0].confirmBeforeSend).toBe(true);
     const [status] = scheduleStatus(set.triggers, AT_0905, new Map());
     expect(status.requiresApproval).toBe(true);
   });
@@ -137,7 +136,7 @@ describe('buildScheduledTriggers', () => {
 
 describe('isDue', () => {
   const [trigger] = buildScheduledTriggers(
-    [{ skillId: 'weekly', assistantId: 'event', tier: 'advise', cron: '0 9 * * 1' }],
+    [{ skillId: 'weekly', assistantId: 'event', confirmBeforeSend: false, cron: '0 9 * * 1' }],
     [],
   ).triggers;
 
@@ -169,7 +168,7 @@ describe('isDue', () => {
 
   it('never fires an expression that can never fire', () => {
     const [impossible] = buildScheduledTriggers(
-      [{ skillId: 'nope', assistantId: 'event', tier: 'advise', cron: '0 0 30 2 *' }],
+      [{ skillId: 'nope', assistantId: 'event', confirmBeforeSend: false, cron: '0 0 30 2 *' }],
       [],
     ).triggers;
     expect(isDue(impossible, AT_0905)).toBe(false);
@@ -238,7 +237,7 @@ function harness(options: {
 
 describe('TriggerScheduler.tick', () => {
   it('fires a due blueprint schedule through the executor, naming its assistant', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const weekly = tool({ id: 'weekly-report', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const { scheduler, calls } = harness({
       tools: [weekly],
       workflows: [workflow('Event', [weekly])],
@@ -256,7 +255,6 @@ describe('TriggerScheduler.tick', () => {
   it('passes the trigger default input through unchanged', async () => {
     const weekly = tool({
       id: 'weekly-report',
-      tier: 'advise',
       isSkill: true,
       triggers: [scheduleTrigger('0 9 * * 1', { task: 'summary', window: '7d' })],
     });
@@ -268,7 +266,7 @@ describe('TriggerScheduler.tick', () => {
   });
 
   it('does not fire the same period twice', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const weekly = tool({ id: 'weekly-report', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const { scheduler, calls } = harness({ tools: [weekly], workflows: [workflow('Event', [weekly])] });
 
     expect(await scheduler.tick()).toHaveLength(1);
@@ -278,7 +276,7 @@ describe('TriggerScheduler.tick', () => {
   });
 
   it('fires again in the next period', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const weekly = tool({ id: 'weekly-report', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const { scheduler, calls, setNow } = harness({ tools: [weekly], workflows: [workflow('Event', [weekly])] });
 
     await scheduler.tick();
@@ -289,7 +287,7 @@ describe('TriggerScheduler.tick', () => {
   });
 
   it('never schedules a Skill that no workflow owns, because a run must name an assistant', async () => {
-    const orphan = tool({ id: 'orphan', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const orphan = tool({ id: 'orphan', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const { scheduler, calls } = harness({ tools: [orphan], workflows: [] });
 
     expect(await scheduler.tick()).toHaveLength(0);
@@ -298,7 +296,7 @@ describe('TriggerScheduler.tick', () => {
   });
 
   it('stops for confirmation on a gated Skill and never sends confirmation itself', async () => {
-    const gated = tool({ id: 'vendor-check', tier: 'represent', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const gated = tool({ id: 'vendor-check', confirmBeforeSend: true, isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const seen: Array<Record<string, unknown>> = [];
     const { scheduler, calls } = harness({
       tools: [gated],
@@ -317,7 +315,7 @@ describe('TriggerScheduler.tick', () => {
   });
 
   it('records a failed run instead of swallowing it', async () => {
-    const flaky = tool({ id: 'flaky', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const flaky = tool({ id: 'flaky', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const { scheduler } = harness({
       tools: [flaky],
       workflows: [workflow('Event', [flaky])],
@@ -333,7 +331,7 @@ describe('TriggerScheduler.tick', () => {
   });
 
   it('records a thrown error as a failed run', async () => {
-    const broken = tool({ id: 'broken', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const broken = tool({ id: 'broken', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const { scheduler } = harness({
       tools: [broken],
       workflows: [workflow('Event', [broken])],
@@ -347,7 +345,7 @@ describe('TriggerScheduler.tick', () => {
   });
 
   it('reports a pending credential request rather than treating it as a failure', async () => {
-    const external = tool({ id: 'external', tier: 'represent', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const external = tool({ id: 'external', confirmBeforeSend: true, isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const { scheduler } = harness({
       tools: [external],
       workflows: [workflow('Event', [external])],
@@ -370,7 +368,7 @@ describe('TriggerScheduler.tick', () => {
   });
 
   it('skips a schedule whose Skill has since been unregistered', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const weekly = tool({ id: 'weekly-report', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const { scheduler, setTools } = harness({ tools: [weekly], workflows: [workflow('Event', [weekly])] });
 
     // A record persisted yesterday can outlive the Skill it adapted.
@@ -398,7 +396,7 @@ describe('TriggerScheduler.tick', () => {
 
 describe('TriggerScheduler adaptations', () => {
   it('dispatches mission schedules through the same tick and persists the occurrence checkpoint', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const weekly = tool({ id: 'weekly-report', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     const store = createInMemoryTriggerRecordStore();
     const { scheduler, calls, missionCalls } = harness({
       tools: [weekly],
@@ -449,7 +447,7 @@ describe('TriggerScheduler adaptations', () => {
   });
 
   it('creates a persisted record that then becomes schedulable', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true, triggers: [{ kind: 'user', phrase_examples: ['weekly'] }] });
+    const weekly = tool({ id: 'weekly-report', isSkill: true, triggers: [{ kind: 'user', phrase_examples: ['weekly'] }] });
     const { scheduler, calls, store } = harness({ tools: [weekly], workflows: [workflow('Event', [weekly])] });
 
     expect(scheduler.list().schedules).toHaveLength(0);
@@ -463,7 +461,7 @@ describe('TriggerScheduler adaptations', () => {
     });
 
     expect(record.enabled).toBe(true);
-    expect(record.tier).toBe('advise');
+    expect(record.confirmBeforeSend).toBe(false);
     expect(await scheduler.listRecords()).toHaveLength(1);
 
     const results = await scheduler.tick();
@@ -482,7 +480,7 @@ describe('TriggerScheduler adaptations', () => {
   });
 
   it('stops scheduling a paused record and resumes it unchanged', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true });
+    const weekly = tool({ id: 'weekly-report', isSkill: true });
     const { scheduler, setNow, calls } = harness({ tools: [weekly], workflows: [workflow('Event', [weekly])] });
 
     const record = await scheduler.scheduleSkill({ skillId: 'weekly-report', assistantId: 'event', cron: '0 9 * * 1' });
@@ -499,7 +497,7 @@ describe('TriggerScheduler adaptations', () => {
   });
 
   it('deletes a record so it stops firing', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true });
+    const weekly = tool({ id: 'weekly-report', isSkill: true });
     const { scheduler } = harness({ tools: [weekly], workflows: [workflow('Event', [weekly])] });
 
     const record = await scheduler.scheduleSkill({ skillId: 'weekly-report', assistantId: 'event', cron: '0 9 * * 1' });
@@ -510,7 +508,7 @@ describe('TriggerScheduler adaptations', () => {
   });
 
   it('reports a schedule whose cron cannot be parsed instead of dropping it silently', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('soon-ish')] });
+    const weekly = tool({ id: 'weekly-report', isSkill: true, triggers: [scheduleTrigger('soon-ish')] });
     const { scheduler } = harness({ tools: [weekly], workflows: [workflow('Event', [weekly])] });
 
     const { schedules, issues } = scheduler.list();
@@ -522,7 +520,7 @@ describe('TriggerScheduler adaptations', () => {
 
 describe('TriggerScheduler lifecycle', () => {
   it('does not run two ticks at once', async () => {
-    const weekly = tool({ id: 'weekly-report', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
+    const weekly = tool({ id: 'weekly-report', isSkill: true, triggers: [scheduleTrigger('0 9 * * 1')] });
     let release: (() => void) | null = null;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -550,7 +548,7 @@ describe('TriggerScheduler lifecycle', () => {
   });
 
   it('keeps a bounded run history for diagnostics', async () => {
-    const minutely = tool({ id: 'minutely', tier: 'advise', isSkill: true, triggers: [scheduleTrigger('* * * * *')] });
+    const minutely = tool({ id: 'minutely', isSkill: true, triggers: [scheduleTrigger('* * * * *')] });
     const { scheduler, setNow } = harness({ tools: [minutely], workflows: [workflow('Event', [minutely])] });
 
     for (let i = 0; i < 210; i += 1) {

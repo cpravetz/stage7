@@ -170,12 +170,11 @@ describe('ctoSkills', () => {
   });
 
   describe('Governance tests', () => {
-    // Applying infrastructure is an external act, so the gate is mandatory. It
-    // comes from `tier`, which is why the manifest carries no gate field of its
+    // Applying infrastructure is an external act, so the author sets
+    // `confirmBeforeSend` on the Skill; the manifest carries no gate field of its
     // own for anyone to edit.
-    it('Engineering Action & IaC Drift Remediation is gated because it is represent', () => {
+    it('Engineering Action & IaC Drift Remediation is gated', () => {
       const skill = getSkill('cto-engineering-action-iac-drift-remediation');
-      expect(skill.tier).toBe('represent');
       expect(skill.confirmBeforeSend).toBe(true);
       expect(skill.manifest).not.toHaveProperty('confirmBeforeSend');
     });

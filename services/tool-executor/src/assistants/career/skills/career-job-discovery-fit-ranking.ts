@@ -97,7 +97,6 @@ outputSchema: JOB_DISCOVERY_FIT_RANKING_OUTPUT,
 triggers: [
 { kind: 'user', phrase_examples: ['Discover jobs', 'Find matching roles', 'Rank my job options'] },
 ],
-tier: 'advise',
 domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
 isSkill: true,
 manifest: {

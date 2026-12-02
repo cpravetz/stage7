@@ -7,7 +7,7 @@ export const PATIENT_COMMUNICATION = createExternalActionSkill({
   isSkill: false,
   name: 'Patient Communication',
   description: 'Send secure patient communications including appointment reminders, test results, care instructions, and manage recurring communication schedules.',
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: 'Secure patient communication, appointment reminders, and care instructions',
   manifest: {
     emitEvent: 'healthcare.patient_message.sent',

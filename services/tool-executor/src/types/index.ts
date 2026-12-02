@@ -164,12 +164,11 @@ export interface Tool {
    */
   schemaVersion?: number;
   /**
-   * Cached projection of `tier`, written by the factory and read by the
-   * executor. Authors do not set it: the gate is derived from the tier and
-   * cannot be declared separately (ADK_DEVELOPER_GUIDE.md §2.2).
+   * Whether the runtime must halt for user confirmation before this Skill's
+   * handler runs. Set by the author on Skills that act on external systems
+   * (ADK_DEVELOPER_GUIDE.md §2.2).
    */
   confirmBeforeSend?: boolean;
-  tier?: 'advise' | 'aid' | 'represent';
   domainKnowledge?: string;
   knowledgeIds?: string[];
   actionLabel?: string;
@@ -344,7 +343,6 @@ export interface RuntimeWorkflowAction {
   description: string;
   type: Tool['type'];
   confirmBeforeSend?: boolean;
-  tier?: 'advise' | 'aid' | 'represent';
   isSkill?: boolean;
   available: boolean;
   reason?: string;

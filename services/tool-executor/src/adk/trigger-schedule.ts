@@ -15,7 +15,6 @@
 
 import { parseCadence, parseCron, type CronSchedule } from './cron';
 import { dynamicRunGate, type DynamicTriggerRecord } from './triggers';
-import type { GovernanceTier } from './types';
 
 /** A `schedule` trigger declared in a blueprint. */
 export interface BlueprintScheduleCandidate {
@@ -23,12 +22,10 @@ export interface BlueprintScheduleCandidate {
   /** Which Assistant owns the Skill; a scheduled run has to name it. */
   assistantId: string;
   /**
-   * Resolved from the registered Skill, not invented here. Governance requires
-   * every Skill to declare exactly one tier, so the registry always knows it,
-   * and reporting the real tier is what lets the schedule listing say honestly
-   * whether the next fire needs a human.
+   * Resolved from the registered Skill, not invented here, so the schedule
+   * listing can say honestly whether the next fire needs a human.
    */
-  tier: GovernanceTier;
+  confirmBeforeSend: boolean;
   cron?: string;
   /**
    * Shorthand some Skills declare instead of a cron. Only the forms with a single
@@ -45,7 +42,7 @@ export interface ScheduledTrigger {
   key: string;
   skillId: string;
   assistantId: string;
-  tier: GovernanceTier;
+  confirmBeforeSend: boolean;
   cron: string;
   defaultInput: Record<string, unknown>;
   source: 'blueprint' | 'dynamic';
@@ -128,7 +125,7 @@ export function buildScheduledTriggers(
       key,
       skillId: candidate.skillId,
       assistantId: candidate.assistantId,
-      tier: candidate.tier,
+      confirmBeforeSend: candidate.confirmBeforeSend,
       cron: schedule.expression,
       defaultInput: candidate.defaultInput ?? {},
       source: 'blueprint',
@@ -164,7 +161,7 @@ export function buildScheduledTriggers(
       key,
       skillId: record.skillId,
       assistantId: record.assistantId,
-      tier: record.tier,
+      confirmBeforeSend: record.confirmBeforeSend,
       cron,
       defaultInput: record.input ?? {},
       source: 'dynamic',
@@ -209,7 +206,7 @@ export interface ScheduleStatus {
   key: string;
   skillId: string;
   assistantId: string;
-  tier: GovernanceTier;
+  confirmBeforeSend: boolean;
   cron: string;
   source: 'blueprint' | 'dynamic';
   recordId?: string;
@@ -236,11 +233,11 @@ export function scheduleStatus(
       key: trigger.key,
       skillId: trigger.skillId,
       assistantId: trigger.assistantId,
-      tier: trigger.tier,
+      confirmBeforeSend: trigger.confirmBeforeSend,
       cron: trigger.cron,
       source: trigger.source,
       ...(trigger.recordId ? { recordId: trigger.recordId } : {}),
-      requiresApproval: dynamicRunGate({ tier: trigger.tier }).requiresConfirmation,
+      requiresApproval: dynamicRunGate({ confirmBeforeSend: trigger.confirmBeforeSend }).requiresConfirmation,
       nextFireAt: next ? next.toISOString() : null,
       lastFiredAt: last ? last.toISOString() : null,
       overdue: isDue(trigger, now, last),

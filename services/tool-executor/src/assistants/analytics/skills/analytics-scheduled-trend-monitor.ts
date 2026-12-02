@@ -5,7 +5,6 @@ import { ANALYTICS_CONFIG_SCHEMA, ANALYTICS_INPUT_SCHEMA, ANALYTICS_OUTPUT_SCHEM
 
 export const ANALYTICS_SCHEDULED_TREND_MONITOR = createDeclarativeCodeSkill({
   id: 'analytics-scheduled-trend-monitor',
-  tier: 'advise',
   // Scheduled entry point in its own right: the spec gives this an Event/Schedule
   // trigger of its own, which is what a lower-order tool is not allowed to have.
   isSkill: true,

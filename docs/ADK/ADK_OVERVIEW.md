@@ -11,7 +11,7 @@ The Assistant Development Kit (ADK) is an application harness built on top of **
 │   ┌──────────────────┐      ┌─────────────────────┐      ┌──────────────────┐   │
 │   │    ASSISTANTS    │      │       SKILLS        │      │      TOOLS       │   │
 │   │ Domain Knowledge │ ───► │   LLM Workflows     │ ───► │  Deterministic   │   │
-│   │ & Policy Engine  │      │ Advise/Aid/Represent│      │ Transformations  │   │
+│   │ & Policy Engine  │      │  LLM Workflows      │      │ Transformations  │   │
 │   └──────────────────┘      └─────────────────────┘      └──────────────────┘   │
 └────────────────────────────────────────┬────────────────────────────────────────┘
                                          │

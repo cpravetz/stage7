@@ -50,7 +50,6 @@ export const DEV_CAREER = createDeclarativeCodeSkill({
   name: 'Development & Career Planning',
   description: 'Skill gap analysis, development plans, improvement plans, career planning, roadmaps, and resource recommendations. All outputs derived from supplied input. Use focusArea to select.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Career development, skill assessment, professional growth planning',
   inputSchema: DEV_CAREER_INPUT,
   outputSchema: executiveResultSchema('Development or career planning results derived from supplied profile and goals'),

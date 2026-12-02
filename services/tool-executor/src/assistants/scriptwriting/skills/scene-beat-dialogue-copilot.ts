@@ -53,7 +53,6 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
   triggers: [
     { kind: 'user', phrase_examples: ['Generate a scene', 'Write dialogue for', 'Outline beats for'] },
   ],
-  tier: 'aid',
   domainKnowledge: 'Screenwriting craft, scene structure, dialogue writing, beat sheets',
   isSkill: true,
   manifest: {

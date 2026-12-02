@@ -5,7 +5,6 @@ export const TEMPLATE_EXAMPLE_TOOL = createDeclarativeCodeSkill({
   id: 'template-example-tool',
   name: 'Example Tool',
   description: 'Replace with a description of what this lower-order tool does.',
-  tier: 'advise',
   schemaVersion: 1,
   isSkill: false,
   inputSchema: {

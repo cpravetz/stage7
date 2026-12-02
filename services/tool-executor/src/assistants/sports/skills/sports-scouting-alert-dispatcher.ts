@@ -29,7 +29,7 @@ export const SCOUTING_ALERT_DISPATCHER = createDeclarativeCodeSkill({
   persistenceEnvVar: 'SPORTS_GROUP_A_HOME',
   inputSchema: SCOUTING_ALERT_INPUT,
   outputSchema: sportsResultSchema('Scouting alert dispatch result'),
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'sports.scouting_alert.dispatched',
   domainKnowledge: 'Sports scouting, player health monitoring, transfer market tracking',
   triggers: [

@@ -14,7 +14,17 @@ import { validateAgainstOutputSchema, parseToolOutputJson } from '../utils/schem
 import { extractJsonObject } from '../adk/resilience';
 import { assertPublicUrl } from '../utils/assertPublicUrl';
 import { schemaRecord, type ToolConfigResolver } from './ToolConfig';
+import { hydrationForRun } from '../adk/hydration';
+import type { EventOrigin } from '../adk/events';
+import type { SandboxRuntimeOptions } from '../executors/CodeExecutor';
 import { createNativeExecutor, isResolvableExecutorKey, resolveNativeBinding, type NativeExecutor } from './ExecutorBindings';
+
+/**
+ * Per-run values the sandbox needs beyond input/config/credentials (§4, §5, §8.5).
+ * A code tool is the only consumer; native and MCP tools run in-process and read
+ * the same values from their own arguments.
+ */
+export type RuntimeExecutionContext = SandboxRuntimeOptions;
 
 const BRAIN_URL = process.env.BRAIN_URL || 'http://brain:3100';
 const HEALING_SYSTEM_PROMPT = `You are a senior engineer debugging a failed code execution. Given the error message, source code, and input that caused the failure, provide a corrected version of the code. Output ONLY a single JSON object with this exact shape: { "sourceCode": "corrected code string", "explanation": "brief explanation of the fix" }`;
@@ -175,6 +185,7 @@ export class ToolDispatcher {
     tool: Tool,
     input: Record<string, unknown>,
     credentials: { resolved: Record<string, string | undefined>; sources: NamedCredentialSource[] },
+    runtime?: RuntimeExecutionContext,
   ): Promise<Record<string, unknown>> {
     const { resolved, sources } = credentials;
     const manifest = tool.manifest as Record<string, unknown> | undefined;
@@ -256,9 +267,27 @@ export class ToolDispatcher {
             persistenceEnvVar: (manifest && typeof manifest === 'object'
               ? (manifest as Record<string, unknown>).persistenceEnvVar
               : undefined) as string | undefined,
+            runtime: {
+              ...(runtime ?? {}),
+              // Only the chains this Skill can touch. The adapters are serialized
+              // into the sandbox process, so shipping another domain's code there
+              // would be both wasteful and a stranger boundary than necessary.
+              hydration: hydrationForRun((manifest as Record<string, unknown> | undefined)?.collections).adapters as unknown as Record<
+                string,
+                Array<{ toVersion: number; upgrade: (...args: unknown[]) => unknown }>
+              >,
+            },
           },
           { resolved, sources } as CodeExecutorCredentials,
         );
+
+            // The dispatch chain the run executed in (§8.5), read back from the
+            // sandbox so it can be attached to the events this run announces.
+            const loop: EventOrigin | undefined = result.loop
+              ? { origin: result.loop.origin, depth: result.loop.depth }
+              : runtime?.loop?.origin
+                ? { origin: runtime.loop.origin, depth: runtime.loop.depth ?? 0 }
+                : undefined;
 
         if (result.success) {
           if (healingAttempts > 0 && manifest && typeof manifest === 'object') {
@@ -280,6 +309,7 @@ export class ToolDispatcher {
             exitCode: result.exitCode ?? 0,
             durationMs: result.durationMs,
             ...(result.storeWrites ? { storeWrites: result.storeWrites } : {}),
+            ...(loop ? { loop } : {}),
             ...(schemaIssues.length > 0 ? { outputSchemaIssues: schemaIssues } : {}),
           };
         }

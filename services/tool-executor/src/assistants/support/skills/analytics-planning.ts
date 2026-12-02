@@ -8,7 +8,6 @@ export const ANALYTICS_PLANNING = createDeclarativeCodeSkill({
   name: 'Support Analytics & Planning',
   description: 'Analyze support metrics, trends, and performance data, and plan capacity, staffing, and resource allocation.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Customer success metrics (CSAT, NPS, Churn Rate), SLA management, support escalation tiers, ticket triage',
   inputSchema: {
     type: 'object',

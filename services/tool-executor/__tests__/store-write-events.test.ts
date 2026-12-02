@@ -21,7 +21,7 @@ import type { Tool } from '../src/types';
  */
 
 function skillWith(extra: Record<string, unknown>): Tool {
-  return { id: 'demo-skill', name: 'Demo', type: 'code', tier: 'represent', ...extra } as unknown as Tool;
+  return { id: 'demo-skill', name: 'Demo', type: 'code', confirmBeforeSend: true, ...extra } as unknown as Tool;
 }
 
 const declared = skillWith({ manifest: { emitEvent: 'career.application.created' } });

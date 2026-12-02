@@ -43,7 +43,6 @@ const COMPLIANCE_TRACKING_USER = createDeclarativeCodeSkill({
     required: ['success'],
   },
   isSkill: true,
-  tier: 'advise',
   domainKnowledge: 'Regulatory compliance frameworks (GDPR, HIPAA, SOX, PCI-DSS, FERPA), audit horizon planning, and compliance risk scorecarding',
   triggers: [
     {

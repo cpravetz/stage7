@@ -64,7 +64,6 @@ const leadDealAdvisory = createDeclarativeCodeSkill({
   triggers: [
     { kind: 'user', phrase_examples: ['Score these leads', 'Rank my leads', 'Lead qualification'] },
   ],
-  tier: 'advise',
   domainKnowledge: 'Sales qualification frameworks, lead scoring rubrics, and pipeline prioritization',
   isSkill: true,
   handler: async function (input, ctx) {

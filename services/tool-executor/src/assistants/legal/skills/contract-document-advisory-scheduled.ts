@@ -57,7 +57,6 @@ const CONTRACT_DOCUMENT_ADVISORY_SCHEDULED = createDeclarativeCodeSkill({
     additionalProperties: false,
   },
   isSkill: true,
-  tier: 'advise',
   domainKnowledge: 'Contract law, commercial negotiation standards, regulatory compliance (GDPR, SOC2, HIPAA), legal/security liability mitigation',
   triggers: [
     { kind: 'schedule', cron: '0 7 * * 1' },

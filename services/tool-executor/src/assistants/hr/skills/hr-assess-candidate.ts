@@ -38,7 +38,7 @@ export const HR_ASSESS_CANDIDATE = createDeclarativeCodeSkill({
     required: ['resumeText', 'candidateName', 'assessmentData'],
   },
   outputSchema: hrResultSchema('Assessment record with technical/soft skill match, years of experience, and persistence path'),
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: HR_DOMAIN_KNOWLEDGE,
   manifest: { emitEvent: 'hr.candidate_assessment.recorded', lowerOrderTools: ['hr-candidate-assessor'] },
   triggers: [

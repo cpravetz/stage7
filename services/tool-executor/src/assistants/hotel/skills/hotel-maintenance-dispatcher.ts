@@ -37,7 +37,7 @@ export const MAINTENANCE_DISPATCHER_SKILL = createDeclarativeCodeSkill({
   persistenceEnvVar: 'ASSISTANT_HOME',
   inputSchema: MAINTENANCE_INPUT_SCHEMA,
   outputSchema: HOTEL_EXTERNAL_OUTPUT_SCHEMA,
-  tier: 'represent',
+  confirmBeforeSend: true,
   // Four operations, four outcomes; the run reports which one it performed.
   emitEvent: [
     'hotel.maintenance.work_order_created',

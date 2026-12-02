@@ -11,7 +11,7 @@ export const MARKETING_CONTENT_GENERATION = createExternalActionSkill({
     // v9: an aid Skill assembles aids and returns a work product; it does not
 // write to an external system. This one reaches a provider and mutates there,
 // so it is represent and sits behind the approval gate.
-  tier: 'represent',
+  confirmBeforeSend: true,
     isSkill: false,
     name: 'Marketing Content Generation',
     description: 'Create, revise, schedule, and publish campaign content through a configurable CMS or content platform.',

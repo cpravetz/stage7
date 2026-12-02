@@ -1,7 +1,6 @@
 import { Tool, SchemaRecord, SchemaProperty, SkillTrigger } from '../types'
 import { extractJsonObject } from './resilience'
 import { DEFAULT_SCHEMA_VERSION, resolveSchemaVersion } from './schema-version'
-import { withDerivedGate } from './gates'
 
 export interface CodeSkillManifest {
   language: 'javascript' | 'typescript' | 'python'
@@ -20,7 +19,7 @@ export interface CreateCodeSkillOptions {
   outputSchema: SchemaRecord
   configSchema?: SchemaRecord
   triggers?: SkillTrigger[]
-  tier?: 'advise' | 'aid' | 'represent'
+  confirmBeforeSend?: boolean
   domainKnowledge?: string
   isSkill?: boolean
   timeoutMs?: number
@@ -65,15 +64,13 @@ export function createCodeSkill(options: CreateCodeSkillOptions): Tool {
     createdAt: now,
     updatedAt: now,
     triggers: options.triggers,
-    tier: options.tier,
+    confirmBeforeSend: options.confirmBeforeSend,
     domainKnowledge: options.domainKnowledge,
     isSkill: options.isSkill,
     schemaVersion: resolveSchemaVersion(options.schemaVersion),
   };
 
-  // Derived last, from the finished Skill: the effective gate can depend on the
-  // external action the manifest declares, which is only known once it is built.
-  return withDerivedGate(tool);
+  return tool;
 }
 
 export interface CredentialSourceEntry {
@@ -140,7 +137,7 @@ export interface ExternalActionSkillOptions {
   triggers?: SkillTrigger[]
   timeoutMs?: number
   manifest?: Record<string, unknown>
-  tier?: 'advise' | 'aid' | 'represent'
+  confirmBeforeSend?: boolean
   domainKnowledge?: string
   isSkill?: boolean
   emitEvent?: string | string[]
@@ -255,7 +252,7 @@ export function createExternalActionSkill(options: ExternalActionSkillOptions): 
     configSchema,
     bodyField,
     timeoutMs,
-    tier,
+    confirmBeforeSend,
     domainKnowledge,
     isSkill,
     emitEvent,
@@ -508,7 +505,7 @@ export function createExternalActionSkill(options: ExternalActionSkillOptions): 
       required: ['success', 'system', 'action', 'request', 'response', 'error'],
     } as SchemaRecord),
     triggers,
-    tier,
+    confirmBeforeSend,
     domainKnowledge,
     isSkill,
     emitEvent,
@@ -616,7 +613,7 @@ export interface DeclarativeSkillOptions {
   inputSchema: SchemaRecord
   outputSchema: SchemaRecord
   triggers?: SkillTrigger[]
-  tier?: 'advise' | 'aid' | 'represent'
+  confirmBeforeSend?: boolean
   domainKnowledge?: string
   isSkill?: boolean
   /**
@@ -1213,6 +1210,7 @@ export function createDeclarativeCodeSkill(options: DeclarativeSkillOptions): To
   }
 
   const sourceCode = `(async () => {
+    const schemaVersion = ${JSON.stringify(resolveSchemaVersion(options.schemaVersion))};
     let stage7Runtime;
     try {
       stage7Runtime = require('./stage7-runtime');
@@ -1223,11 +1221,19 @@ export function createDeclarativeCodeSkill(options: DeclarativeSkillOptions): To
     // globals: stage7-runtime is loaded with require(), so it has its own scope
     // and cannot see __skill_config / __skill_credentials declared above. Relying
     // on the globals silently gave every Skill an empty config and no credentials.
-    const ctx = stage7Runtime ? stage7Runtime.context({
+    const ctx = stage7Runtime ? stage7Runtime.context(Object.assign({
       persistenceEnvVar: ${JSON.stringify(persistenceEnvVar)},
       config: typeof __skill_config !== 'undefined' && __skill_config ? __skill_config : {},
       credentials: typeof __skill_credentials !== 'undefined' && __skill_credentials ? __skill_credentials : {},
-    }) : (function () {
+      // Everything the runtime cannot derive: this run's identity and the chain it
+      // belongs to (§8.5), the hydration chains (§5.2), and where the llm /
+      // knowledge / chat ports send their requests (§4.2). schemaVersion is NOT
+      // taken from here: it is the Skill's declared version, set below, and the run
+      // context must not be able to override what the record was written with.
+    }, typeof globalThis.__STAGE7_RUNTIME_OPTIONS !== 'undefined' && globalThis.__STAGE7_RUNTIME_OPTIONS ? globalThis.__STAGE7_RUNTIME_OPTIONS : {}, {
+      schemaVersion: ${JSON.stringify(resolveSchemaVersion(options.schemaVersion))},
+      hydration: typeof globalThis.__STAGE7_HYDRATION !== 'undefined' ? globalThis.__STAGE7_HYDRATION : {},
+    })) : (function () {
       // Fallback runtime (tests, or a host without the shared module). Mirrors the
       // stage7-runtime context shape so handlers that touch ctx.store / ctx.delegate
       // / ctx.render keep working: store is an in-memory map, delegate rejects, and
@@ -1264,6 +1270,27 @@ export function createDeclarativeCodeSkill(options: DeclarativeSkillOptions): To
           }
         },
         delegate: async function (toolId) { throw new Error('Tool execution environment does not support delegation to ' + toolId); },
+        // Same surface as the real runtime (§4.2). Each port fails the way the
+        // runtime fails without a host, rather than being absent: a handler that
+        // reads ctx.llm should get the documented refusal, not a TypeError.
+        tools: {
+          call: async function (toolId) { throw new Error('Tool execution environment does not support delegation to ' + toolId); }
+        },
+        llm: {
+          generateStructured: async function () {
+            throw new Error('ctx.llm.generateStructured is not available in this runtime');
+          }
+        },
+        knowledge: {
+          query: async function () { return []; }
+        },
+        chat: {
+          ask: async function () {
+            throw new Error('ctx.chat.ask cannot pause a run for a reply; return { success: false, error } instead');
+          },
+          notify: async function () {}
+        },
+        loop: { origin: '', depth: 0, maxDepth: 3 },
         render: {
           text: function (id, title, bodyOrLines) {
             return { id: id, title: title, kind: 'text', body: Array.isArray(bodyOrLines) ? bodyOrLines.join('\\n') : String(bodyOrLines) };
@@ -1313,8 +1340,8 @@ export function createDeclarativeCodeSkill(options: DeclarativeSkillOptions): To
     }
   })();`
 
-  // The gate is the tier, full stop (checklist §4.3). An author cannot raise it
-  // and cannot switch it off, for any trigger kind.
+  // The gate is confirmBeforeSend, full stop (checklist §4.3). An author cannot
+  // switch it off for a Skill that needs it, for any trigger kind.
 
   return createCodeSkill({
     id: options.id,
@@ -1342,11 +1369,11 @@ export function createDeclarativeCodeSkill(options: DeclarativeSkillOptions): To
     // one so the event would show up in the Overview trigger graph, but a
     // subscription is also a dispatch edge: the runtime resolves subscribers by
     // id and does not exclude the emitter, so declaring `emitEvent` made the
-    // Skill re-run itself. For a `represent` Skill that meant one user action
+    // Skill re-run itself. For a gated Skill that meant one user action
     // sending the email twice. The event is already visible from the
     // declaration itself, and `GET /triggers` reports it as an emitted event.
     triggers: options.triggers,
-    tier: options.tier,
+    confirmBeforeSend: options.confirmBeforeSend,
     domainKnowledge: options.domainKnowledge,
     isSkill: options.isSkill,
     schemaVersion: options.schemaVersion,

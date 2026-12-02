@@ -33,7 +33,6 @@ export const CTO_ARCHITECTURE_TECH_DEBT_EVALUATOR = createDeclarativeCodeSkill({
       }), { description: 'Pre-formatted user-facing output blocks' }),
     }),
     triggers: ARCH_DEBT_TRIGGERS,
-    tier: 'advise',
     domainKnowledge: 'Architecture pattern analysis, technology stack fit scoring, and modernization roadmap prioritization',
     manifest: {
       ui: { view: 'architecture-roadmap' }

@@ -26,7 +26,11 @@ src/assistants/<assistant-id>/
     └── system-prompt.md
 ```
 
-A **template blueprint** ships at `services/tool-executor/src/assistants/template/` with one file for each of the above slots. Copy it to `services/tool-executor/src/assistants/<your-assistant-id>/` and replace the placeholder values, then wire the new id into `ASSISTANT_IDS` and `REGISTRY` in `src/adk/catalog.ts` and `src/adk/bootstrap.ts`.
+A **template blueprint** ships at `services/tool-executor/src/assistants/template/` with one file for each of the above slots (`assistant.json`, `index.ts`, `knowledge/`, `skills/example-skill.ts`, `tools/example-tool.ts`, `prompts/system-prompt.md`). Copy it to `services/tool-executor/src/assistants/<your-assistant-id>/` and replace the placeholder values. Then wire the new id in three places:
+
+1. `src/adk/catalog.ts` — add the id to `ASSISTANT_IDS` (the `template` folder is deliberately kept out of this list; it is scaffolding, not a live Assistant).
+2. `src/adk/bootstrap.ts` — add `import * as <id> from '../assistants/<id>'` and a `REGISTRY` entry mapping the id to its module and `<id>Workflow`.
+3. The Assistant's `index.ts` must export `<id>Skills` (and, if it keeps them separate, `<id>LowerOrderTools`); `bootstrap.ts`'s `skillsFor` reads those names, and a missing `<id>Skills` export throws at build time.
 
 The folder is an **immutable blueprint** that changes only at deployment time. Everything that changes at runtime (user configuration, persisted records, learned insights, dynamic trigger records) lives in stage7 persistence, never in this folder.
 
@@ -65,34 +69,45 @@ Skills and Tools are declared using the `createDeclarativeCodeSkill` factory fun
 
 ### 2.2 Approval Gating
 
-Approval gating is applied by the runtime; authors do not declare, configure, or opt out of it.
+Every Skill that acts on an external system on the user's behalf sets `confirmBeforeSend: true`, and that flag *is* the approval gate (see `src/adk/gates.ts`). Authors choose the flag; there is no separate tier vocabulary and no way to opt out of the gate for a Skill that needs it.
+
+| `confirmBeforeSend` | Meaning | Gate |
+| --- | --- | --- |
+| `false` (or unset) | Reads state, produces assessments, or produces a work product the user reviews and delivers themselves. | Not gated. |
+| `true` | Acts on an external system on the user's behalf. | Gated on **every** run, regardless of trigger kind. |
 
 Consequences for authors:
 
-* There is no `confirmBeforeSend` field on `SkillConfig`. A Skill that acts on external systems on the user's behalf is gated by the runtime.
+* Set `confirmBeforeSend: true` on every Skill whose handler delivers externally (the scaffold leaves it unset). `npm run adk:validate` reports a Skill that declares a mutating external action without the gate so it is fixed at the definition site.
 * The gate applies regardless of trigger. A gated Skill fired by a schedule or an event is gated exactly like one fired from the Action Button.
 * Lower-order tools carry no gate of their own. A tool that performs external actions is reachable only through a gated higher-order Skill. `npm run adk:validate` rejects a gated tool that is registered as a standalone entry point.
 
+The authoring surface is the `createDeclarativeCodeSkill` factory (`src/adk/code-skill-factory.ts`). Its options are:
+
 ```typescript
-export interface SkillConfig {
+export interface DeclarativeSkillOptions {
   id: string;
   name: string;
   description: string;
-  schemaVersion: number;                   // applies to inputs, configs, and output payloads
+  confirmBeforeSend?: boolean;             // true = approval gate on every run (see table above)
+  schemaVersion?: number;                  // record shape; defaults to 1
+  isSkill: boolean;                        // true = Overview panel; false = lower-order step
   domainKnowledge?: string;
-  inputSchema: JSONSchemaObject;
-  configSchema?: JSONSchemaObject;
-  outputSchema: JSONSchemaObject;
-  triggers: SkillTrigger[];
-  isSkill: boolean;
-  manifest?: Record<string, any>;
+  inputSchema: SchemaRecord;
+  configSchema?: SchemaRecord;
+  outputSchema: SchemaRecord;
+  triggers?: SkillTrigger[];
+  emitEvent?: string | string[];           // business event id(s) announced on success
+  persistenceEnvVar?: string;              // defaults to 'ASSISTANT_HOME'
+  endpointConfigKey?: string;              // config field holding an external endpoint URL
+  manifest?: Record<string, unknown>;      // actionLabel, lowerOrderTools, etc.
   handler: (input: any, ctx: ExecutionContext) => Promise<SkillExecutionResult>;
 }
 ```
 
 ### 2.3 Skill Manifest Properties
 
-The `manifest` object in `SkillConfig` carries static metadata and UX hints. The following properties are recognized:
+The `manifest` object on a Skill carries static metadata and UX hints. The following properties are recognized:
 
 | Property | Type | Description |
 | --- | --- | --- |
@@ -129,9 +144,8 @@ Inputs can reference persisted MongoDB collections to auto-populate selection co
 inputSchema: {
   type: 'object',
   properties: {
-    ticketId: SchemaProps.text({
-      description: 'Ticket identifier',
-      sourceCollection: 'tickets' // Auto-populates picker from the 'tickets' collection
+    ticketId: SchemaProps.reference('tickets', {
+      description: 'Ticket identifier' // renders as a picker populated from the 'tickets' collection
     }),
     issue: SchemaProps.text({ description: 'Issue description' }),
   },
@@ -139,23 +153,27 @@ inputSchema: {
 }
 ```
 
+A collection reference is a string property carrying `format: 'reference'` and `'x-referenceSource': '<collection>'` (produced by `SchemaProps.reference` / `SchemaProps.referenceArray`, see `code-skill-factory.ts`). The Overview panel populates the control from that collection and leaves it empty while the source is unconnected, so a value is chosen rather than hand-typed.
+
 ### 3.2 Config Schema and Secret Storage Flagging
 
-Configuration keys defined in `configSchema` are managed on the Assistant's Settings page and stored in MongoDB. Any property marked `isSecret: true` is routed to the **stage7 Secrets Service** instead. Common keys (for example a shared `SLACK_API_KEY`) are stored centrally and shared across Skills and Assistants.
+Configuration keys defined in `configSchema` are managed on the Assistant's Settings page and stored in MongoDB. Any property marked `sensitive: true` is routed to the **stage7 Secrets Service** instead. Common keys (for example a shared `SLACK_API_KEY`) are stored centrally and shared across Skills and Assistants.
 
 ```typescript
 configSchema: {
   type: 'object',
   properties: {
     apiEndpoint: SchemaProps.text({ description: 'External API base URL' }),
-    apiKey: SchemaProps.text({
+    apiKey: SchemaProps.password({
       description: 'Secret API Access Token',
-      isSecret: true, // Directs storage to the stage7 Secrets Service
+      sensitive: true, // Directs storage to the stage7 Secrets Service
       required: true,
     }),
   },
 }
 ```
+
+`SchemaProps.password` sets `sensitive: true` and `format: 'password'` for you; set `sensitive: true` directly on any other property that must be stored as a secret.
 
 At runtime, configuration is **merged on read**: `configSchema` defaults are merged with persisted Mongo and Secrets values before the handler sees them (Overview §5.1).
 
@@ -167,34 +185,47 @@ The `ctx` object passed to every skill and tool handler provides safe access to 
 
 ### 4.1 Core context
 
+The runtime builds `ctx` in `src/adk/shared/stage7-runtime.js` (the same object the executor injects into the sandbox). The settled surface is:
+
 ```typescript
 export interface ExecutionContext {
-  store: {
-    /**
-     * Loads a persisted collection from the instance Mongo store, passing raw
-     * records through hydration adapters based on schemaVersion (see §5).
-     */
-    load<T = any>(collectionName: string, defaultValue?: T[]): T[];
-    /**
-     * Persists records to Mongo, automatically stamping `_schemaVersion`
-     * and `_updatedAt`.
-     */
-    save<T = any>(collectionName: string, data: T[]): void;
-  };
+  /** The resolved input for this run. */
+  input: any;
   /** Merged configuration: configSchema defaults + persisted values (non-secret). */
   config: Record<string, any>;
-  render: {
-    /** Generates a structured presentation block for Overview panel rendering. */
-    text(type: 'report' | 'card' | 'summary', title: string, lines: string[]): RenderBlock;
+  /** Decrypted secrets from the stage7 Secrets Service, keyed by logical key. */
+  credentials: Record<string, string>;
+  /** Resolves one declared credential, or undefined when it is not configured. */
+  getCredential(logicalKey: string): string | undefined;
+  store: {
+    /** Synchronous local read, falling back to the shared collection store. */
+    load<T = any>(collectionName: string, defaultValue?: T[]): T[];
+    /** Remote-first read (Mongo copy first, local file as fallback). */
+    loadAsync<T = any>(collectionName: string, defaultValue?: T[]): Promise<T[]>;
+    /** Persists records, stamping `_schemaVersion` and `_updatedAt`. */
+    save<T = any>(collectionName: string, data: T[]): void;
+    /** Removes a collection locally and remotely (best effort). */
+    delete(collectionName: string): void;
+    /** Lists collection keys from the remote store. */
+    list(): Promise<string[]>;
   };
-  secrets: {
-    /** Retrieves a decrypted secret value from the stage7 Secrets Service. */
-    get(keyName: string): Promise<string | null>;
+  render: {
+    /** Structured presentation block for the Overview panel. */
+    text(id: string, title: string, lines: string[]): RenderBlock;
+    markdown(id: string, title: string, body: string): RenderBlock;
+    list(id: string, title: string, items: string[]): RenderBlock;
+  };
+  /** Invokes a lower-order tool THROUGH the harness (retry, self-correction, schema stamping). */
+  delegate<T = any>(toolId: string, input: any): Promise<SkillExecutionResult<T>>;
+  emit: {
+    success(result: SkillExecutionResult): SkillExecutionResult;
+    failure(error: unknown): void;
+    notConnected(reason: string, details?: Record<string, unknown>): SkillExecutionResult;
   };
 }
 ```
 
-There is no filesystem path accessor. All persistence goes through the stage7 persistence layer.
+There is no filesystem path accessor; all persistence goes through the stage7 persistence layer. `ctx.delegate` is the delegation path today — the `ctx.tools.call` shape in §4.2 is the proposed name for the same capability.
 
 ### 4.2 Additions required by the Overview **[PROPOSED]**
 
@@ -396,13 +427,13 @@ export const SUPPORT_RESOLVE_TICKET = createDeclarativeCodeSkill({
 
 ### 6.3 Assistant Entry Point (`index.ts`)
 
-Registers skills, tools, and stage mapping for the Assistant folder.
+Registers the Assistant's canonical Skills, its lower-order Tools, and its declared scope. There are deliberately **no stages and no lanes** (`src/adk/workflow-common.ts`): `flow` is a human-readable summary of the territory the Assistant covers, not an execution order, and nothing validates or enforces it as one.
 
 ```typescript
 import { Tool } from '../../types';
 import { SUPPORT_RESOLVE_TICKET } from './skills/manage-ticket';
 import { SUPPORT_SENTIMENT_ANALYSIS } from './tools/ticket-understanding';
-import { annotateStages, createWorkflow } from '../workflow-common';
+import { createWorkflow } from '../../adk/workflow-common';
 
 // Canonical higher-order skills (isSkill: true) -> mount a UX panel on Overview
 export const supportCanonicalSkills: Tool[] = [
@@ -416,20 +447,15 @@ export const supportLowerOrderTools: Tool[] = [
 
 export const supportSkills = [...supportCanonicalSkills, ...supportLowerOrderTools];
 
-annotateStages(supportSkills, {
-  'support-resolve-ticket': 'intake',
-  'support-sentiment-analysis': 'intake',
-});
-
 export const supportWorkflow = createWorkflow({
   assistant: 'Support',
   productObject: 'ticket / customer',
   flow: 'intake → resolution',
-  stages: [
-    { name: 'intake', description: 'Intake and analysis', stageIds: ['support-resolve-ticket', 'support-sentiment-analysis'] },
-  ],
-}, supportSkills);
+  skills: supportSkills,
+});
 ```
+
+`bootstrap.ts` reads `<id>Skills` (and, when present, `<id>LowerOrderTools`) from this module, so those export names are the contract — see §1 and the task list in §11.
 
 ---
 
@@ -704,16 +730,76 @@ If a handler wants to give the user context on an unrecoverable failure, it may 
 
 ## 10. Local Verification & Testing
 
-Assistants can be validated locally using the ADK test runner without a full stage7 deployment.
+Assistants can be validated locally, without a full stage7 deployment, from `services/tool-executor/`:
 
 ```bash
 # Validate blueprint structure, manifest integrity, folder-rule compliance
-# (no assistant-specific env vars or out-of-folder references), and approval-gate rules
-npm run adk:validate src/assistants/<assistant-id>
+# (no assistant-specific env vars or out-of-folder references), and approval-gate rules.
+# Runs in CI on every push/PR and fails the build on any error-level finding.
+npm run adk:validate
 
-# Run unit tests for Assistant skills and tools against a local mock context
-npm run adk:test src/assistants/<assistant-id>
+# Type-check and build the tool-executor (tsc + copy runtime assets)
+npm run build
+
+# Run the Jest unit tests (skills/tools against a local mock context)
+npm test
+
+# Lint (eslint + syntax-check the shared runtime files)
+npm run lint
 ```
+
+There is no separate `adk:test` script: `adk:validate` is the blueprint checker and `npm test` runs the Jest suite.
+
+---
+
+## 11. Task List — Creating a New Assistant from the Scaffold
+
+This is the end-to-end checklist for standing up a new Assistant. It uses the shipped template blueprint at `services/tool-executor/src/assistants/template/` as the starting point; each step names the scaffold file it replaces.
+
+### 11.1 Scaffold the folder
+
+- [ ] **Copy the template.** `cp -r services/tool-executor/src/assistants/template services/tool-executor/src/assistants/<your-assistant-id>` (keep the `knowledge/`, `skills/`, `tools/`, `prompts/` subfolders and `assistant.json` / `index.ts`).
+- [ ] **Rename every id** from `template-*` to `<your-assistant-id>-*` (skill id, tool id, exported symbols, `assistant` name in the workflow).
+
+### 11.2 Fill the manifest and static knowledge
+
+- [ ] **`assistant.json`** — set `id`, `name`, `description`, `version`, and list every static knowledge file under `domainKnowledgeFiles` (the template ships `knowledge/best-practices.md` and `knowledge/domain-rules.md`). On deployment these are seeded into the instance Vector Knowledge Store (§1.1, Overview §4.1). Do **not** add approval/policy knobs here beyond optional *domain* `policies`.
+- [ ] **`knowledge/*.md`** — replace the placeholder best-practices / domain-rules content with real domain knowledge.
+- [ ] **`prompts/system-prompt.md`** — replace the placeholder with the Assistant's system-prompt fragments.
+
+### 11.3 Author lower-order Tools (`tools/`, `isSkill: false`)
+
+- [ ] Replace `tools/example-tool.ts`. Each tool is a `createDeclarativeCodeSkill({ isSkill: false, ... })` that returns a raw payload to its orchestrator and mounts no UI (§2.1, §6.1).
+- [ ] Give each tool an `inputSchema` / `outputSchema`. Lower-order tools carry no gate of their own (§2.2).
+
+### 11.4 Author higher-order Skills (`skills/`, `isSkill: true`)
+
+- [ ] Replace `skills/example-skill.ts`. Each Skill is a `createDeclarativeCodeSkill({ isSkill: true, ... })` that mounts an Overview panel (§2.1, §6.2).
+- [ ] Set `confirmBeforeSend: true` when the handler acts on an external system — this is the approval gate (§2.2). Leave it unset for read-only or user-delivered Skills.
+- [ ] Set `manifest.actionLabel` (short verb phrase for the Action Button) and `manifest.lowerOrderTools` (the tool ids this Skill orchestrates) (§2.3).
+- [ ] Declare `emitEvent` when the run produces a meaningful business change; keep it a single id or a list, and never subscribe the Skill to its own event (§8.2–8.3).
+- [ ] Call lower-order steps with `ctx.delegate(toolId, input)` (or the proposed `ctx.tools.call`), never by invoking another definition's `.handler` directly (§4.1–4.2).
+- [ ] Use `ctx.render.text/markdown/list` for deterministic panel output; keep any `present` card free of stack traces and internal paths (§9).
+
+### 11.5 Wire the Assistant entry point (`index.ts`)
+
+- [ ] Replace `index.ts` with the shape in §6.3: export `<id>CanonicalSkills`, `<id>LowerOrderTools`, `<id>Skills`, and `<id>Workflow = createWorkflow({ assistant, productObject, flow, skills })` (no `stages`/`annotateStages` — they do not exist).
+
+### 11.6 Register the Assistant
+
+- [ ] Add the id to `ASSISTANT_IDS` in `src/adk/catalog.ts` (leave `template` out).
+- [ ] Add `import * as <id> from '../assistants/<id>'` and a `REGISTRY` entry in `src/adk/bootstrap.ts`.
+
+### 11.7 Verify locally
+
+- [ ] `npm run adk:validate` — blueprint structure, folder-rule compliance, and gate/event rules (§8.4, §10).
+- [ ] `npm run build` — type-check and build.
+- [ ] `npm test` — unit tests for the new Skills/Tools.
+- [ ] `npm run lint`.
+
+### 11.8 Deploy
+
+- [ ] Deploy the folder; the folder is the immutable blueprint. All runtime state (configs, records, learnings, dynamic triggers) lives in stage7 persistence, never in the folder (§1, Overview §2.1).
 
 ---
 

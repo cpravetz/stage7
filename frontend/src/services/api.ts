@@ -9,16 +9,33 @@ const api = axios.create({
   },
 });
 
+let refreshPromise: Promise<string | null> | null = null;
+
+const refreshTokenOnce = (): Promise<string | null> => {
+  if (refreshPromise) return refreshPromise;
+  const token = useAuthStore.getState().token || localStorage.getItem('token');
+  if (!token) return Promise.resolve(null);
+
+  refreshPromise = axios.post('/api/auth/refresh', { token })
+    .then((refresh) => {
+      const newToken = refresh.data?.token;
+      if (typeof newToken !== 'string') return null;
+      useAuthStore.getState().setToken(newToken);
+      return newToken;
+    })
+    .finally(() => {
+      refreshPromise = null;
+    });
+  return refreshPromise;
+};
+
 api.interceptors.request.use(
   async (config) => {
     let token = useAuthStore.getState().token || localStorage.getItem('token');
     if (token && authTokenExpiringSoon(token)) {
       try {
-        const refresh = await axios.post('/api/auth/refresh', { token });
-        if (typeof refresh.data?.token === 'string') {
-          token = refresh.data.token;
-          useAuthStore.getState().setToken(token);
-        }
+        const refreshedToken = await refreshTokenOnce();
+        if (refreshedToken) token = refreshedToken;
       } catch (refreshError) {
         const status = (axios.isAxiosError(refreshError) ? refreshError.response?.status : undefined)
           ?? (refreshError as { response?: { status?: number } })?.response?.status;
@@ -47,13 +64,11 @@ api.interceptors.response.use(
     // token — enters the recovery cycle; a 401 from the login or register
     // call itself must surface on the form, not redirect the page.
     const authEndpoint = typeof original?.url === 'string'
-      && /^\/api\/auth\/(?:login|register|refresh|verify)(?:[/?]|$)/.test(original.url);
+      && /^\/(?:api\/)?auth\/(?:login|register|refresh|verify)(?:[/?]|$)/.test(original.url);
     if (!authEndpoint && error.response?.status === 401 && !original._retry && (useAuthStore.getState().token || localStorage.getItem('token'))) {
       original._retry = true;
-      const token = useAuthStore.getState().token || localStorage.getItem('token');
       try {
-        const res = await axios.post('/api/auth/refresh', { token });
-        const newToken = res.data?.token;
+        const newToken = await refreshTokenOnce();
         if (newToken) {
           useAuthStore.getState().setToken(newToken);
           original.headers.Authorization = `Bearer ${newToken}`;

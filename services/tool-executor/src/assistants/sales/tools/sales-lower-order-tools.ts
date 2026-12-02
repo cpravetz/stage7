@@ -18,7 +18,6 @@ const DELIVERABLE_ONLY_SYSTEM_PROMPT = [
 export const SALES_OUTREACH_DRAFTER: Tool = {
   id: 'sales-outreach-drafter',
   domainKnowledge: 'Sales outreach methodology, personalization frameworks, subject-line testing, and sequence design',
-  tier: 'advise',
   schemaVersion: 1,
   name: 'Sales Outreach Drafter',
   description: 'Draft sales outreach messages from supplied recipient and variable values. Templates that need an unsupplied variable are skipped and reported rather than filled with invented text, subject variants are deduplicated, and nothing is ever sent.',

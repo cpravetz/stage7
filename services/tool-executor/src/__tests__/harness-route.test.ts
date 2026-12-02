@@ -42,8 +42,8 @@ describe('harness routes', () => {
         skills: [{ skillId: 'summarise', name: 'Summarise' }],
       },
       metadata: { learning: { enabled: true } },
-      // The tiers are the platform's assertion about the assistant's skills.
-      skills: [{ id: 'summarise', tier: 'advise' }],
+      // The approval flags are the platform's assertion about the assistant's skills.
+      skills: [{ id: 'summarise' }],
       candidates: [
         {
           id: 'edit-1',

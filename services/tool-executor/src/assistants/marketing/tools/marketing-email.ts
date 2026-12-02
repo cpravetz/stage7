@@ -8,7 +8,7 @@ export const MARKETING_EMAIL = createExternalActionSkill({
       { kind: 'event', on: 'Campaign content is ready to send', eventId: 'marketing.campaign_content.published' },
     ],
     id: 'marketing-email',
-    tier: 'represent',
+    confirmBeforeSend: true,
     isSkill: false,
     name: 'Marketing Email',
     description: 'Draft, schedule, send, and measure marketing email campaigns through a configurable email system.',

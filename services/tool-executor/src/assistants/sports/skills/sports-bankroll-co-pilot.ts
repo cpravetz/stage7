@@ -29,7 +29,6 @@ export const BANKROLL_CO_PILOT = createDeclarativeCodeSkill({
   persistenceEnvVar: 'SPORTS_GROUP_B_HOME',
   inputSchema: BANKROLL_COPILOT_INPUT,
   outputSchema: sportsResultSchema('Bankroll check result'),
-  tier: 'aid',
   domainKnowledge: 'Bankroll management mathematics, Kelly Criterion, responsible gambling',
   triggers: [
     { kind: 'schedule', cadence: 'Pre-bet risk check' },

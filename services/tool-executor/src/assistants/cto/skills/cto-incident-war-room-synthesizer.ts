@@ -30,7 +30,6 @@ export const CTO_INCIDENT_WAR_ROOM_SYNTHESIZER = createDeclarativeCodeSkill({
       }), { description: 'Pre-formatted user-facing output blocks' }),
     }),
     triggers: INCIDENT_WAR_ROOM_TRIGGERS,
-    tier: 'advise',
     domainKnowledge: 'Incident correlation techniques, signal triage, hypothesis formation, and mitigation sequencing',
     manifest: {
       ui: { view: 'incident-timeline' }

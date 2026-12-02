@@ -36,7 +36,6 @@ const healthcarePatientCarePlanEducationalBriefingCopilot = createDeclarativeCod
   name: 'Patient Care Plan & Educational Briefing Co-Pilot',
   description: 'Generate a structured, plain-language care-plan briefing from supplied clinician-authored condition, goals, medications, and education topics without changing treatment.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'aid',
   domainKnowledge: 'Care plan development, medication management, and patient education briefing',
   inputSchema: createSchemaRecord({
     condition: SchemaProps.text({ description: 'Condition or care need supplied by the clinician' }),

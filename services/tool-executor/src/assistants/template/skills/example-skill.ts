@@ -5,7 +5,6 @@ export const TEMPLATE_EXAMPLE_SKILL = createDeclarativeCodeSkill({
   id: 'template-example-skill',
   name: 'Example Skill',
   description: 'Replace with a description of what this skill does.',
-  tier: 'advise',
   schemaVersion: 1,
   isSkill: true,
   manifest: {

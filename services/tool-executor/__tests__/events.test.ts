@@ -77,22 +77,22 @@ describe('emittedEventId', () => {
 
 describe('altersData', () => {
   it('is true for a represent Skill, which acts on external systems', () => {
-    expect(altersData(tool({ id: 'x', tier: 'represent' }))).toBe(true);
+    expect(altersData(tool({ id: 'x', confirmBeforeSend: true }))).toBe(true);
   });
 
   it('is false for a read-only Skill even when it calls an external system', () => {
     // The regression this rule exists to prevent: `system` was a proxy for
     // "mutating", and it flagged six read-only analyzers in the shipped
     // catalogue. Calling an analytics endpoint does not change anything.
-    expect(altersData(tool({ id: 'x', tier: 'aid', manifest: { system: 'sendgrid' } }))).toBe(false);
+    expect(altersData(tool({ id: 'x', manifest: { system: 'sendgrid' } }))).toBe(false);
     expect(
-      altersData(tool({ id: 'x', tier: 'advise', manifest: { system: 'content_intelligence', action: 'analyze' } })),
+      altersData(tool({ id: 'x', manifest: { system: 'content_intelligence', action: 'analyze' } })),
     ).toBe(false);
   });
 
   it('is false for an advisory or assisting Skill', () => {
-    expect(altersData(tool({ id: 'x', tier: 'advise' }))).toBe(false);
-    expect(altersData(tool({ id: 'x', tier: 'aid' }))).toBe(false);
+    expect(altersData(tool({ id: 'x', }))).toBe(false);
+    expect(altersData(tool({ id: 'x', }))).toBe(false);
   });
 });
 
@@ -113,7 +113,7 @@ describe('subscriberMatches', () => {
 describe('buildCompletionEvent', () => {
   it('describes the run and carries its output for a downstream Skill', () => {
     const [event] = buildCompletionEvents({
-      tool: tool({ id: 'vendor-check', name: 'Vendor Check', tier: 'represent' }),
+      tool: tool({ id: 'vendor-check', name: 'Vendor Check', confirmBeforeSend: true }),
       assistantId: 'event',
       executionId: 'exec_1',
       workspaceId: 'ws_1',
@@ -128,7 +128,6 @@ describe('buildCompletionEvent', () => {
       assistantId: 'event',
       skillId: 'vendor-check',
       skillName: 'Vendor Check',
-      tier: 'represent',
       executionId: 'exec_1',
       workspaceId: 'ws_1',
       emittedAt: AT.toISOString(),
@@ -178,14 +177,13 @@ describe('ToolExecutor event emission', () => {
   it('emits an event for a run that declared none', async () => {
     const log = createInMemoryEventLog();
     const emit = emitter(log);
-    const writer = tool({ id: 'silent-writer', tier: 'represent' });
+    const writer = tool({ id: 'silent-writer', confirmBeforeSend: true });
 
     await emit(writer, { wrote: 1 }, undefined, 'event');
 
     expect(log.entries).toHaveLength(1);
     expect(log.entries[0]).toMatchObject({
       skillId: 'silent-writer',
-      tier: 'represent',
       kind: 'derived',
     });
     expect(log.entries[0].id).toBe('event.silent-writer.completed');
@@ -194,7 +192,7 @@ describe('ToolExecutor event emission', () => {
   it('emits the declared id when the Skill chose one', async () => {
     const log = createInMemoryEventLog();
     const emit = emitter(log);
-    const booker = tool({ id: 'booker', tier: 'represent', manifest: { emitEvent: 'vendor.contract.booked' } });
+    const booker = tool({ id: 'booker', confirmBeforeSend: true, manifest: { emitEvent: 'vendor.contract.booked' } });
 
     await emit(booker, {}, undefined, 'event');
 
@@ -204,7 +202,7 @@ describe('ToolExecutor event emission', () => {
   it('records the execution id and workspace so the log is traceable', async () => {
     const log = createInMemoryEventLog();
     const emit = emitter(log);
-    const writer = tool({ id: 'writer', tier: 'represent' });
+    const writer = tool({ id: 'writer', confirmBeforeSend: true });
 
     await emit(writer, { wrote: 1 }, 'ws_42', 'event', 'exec_42');
 

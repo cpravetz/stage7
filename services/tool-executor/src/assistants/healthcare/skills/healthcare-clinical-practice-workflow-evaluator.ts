@@ -36,7 +36,6 @@ export const healthcareClinicalPracticeWorkflowEvaluator = createDeclarativeCode
   name: 'Clinical Practice & Workflow Evaluator',
   description: 'Evaluate supplied scheduling, completion, no-show, wait-time, and billing-delay records to identify deterministic operational bottlenecks without making clinical claims.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Healthcare clinic operations, scheduling metrics, workflow efficiency, and billing-delay analysis',
   inputSchema: createSchemaRecord({
     locationMetrics: SchemaProps.objectArray(SchemaProps.object({

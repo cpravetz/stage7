@@ -141,7 +141,6 @@ export const CAREER_JOB_DISCOVERY: Tool = createDeclarativeCodeSkill({
       phrase_examples: ['Discover jobs', 'Find matching roles', 'Search for jobs', 'What jobs are open for me'],
     },
   ],
-  tier: 'advise',
   domainKnowledge: 'Job board search & discovery operations across ATS systems, public feeds, and aggregator APIs.',
   isSkill: false,
   manifest: {

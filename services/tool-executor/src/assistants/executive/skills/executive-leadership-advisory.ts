@@ -72,7 +72,6 @@ const leadershipAdvisory = createDeclarativeCodeSkill({
   id: 'executive-leadership-advisory',
   name: 'Leadership Advisory',
   description: 'Coaching plans, decision frameworks, leadership/EQ/presence assessments, communication analysis and coaching. All outputs derived from supplied input. Use focusArea to select.',
-  tier: 'advise',
   domainKnowledge: 'Executive coaching, leadership assessment, decision frameworks, communication strategy',
   persistenceEnvVar: 'ASSISTANT_HOME',
   manifest: {

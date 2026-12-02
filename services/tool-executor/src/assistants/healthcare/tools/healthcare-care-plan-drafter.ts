@@ -26,7 +26,6 @@ const CLINICAL_SAFETY_SYSTEM_PROMPT = [
 export const HEALTHCARE_CARE_PLAN_DRAFTER: Tool = {
   id: 'healthcare-care-plan-drafter',
   domainKnowledge: 'Care plan development, medication management, patient education briefing, and plain-language clinical communication',
-  tier: 'advise',
   schemaVersion: 1,
   name: 'Healthcare Care Plan Drafter',
   description:

@@ -6,7 +6,7 @@ import http from 'http';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { spawn } from 'child_process';
-import { STORE_WRITE_LOG } from '../adk/events';
+import { STORE_WRITE_LOG, LOOP_MARKER } from '../adk/events';
 import type { StoreWrite } from '../adk/events';
 
 export interface CodeExecutionOptions {
@@ -40,6 +40,48 @@ export interface CodeExecutionOptions {
   persistenceEnvVar?: string;
   // Optional callback for tool execution bridge
   executorCallback?: (toolId: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  /**
+   * Everything the sandbox `ctx` needs beyond input/config/credentials
+   * (ADK_DEVELOPER_GUIDE.md §4). Serialized into the prelude as plain JSON so the
+   * runtime module — which cannot see this script's scope — can build the same
+   * object the host describes: hydration chains per collection, the declared
+   * schema version, this run's identity, and the event-loop marker.
+   */
+  runtime?: SandboxRuntimeOptions;
+}
+
+/**
+ * Per-run values the sandbox runtime cannot derive on its own.
+ *
+ * Hydration adapters are functions, so they travel as source text and are
+ * re-materialized in the sandbox by `construct`. That keeps the write path
+ * identical: an adapter is written once and runs in both processes.
+ */
+export interface SandboxRuntimeOptions {
+  executionId?: string;
+  assistantId?: string;
+  tenantId?: string;
+  /** The Skill's declared record version; stamped on every write. */
+  schemaVersion?: number;
+  /** `{ collectionName: adapter[] }`, each adapter `{ toVersion, upgrade }`. */
+  hydration?: Record<string, Array<{ toVersion: number; upgrade: (...args: unknown[]) => unknown }>>;
+  /** Where the llm / knowledge / chat ports send their requests. */
+  endpoints?: { brainUrl?: string; workerUrl?: string; toolExecutorUrl?: string };
+  /** Dispatch chain this run belongs to, continued from the run that triggered it. */
+  loop?: { origin?: string; depth?: number; maxDepth?: number };
+}
+
+/**
+ * The event-loop marker one sandbox run hands back to the executor (§8.5).
+ *
+ * Every event a run announces carries this, so a re-fire arriving on a later
+ * tick — from the scheduler or a durable event stream — can be attributed to the
+ * chain that started it and stopped at the depth limit.
+ */
+export interface LoopMarker {
+  origin: string;
+  depth: number;
+  maxDepth: number;
 }
 
 export interface IsolatedHttpMock {
@@ -65,6 +107,13 @@ export interface CodeExecutionResult {
    * whether to announce it.
    */
   storeWrites?: StoreWrite[];
+  /**
+   * The dispatch chain this run executed in (§8.5). Undefined for a run that did
+   * not start from an event; otherwise `depth` is one more than the dispatch that
+   * triggered it. The executor stamps events with it so a cross-tick re-fire can
+   * be attributed and stopped.
+   */
+  loop?: LoopMarker;
 }
 
 export interface CodeExecutorCredentials {
@@ -455,6 +504,38 @@ const code = options.code;
     'function __getCredentialSource(logicalKey) {\n' +
     '  return __credential_sources.find(s => s.logicalKey === logicalKey);\n' +
     '}\n' +
+    // Runtime context the sandbox cannot derive for itself (§4, §5, §8.5).
+    // Hydration adapters arrive as source text and are re-created here, so the
+    // adapter the host describes is the adapter the write path runs.
+    'function __stage7Hydration() {\n' +
+    '  const spec = ' + JSON.stringify(serializeHydration(options.runtime?.hydration)) + ';\n' +
+    '  const chains = {};\n' +
+    '  for (const collectionName of Object.keys(spec)) {\n' +
+    '    chains[collectionName] = spec[collectionName].map(function (adapter) {\n' +
+    '      let upgrade = function (doc) { return doc; };\n' +
+    '      try {\n' +
+    '        upgrade = new Function(\'return (\' + adapter.upgrade + \');\')();\n' +
+    '      } catch (e) {\n' +
+    '        // An adapter that cannot be rebuilt is skipped rather than silently\n' +
+    '        // half-applied; the document stays at its stored version.\n' +
+    '      }\n' +
+    '      return { toVersion: adapter.toVersion, upgrade: upgrade };\n' +
+    '    });\n' +
+    '  }\n' +
+    '  return chains;\n' +
+    '}\n' +
+    'const __stage7_runtime_options = ' + JSON.stringify({
+      persistenceEnvVar: options.persistenceEnvVar,
+      schemaVersion: options.runtime?.schemaVersion,
+      executionId: options.runtime?.executionId,
+      assistantId: options.runtime?.assistantId,
+      tenantId: options.runtime?.tenantId,
+      endpoints: options.runtime?.endpoints,
+      loop: options.runtime?.loop,
+    }) + ';\n' +
+    'globalThis.__STAGE7_RUNTIME_OPTIONS = __stage7_runtime_options;\n' +
+    'globalThis.__STAGE7_HYDRATION = __stage7Hydration();\n' +
+    'globalThis.__STAGE7_LOOP = JSON.parse(' + JSON.stringify(JSON.stringify(options.runtime?.loop || null)) + ');\n' +
     // Per-execution vault credential, consumed by the inlined stage7-auth.js
     // below (its vault fetch reads globalThis.__STAGE7_VAULT_TOKEN). Assigned
     // as a true global — a top-level `const` would not be visible through
@@ -899,6 +980,10 @@ function cleanupAndResolve(
     if (writes && result.success) {
       result.storeWrites = writes;
     }
+    const loop = readLoopMarker(sandboxDir);
+    if (loop) {
+      result.loop = loop;
+    }
     if (fs.existsSync(scriptPath)) {
       fs.unlinkSync(scriptPath);
     }
@@ -940,4 +1025,50 @@ function readWriteLog(sandboxDir: string): StoreWrite[] | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The loop marker the sandbox recorded, if it recorded one (§8.5).
+ *
+ * Written to a sidecar for the same reason as the write log: the sandbox env is
+ * cleared and its directory is deleted as soon as the process closes.
+ */
+function readLoopMarker(sandboxDir: string): LoopMarker | undefined {
+  try {
+    const filePath = path.join(sandboxDir, LOOP_MARKER);
+    if (!fs.existsSync(filePath)) return undefined;
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return undefined;
+    const origin = typeof parsed.origin === 'string' ? parsed.origin : '';
+    const depth = Number.isFinite(parsed.depth) ? Number(parsed.depth) : 0;
+    const maxDepth = Number.isFinite(parsed.maxDepth) ? Number(parsed.maxDepth) : 3;
+    if (!origin) return undefined;
+    return { origin, depth, maxDepth };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Serialize hydration adapter chains for the sandbox.
+ *
+ * The adapter's `upgrade` is its own source text, as `Function.prototype.toString`
+ * renders it. A bound or native function has no reconstructable source, so it is
+ * dropped with the chain left intact — a missing step is caught by the parity test
+ * rather than silently shipping an adapter that does nothing in the sandbox only.
+ */
+function serializeHydration(
+  hydration: SandboxRuntimeOptions['hydration'] | undefined,
+): Record<string, Array<{ toVersion: number; upgrade: string }>> {
+  const out: Record<string, Array<{ toVersion: number; upgrade: string }>> = {};
+  for (const [collection, adapters] of Object.entries(hydration || {})) {
+    const serialized: Array<{ toVersion: number; upgrade: string }> = [];
+    for (const adapter of adapters || []) {
+      const source = adapter?.upgrade ? Function.prototype.toString.call(adapter.upgrade) : '';
+      if (!source || /\[native code\]/.test(source)) continue;
+      serialized.push({ toVersion: adapter.toVersion, upgrade: source });
+    }
+    if (serialized.length > 0) out[collection] = serialized;
+  }
+  return out;
 }

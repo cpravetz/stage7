@@ -49,7 +49,6 @@ export const NARRATIVE_ARC_PACING_EVALUATOR = createDeclarativeCodeSkill({
     // run without it, so nothing else can invoke it.
     { kind: 'user', phrase_examples: ['Evaluate the pacing of this script', 'Is this act two too slow', 'Recommend structural rewrites'] },
   ],
-  tier: 'advise',
   domainKnowledge: 'Narrative structure, pacing analysis, story theory, genre conventions',
   isSkill: true,
   manifest: {},

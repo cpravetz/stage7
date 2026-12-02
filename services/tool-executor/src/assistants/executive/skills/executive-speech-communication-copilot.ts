@@ -41,7 +41,6 @@ export const SPEECH_COMMUNICATION_COPILOT = createDeclarativeCodeSkill({
   name: 'Speech & Communication Co-Pilot',
   description: 'Draft executive speeches, board communications, stakeholder messages, and leadership communications with tone, structure, and messaging guidance.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'aid',
   domainKnowledge: 'Executive communication strategy, speechwriting, board governance communication, crisis communication, stakeholder messaging frameworks',
   inputSchema: SPEECH_INPUT,
   outputSchema: executiveResultSchema('Speech and communication drafts with structure and messaging guidance'),

@@ -327,9 +327,9 @@ export class HarnessEditService {
    * Works out the gate for the assistant's skills.
    *
    * The skills come from the harness — the tools and the skills it names — and
-   * their tiers come from the tool registry, so the gate is derived from the
-   * same `tier` the runtime enforces rather than from anything the harness
-   * says about itself.
+   * their approval flags come from the tool registry, so the gate is derived
+   * from the same `confirmBeforeSend` the runtime enforces rather than from
+   * anything the harness says about itself.
    */
   private buildPolicy(request: HarnessEvolveRequest): HarnessGatePolicy {
     if (request.skills && request.skills.length > 0) {
@@ -346,7 +346,7 @@ export class HarnessEditService {
 
     const skills: HarnessSkillFacts[] = [...ids].map((id) => {
       const tool = this.registry?.get(id);
-      return { id, tier: tool?.tier, manifest: tool?.manifest as Record<string, unknown> | undefined };
+      return { id, confirmBeforeSend: tool?.confirmBeforeSend, manifest: tool?.manifest as Record<string, unknown> | undefined };
     });
 
     return { skills };

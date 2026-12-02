@@ -3,22 +3,13 @@
  *
  * The three primitives in ADK_OVERVIEW.md §1 — Assistants, Skills and Tools —
  * meet here as types. Everything else in `src/adk` is a rule about these types
- * rather than a rule of its own: the tier table drives approval (Overview §2.4),
- * `isSkill` draws the UI boundary (Overview §3.1), and `schemaVersion` lets a
- * deployed folder keep working against records written by an older one
- * (Overview §5).
+ * rather than a rule of its own: `confirmBeforeSend` drives approval (an author
+ * sets it per Skill), `isSkill` draws the UI boundary (Overview §3.1), and
+ * `schemaVersion` lets a deployed folder keep working against records written by
+ * an older one (Overview §5).
  */
 
 import type { SchemaRecord, SkillTrigger, Tool } from '../types';
-
-/** ADK_OVERVIEW.md §2.4. Exactly one tier per Skill, and it alone drives approval. */
-export const GOVERNANCE_TIERS = ['advise', 'aid', 'represent'] as const;
-
-export type GovernanceTier = (typeof GOVERNANCE_TIERS)[number];
-
-export function isGovernanceTier(value: unknown): value is GovernanceTier {
-  return typeof value === 'string' && (GOVERNANCE_TIERS as readonly string[]).includes(value);
-}
 
 /**
  * The immutable blueprint of an Assistant, as read from its own folder
@@ -75,11 +66,37 @@ export interface ExecutionContext {
   /** Decrypted secrets from the stage7 Secrets Service. */
   credentials: Record<string, string>;
   getCredential(logicalKey: string): string | undefined;
+  /**
+   * Persistence for instance data (Overview §5, §5.2).
+   *
+   * `load`/`save` are **synchronous**, and `load` returns hydrated records: the
+   * runtime that actually runs a Skill is `stage7-runtime.js`, whose handlers use
+   * the return value directly. Typing them as `Promise` here described an
+   * implementation nothing executed, and cost every handler that followed it.
+   * `loadAsync` is the remote-first read for a handler that can await.
+   */
   store: {
-    /** Loads a collection through its hydration adapters (Overview §5.1.3). */
-    load<T = any>(collectionName: string, defaultValue?: T[]): Promise<T[]>;
-    /** Persists records, stamping `_schemaVersion` and `_updatedAt` (Overview §5.1.2). */
-    save<T = any>(collectionName: string, data: T[]): Promise<void>;
+    /** Synchronous read, hydrated through the collection's adapter chain. */
+    load<T = any>(collectionName: string, defaultValue?: T[]): T[];
+    /** Remote-first read (Mongo copy first, local file as fallback). */
+    loadAsync<T = any>(collectionName: string, defaultValue?: T[]): Promise<T[]>;
+    /**
+     * Persists records. Reconciles by record id against the stored collection
+     * rather than replacing it, so a concurrent run's records survive; stamps
+     * `_schemaVersion`, `_updatedAt` and `_rev` on the records it touches.
+     * Throws `StoreConflictError` when a record carrying a stale `_rev` changed.
+     */
+    save<T = any>(collectionName: string, data: T[]): void;
+    /** Creates one record; fails when its id already exists. */
+    put<T = any>(collectionName: string, doc: T): T;
+    /** Updates one record by id; fails on a stale `_rev`. */
+    update<T = any>(collectionName: string, doc: T): T;
+    /** Removes one record by id. Returns whether it was there. */
+    remove(collectionName: string, id: string): boolean;
+    /** Removes a collection locally and remotely (best effort). */
+    delete(collectionName: string): void;
+    /** Lists collection keys from the remote store. */
+    list(): Promise<string[]>;
   };
   render: {
     text(type: 'report' | 'card' | 'summary', title: string, lines: string[]): RenderBlock;
@@ -99,6 +116,18 @@ export interface ExecutionContext {
   tools: {
     call<T = any>(toolId: string, input: any): Promise<SkillExecutionResult<T>>;
   };
+  /**
+   * Delegation, under the name §4.1 shipped first. Identical to `ctx.tools.call`:
+   * one function behind two names, because having them behave differently would
+   * be the bug.
+   */
+  delegate<T = any>(toolId: string, input: any): Promise<SkillExecutionResult<T>>;
+  /** The dispatch chain this run belongs to (§8.5). */
+  loop: {
+    origin: string;
+    depth: number;
+    maxDepth: number;
+  };
   emit: {
     success(result: SkillExecutionResult): SkillExecutionResult;
     failure(error: unknown): void;
@@ -117,7 +146,6 @@ export interface SkillBlueprint {
   id: string;
   name: string;
   description: string;
-  tier: GovernanceTier;
   schemaVersion: number;
   isSkill: boolean;
   inputSchema: SchemaRecord;

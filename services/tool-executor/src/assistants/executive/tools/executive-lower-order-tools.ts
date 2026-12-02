@@ -19,7 +19,6 @@ export const EXECUTIVE_COMMUNICATION_DRAFTER: Tool = {
   id: 'executive-communication-drafter',
   domainKnowledge:
     'Executive communication strategy, speechwriting, board governance communication, crisis communication, stakeholder messaging frameworks',
-  tier: 'advise',
   schemaVersion: 1,
   name: 'Executive Communication Drafter',
   description:

@@ -36,7 +36,6 @@
  */
 
 import type { Tool } from '../types';
-import type { GovernanceTier } from './types';
 
 /** Suffix on the derived id of a run that simply finished. */
 export const COMPLETION_EVENT_SUFFIX = '.completed';
@@ -181,6 +180,36 @@ export interface StoreWrite {
 export const STORE_WRITE_LOG = '.stage7-store-writes.json';
 
 /**
+ * Sidecar name for the dispatch chain a sandbox run belongs to (§8.5).
+ *
+ * The sandbox has its own process, so the marker travels on disk for the same
+ * reason the write log does: the executor has to read it after the process it
+ * describes has already exited.
+ */
+export const LOOP_MARKER = '.stage7-loop.json';
+
+/**
+ * Where an event sits in the chain of dispatches that produced it (§8.5).
+ *
+ * `origin` is the execution that started the chain — stable across every run the
+ * chain causes — and `depth` counts dispatches from it. `MAX_EVENT_LOOP_DEPTH` is
+ * the point at which the scheduler stops and refuses to continue, so a Skill that
+ * triggers itself can loop a bounded number of times and no more.
+ */
+export interface EventOrigin {
+  origin: string;
+  depth: number;
+}
+
+/**
+ * Dispatches allowed in one chain before the scheduler refuses to continue it.
+ *
+ * Sized for legitimate chains — a dispatcher, three downstream stages — and far
+ * short of anything a runaway self-subscription reaches in a minute of ticking.
+ */
+export const MAX_EVENT_LOOP_DEPTH = 3;
+
+/**
  * Keys that hold a Skill's own bookkeeping, not domain data.
  *
  * Empty in the shipped catalogue, and deliberately so: the six keys that look like
@@ -283,7 +312,6 @@ export interface SkillEvent {
   assistantId: string;
   skillId: string;
   skillName: string;
-  tier: GovernanceTier;
   executionId?: string;
   workspaceId?: string;
   emittedAt: string;
@@ -291,31 +319,24 @@ export interface SkillEvent {
   data?: unknown;
   /** Why the run failed or was aborted, for `status: 'failed' | 'aborted'`. */
   error?: string;
+  /** The dispatch chain this run belongs to (§8.5). */
+  origin?: string;
+  /** How many dispatches deep in that chain this run was. */
+  depth?: number;
 }
 
 /**
  * Whether this Skill is expected to change something.
  *
  * Used by governance to decide when an undeclared event is worth flagging. A
- * `represent` Skill acts on external systems, so a change it makes is invisible
- * to anything that is not listening for an event.
+ * gated Skill acts on external systems, so a change it makes is invisible to
+ * anything that is not listening for an event.
  *
- * The tier is the whole signal, because it is the question the tier already
- * answers: `represent` acts on the world, `advise` and `aid` present analysis and
- * recommendations. In the shipped catalogue the two agree exactly — all 55 gated
- * Skills are `represent`, and no `advise` or `aid` Skill is gated.
- *
- * An earlier version also read "has an external `system`" as mutating, as a proxy
- * for "calls out to something". That flagged six read-only analyzers
- * (`content-performance-seo`, `education-learner-insight`,
- * `marketing-market-research`, `marketing-audience-insights`,
- * `product-data-analysis-user`, `songwriter_genre_trend_evaluator`) as Skills that
- * change data. Telling a content analytics reader to declare what it changed
- * would have produced six invented business events, which is worse than the false
- * positive it was meant to catch.
+ * The author-set `confirmBeforeSend` flag is the whole signal: a gated Skill
+ * acts on the world, an ungated one presents analysis and recommendations.
  */
 export function altersData(tool: Tool): boolean {
-  return tool.tier === 'represent';
+  return tool.confirmBeforeSend === true;
 }
 
 /**
@@ -342,6 +363,11 @@ export function buildCompletionEvents(options: {
    * empty array when the run produced none, which is different from omitting it.
    */
   ids?: string[];
+  /**
+   * The dispatch chain this run belongs to. Events without it cannot be told
+   * apart from a first run, so the loop guard treats them as depth 0.
+   */
+  loop?: { origin?: string; depth?: number };
 }): SkillEvent[] {
   const { tool } = options;
   const declared = options.derivedOnly ? [] : declaredEventIds(tool);
@@ -363,9 +389,10 @@ export function buildCompletionEvents(options: {
     assistantId: options.assistantId,
     skillId: tool.id,
     skillName: tool.name,
-    tier: (tool.tier ?? 'advise') as GovernanceTier,
     ...(options.executionId ? { executionId: options.executionId } : {}),
     ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+    ...(options.loop?.origin ? { origin: options.loop.origin } : {}),
+    ...(options.loop?.depth !== undefined ? { depth: options.loop.depth } : {}),
     emittedAt: options.emittedAt.toISOString(),
     ...(options.data !== undefined ? { data: options.data } : {}),
   }));
@@ -464,6 +491,7 @@ export function buildOutcomeEvent(options: {
   executionId?: string;
   workspaceId?: string;
   emittedAt: Date;
+  loop?: { origin?: string; depth?: number };
 }): SkillEvent {
   const { tool } = options;
   return {
@@ -473,9 +501,10 @@ export function buildOutcomeEvent(options: {
     assistantId: options.assistantId,
     skillId: tool.id,
     skillName: tool.name,
-    tier: (tool.tier ?? 'advise') as GovernanceTier,
     ...(options.executionId ? { executionId: options.executionId } : {}),
     ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+    ...(options.loop?.origin ? { origin: options.loop.origin } : {}),
+    ...(options.loop?.depth !== undefined ? { depth: options.loop.depth } : {}),
     emittedAt: options.emittedAt.toISOString(),
     error: options.error,
   };

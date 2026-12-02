@@ -5,6 +5,8 @@ import workspaceRoutes from './routes/workspaces';
 import watchRoutes from './routes/watches';
 import triggerRoutes from './routes/triggers';
 import eventRoutes from './routes/events';
+import approvalRoutes from './routes/approvals';
+import chatRoutes from './routes/chat';
 import mcpServerRoutes from './routes/mcpServers';
 import mcpDiscoveryRoutes from './routes/mcpDiscovery';
 import skillStoreRoutes from './routes/skill-store';
@@ -163,6 +165,8 @@ app.use('/api/tool-executor/workspaces', workspaceRoutes);
 app.use('/api/tool-executor/watches', watchRoutes);
 app.use('/api/tool-executor/triggers', triggerRoutes);
 app.use('/api/tool-executor/events', eventRoutes);
+app.use('/api/tool-executor', approvalRoutes);
+app.use('/api/tool-executor', chatRoutes);
 
 // Skill persistence. Mounted at the root because the runtime in spawned
 // skill processes addresses it as /api/skill-store, not under the

@@ -27,7 +27,6 @@ export const ADAPTIVE_PERSONALIZATION = createDeclarativeCodeSkill({
     },
     required: ['success'],
   },
-  tier: 'advise',
   isSkill: true,
   domainKnowledge: 'Adaptive learning theory, differentiated instruction, formative assessment, learner analytics',
   triggers: [
