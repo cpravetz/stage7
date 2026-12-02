@@ -5,9 +5,10 @@ import missionRoutes from './routes/missions';
 import brainPersistenceRoutes from './routes/brainPersistence';
 import vectorRoutes from './routes/vectors';
 import { artifactsService } from './services/ArtifactsService';
-import { healthRouter, logger } from '@stage7/shared';
+import { healthRouter, logger, errorHandler, requestId } from '@stage7/shared';
 
 const app: express.Application = express();
+app.use(requestId());
 app.use(express.json({ limit: '50mb' }));
 
 app.use('/api/artifacts', healthRouter({
@@ -33,6 +34,10 @@ if (localDir) {
   app.use('/files', express.static(resolved, { index: false }));
   logger.info({ localDir: resolved }, 'Serving local artifact files at /files');
 }
+
+// OD-19 D4: terminal JSON handler — nothing falls through to Express's
+// bare-text finalhandler.
+app.use(errorHandler());
 
 const PORT = process.env.PORT || 4200;
 
