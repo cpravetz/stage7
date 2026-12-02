@@ -1,4 +1,4 @@
-import { httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { Stage7Error, httpRequest, interServiceTimeoutMs, logger } from '@stage7/shared';
 
 /**
  * Service-token client: mints and caches a bearer token from the auth
@@ -42,9 +42,11 @@ export function serviceCredentials(env: NodeJS.ProcessEnv = process.env): { serv
   const serviceId = env[SERVICE_ID_ENV];
   const apiKey = env[SERVICE_API_KEY_ENV];
   if (!serviceId || !apiKey) {
-    throw new Error(
+    // OD-19 D3: typed 503 naming the env VAR NAMES — never any value.
+    throw new Stage7Error(
       `${SERVICE_ID_ENV} and ${SERVICE_API_KEY_ENV} must be configured: ` +
-      'the vault requires service-token authentication (hardened in PR #121)',
+      'the tool executor has no service identity; the vault requires service-token authentication (hardened in PR #121)',
+      503,
     );
   }
   return { serviceId, apiKey };
@@ -55,18 +57,24 @@ export async function mintServiceToken(
   credentials = serviceCredentials(),
   authUrl = authBaseUrl(),
 ): Promise<string> {
-  const response = await httpRequest(`${authUrl}/api/auth/service/auth`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(credentials),
-    timeoutMs: interServiceTimeoutMs(),
-  });
+  let response: Awaited<ReturnType<typeof httpRequest>>;
+  try {
+    response = await httpRequest(`${authUrl}/api/auth/service/auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+      timeoutMs: interServiceTimeoutMs(),
+    });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, 'Service token minting request failed');
+    throw new Stage7Error('Service token minting failed', 502);
+  }
   if (!response.ok) {
-    throw new Error(`Service token minting failed (${response.status})`);
+    throw new Stage7Error('Service token minting failed', 502, { status: response.status });
   }
   const data = (await response.json()) as { token?: string };
   if (typeof data.token !== 'string' || data.token.length === 0) {
-    throw new Error('Service token minting returned no token');
+    throw new Stage7Error('Service token minting returned no token', 502);
   }
   return data.token;
 }

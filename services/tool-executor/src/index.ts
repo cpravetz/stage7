@@ -14,7 +14,7 @@ import batchExecutionRoutes from './routes/batch-execution';
 import { Tool } from './types';
 import { toolRegistry, toolStore, triggerScheduler } from './utils/sharedInstance';
 import logger from './utils/logger';
-import { healthRouter } from '@stage7/shared';
+import { healthRouter, requestId } from '@stage7/shared';
 import { toolExecutorErrorMiddleware } from './utils/errorMiddleware';
 import { PluginGenerator } from './services/PluginGenerator';
 import { buildDefaultTools } from './defaultTools';
@@ -27,6 +27,7 @@ process.on('uncaughtException', (error) => {
 });
 
 const app: express.Application = express();
+app.use(requestId());
 app.use(express.json({ limit: '10mb' }));
 
 // The default registration set is composed in ./defaultTools — the single

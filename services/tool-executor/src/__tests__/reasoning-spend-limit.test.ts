@@ -128,7 +128,10 @@ describe('tool-executor error middleware spend-limit mapping', () => {
     const response = await request(app).post('/throw-generic');
     expect(response.status).toBe(500);
     expect(response.body.spendRefusal).toBeUndefined();
-    expect(response.body.error).toBe('boom');
+    // OD-19 D2: the envelope is fixed in every environment; the real message
+    // is available only as dev-only details.
+    expect(response.body.error).toBe('Internal server error');
+    expect((response.body as { details?: { message?: string } }).details?.message).toBe('boom');
   });
 });
 
