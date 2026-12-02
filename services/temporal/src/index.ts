@@ -2,13 +2,14 @@ import express from 'express';
 import missionRoutes, { missionClient } from './routes/missions';
 import { startWatchScheduler } from './scheduler';
 import { startMissionScheduler } from './schedules/missionScheduler';
-import { healthRouter, logger } from '@stage7/shared';
+import { healthRouter, errorHandler, requestId, logger } from '@stage7/shared';
 
 export { MissionClient } from './client/MissionClient';
 export { TemporalClient } from './client/TemporalClient';
 
 const app: express.Express = express();
 
+app.use(requestId());
 app.use(express.json({ limit: '50mb' }));
 
 app.use('/api/temporal', healthRouter({
@@ -17,6 +18,10 @@ app.use('/api/temporal', healthRouter({
 }));
 
 app.use('/api/temporal', missionRoutes);
+
+// OD-19 D4: terminal JSON handler — nothing falls through to Express's
+// bare-text finalhandler.
+app.use(errorHandler());
 
 const PORT = process.env.PORT || 4100;
 

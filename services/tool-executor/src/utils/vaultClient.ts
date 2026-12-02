@@ -1,4 +1,4 @@
-import { httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { Stage7Error, httpRequest, interServiceTimeoutMs, logger } from '@stage7/shared';
 import { getServiceToken } from './serviceToken';
 
 /**
@@ -32,13 +32,13 @@ export function assertVaultBaseUrl(url: string = vaultBaseUrl()): URL {
   try {
     base = new URL(url);
   } catch {
-    throw new Error('Invalid VAULT_URL configured');
+    throw new Stage7Error('Vault is unreachable: VAULT_URL is not a valid URL', 502);
   }
   if (base.protocol !== 'http:' && base.protocol !== 'https:') {
-    throw new Error('VAULT_URL must use http or https');
+    throw new Stage7Error('Vault is unreachable: VAULT_URL must use http or https', 502);
   }
   if (base.username || base.password) {
-    throw new Error('VAULT_URL must be an HTTP(S) URL without embedded credentials');
+    throw new Stage7Error('Vault is unreachable: VAULT_URL must be an HTTP(S) URL without embedded credentials', 502);
   }
   return base;
 }
@@ -63,14 +63,20 @@ export function parseVaultSecretNames(data: unknown): string[] {
     .filter((name): name is string => typeof name === 'string' && name.length > 0);
 }
 
-/** List secret names visible to the service token. Throws on network failure and non-OK status. */
+/** List secret names visible to the service token. Throws a typed 502 on network failure and non-OK status. */
 export async function listVaultSecretNames(timeoutMs?: number): Promise<string[]> {
-  const response = await httpRequest(`${vaultBaseUrl()}/api/vault/secrets`, {
-    headers: await vaultAuthHeaders(),
-    timeoutMs: timeoutMs ?? interServiceTimeoutMs(),
-  });
+  let response: Awaited<ReturnType<typeof httpRequest>>;
+  try {
+    response = await httpRequest(`${vaultBaseUrl()}/api/vault/secrets`, {
+      headers: await vaultAuthHeaders(),
+      timeoutMs: timeoutMs ?? interServiceTimeoutMs(),
+    });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, 'Vault secret listing request failed');
+    throw new Stage7Error('Vault is unreachable', 502);
+  }
   if (!response.ok) {
-    throw new Error(`Vault secret listing failed (${response.status})`);
+    throw new Stage7Error('Vault rejected the credential lookup', 502, { status: response.status });
   }
   return parseVaultSecretNames((await response.json()) as unknown);
 }
@@ -96,7 +102,7 @@ export async function decryptVaultSecret(
     : new URL(`/api/vault/secrets/name/${encodeURIComponent(ref.byName ?? '')}/decrypt`, base);
   if (target.origin !== base.origin) {
     // Unreachable for the fixed paths above; kept as a guard if path building changes.
-    throw new Error('Vault URL origin escape attempt');
+    throw new Stage7Error('Vault rejected the credential lookup', 502);
   }
   const response = await httpRequest(target.toString(), { headers: await vaultAuthHeaders(), timeoutMs: interServiceTimeoutMs() });
   if (!response.ok) {
@@ -133,18 +139,24 @@ export async function ensureVaultSecret(
 export async function storeVaultSecret(plaintext: string, tenantId: string, name: string): Promise<{ id: string }> {
   const base = assertVaultBaseUrl();
   const target = new URL('/api/vault/secrets', base);
-  const response = await httpRequest(target.toString(), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(await vaultAuthHeaders()) },
-    body: JSON.stringify({ name, plaintext, tenantId }),
-    timeoutMs: interServiceTimeoutMs(),
-  });
+  let response: Awaited<ReturnType<typeof httpRequest>>;
+  try {
+    response = await httpRequest(target.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(await vaultAuthHeaders()) },
+      body: JSON.stringify({ name, plaintext, tenantId }),
+      timeoutMs: interServiceTimeoutMs(),
+    });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, 'Vault secret storage request failed');
+    throw new Stage7Error('Vault is unreachable', 502);
+  }
   if (!response.ok) {
-    throw new Error(`Vault secret storage failed (${response.status})`);
+    throw new Stage7Error('Vault rejected the credential lookup', 502, { status: response.status });
   }
   const secret = (await response.json()) as { id?: string };
   if (typeof secret.id !== 'string' || !/^[a-zA-Z0-9._-]+$/.test(secret.id)) {
-    throw new Error('Vault returned an invalid secret reference');
+    throw new Stage7Error('Vault returned an invalid secret reference', 502);
   }
   return { id: secret.id };
 }

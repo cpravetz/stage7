@@ -1,14 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import { Stage7Error } from '../errors';
 import { logger } from '../utils/logger';
-
-const production = (): boolean => process.env.NODE_ENV === 'production';
+import { safeFallbackEnvelope } from './errorHandler';
 
 /**
  * Wraps a route handler (sync or async) so a rejected promise becomes a response instead
  * of an unhandled rejection. The failure is always logged with its request
- * context; the response keeps the real message outside production so an opaque
- * 500 can never hide the actual cause.
+ * context; the response keeps the production-safe envelope with the operation
+ * and request id, so an opaque 500 is always joinable to its log line.
  */
 export const asyncHandler = (
   fn: (req: Request, res: Response, next: NextFunction) => void | Response | Promise<void | Response>
@@ -20,6 +19,7 @@ export const asyncHandler = (
       const context = {
         method: req.method,
         path: req.originalUrl || req.url,
+        ...(req.id ? { requestId: req.id } : {}),
         ...(params.missionId ? { missionId: params.missionId } : {}),
       };
       const status = err instanceof Stage7Error
@@ -40,7 +40,12 @@ export const asyncHandler = (
         return;
       }
       if (err instanceof Stage7Error) {
-        res.status(err.statusCode).json(err.toJson());
+        // OD-19: every error response echoes the request id (envelope-superset,
+        // never a leak) so clients can quote it against server logs.
+        res.status(err.statusCode).json({
+          ...err.toJson(),
+          ...(req.id ? { requestId: req.id } : {}),
+        });
         return;
       }
       if (typeof status === 'number' && status >= 400 && status < 600) {
@@ -50,14 +55,13 @@ export const asyncHandler = (
           success: false,
           error: error.message,
           statusCode: status,
+          ...(req.id ? { requestId: req.id } : {}),
         });
         return;
       }
-      res.status(500).json({
-        success: false,
-        error: production() ? 'Middleware Internal server error' : (error.message || 'Internal server error'),
-        statusCode: 500,
-      });
+      // OD-19 D2: one production-safe envelope in every environment; the real
+      // message may be added as dev-only details, never replace the envelope.
+      res.status(500).json(safeFallbackEnvelope(req, error));
     });
   };
 };

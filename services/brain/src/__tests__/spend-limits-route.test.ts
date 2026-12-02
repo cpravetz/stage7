@@ -84,7 +84,10 @@ describe('POST /api/brain/complete spend refusal', () => {
       .send({ prompt: 'hello' });
 
     expect(response.status).toBe(500);
-    expect(response.body.error).toBe('provider down');
+    // OD-19 D2: the envelope is fixed in every environment; the real message
+    // is available only as dev-only details.
+    expect(response.body.error).toBe('Internal server error');
+    expect((response.body as { details?: { message?: string } }).details?.message).toBe('provider down');
   });
 });
 

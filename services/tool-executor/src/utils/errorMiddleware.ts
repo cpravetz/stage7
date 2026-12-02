@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { MCPToolDiscoveryRequiredError } from '../types';
 import { renderPermissionPrompt } from '../services/ToolPermissionService';
 import { ToolNotFoundError, ValidationError, SpendLimitReachedError } from './errors';
-import logger from './logger';
+import { errorHandler } from '@stage7/shared';
 
 /**
  * Terminal error mapping for every tool-executor route. Spend-limit refusals
@@ -10,7 +10,7 @@ import logger from './logger';
  * callers — worker-pool's `executeToolCall` and the frontend's parser — can
  * surface the limit-reached notice instead of a generic failure.
  */
-export function toolExecutorErrorMiddleware(err: any, _req: Request, res: Response, _next: NextFunction): void {
+export function toolExecutorErrorMiddleware(err: any, req: Request, res: Response, next: NextFunction): void {
   if (err instanceof SpendLimitReachedError) {
     res.status(429).json(err.payload);
     return;
@@ -38,6 +38,7 @@ export function toolExecutorErrorMiddleware(err: any, _req: Request, res: Respon
     });
     return;
   }
-  logger.error({ err: err?.message || String(err) }, 'Unhandled error in tool-executor');
-  res.status(500).json({ success: false, error: err?.message || 'Tool Executor Internal server error', statusCode: 500 });
+  // OD-19 D4: anything past the typed branches answers the shared
+  // production-safe envelope — the raw message never ships to production.
+  errorHandler()(err, req, res, next);
 }

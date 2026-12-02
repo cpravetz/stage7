@@ -57,7 +57,10 @@ describe('healthRouter', () => {
       },
     })).get('/api/svc/health');
     expect(res.status).toBe(500);
-    expect(res.body.error).toBe('Mongo unavailable');
+    // OD-19 D2: the envelope is fixed in every environment; the real message
+    // is available only as dev-only details.
+    expect(res.body.error).toBe('Internal server error');
+    expect((res.body as { details?: { message?: string } }).details?.message).toBe('Mongo unavailable');
   });
 
   it('does not handle non-health paths', async () => {

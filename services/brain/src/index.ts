@@ -4,6 +4,7 @@ import distillationRoutes from './routes/distillation';
 import embeddingsRoutes from './routes/embeddings';
 import { brainInstance as brain } from './utils/sharedInstance';
 import { logger } from './utils/logger';
+import { errorHandler, requestId } from '@stage7/shared';
 
 export { brainInstance } from './utils/sharedInstance';
 export { BrainService } from './services/BrainService';
@@ -13,6 +14,7 @@ export * from './services/DistillationService';
 export * from './services/DistillationOrchestrator';
 
 const app: Application = express();
+app.use(requestId());
 app.use(express.json({ limit: '50mb' }));
 
 setTimeout(() => {
@@ -27,10 +29,16 @@ app.use('/api/brain/distillation', distillationRoutes);
 // 404ing in every deployment, silently degrading hybrid retrieval to lexical-only.
 app.use('/api/brain/embeddings', embeddingsRoutes);
 
+// OD-19 D4: terminal JSON handler — nothing falls through to Express's
+// bare-text finalhandler.
+app.use(errorHandler());
+
 const PORT = process.env.PORT || 3100;
 
-app.listen(PORT, () => {
-  logger.info({ port: PORT }, 'Brain service listening');
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    logger.info({ port: PORT }, 'Brain service listening');
+  });
+}
 
 export default app;

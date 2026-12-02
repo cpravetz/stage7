@@ -5,10 +5,12 @@ import { assistantLoader, knowledgeService, persistence } from './utils/sharedIn
 import { buildAssistantManifest, hasManifestSelection, getManifestValidationError } from './data/assistantManifest';
 import { toStoredAuthoredEntry } from './data/assistantKnowledge';
 import type { AssistantDefinition } from '@stage7/shared';
+import { errorHandler, requestId } from '@stage7/shared';
 import { logger } from './utils/logger';
 import { registerAssistantTools } from './shared/mcp';
 
 const app: express.Application = express();
+app.use(requestId());
 app.use(express.json({ limit: '50mb' }));
 
 /**
@@ -125,6 +127,10 @@ async function initializeAssistants(): Promise<void> {
 app.use('/api/workers', workerPoolRoutes);
 app.use('/api/workers', assistantRoutes);
 
+// OD-19 D4: terminal JSON handler — nothing falls through to Express's
+// bare-text finalhandler.
+app.use(errorHandler());
+
 const PORT = process.env.PORT || 3200;
 
 // Do not accept traffic until the catalog is seeded and knowledge is synced.
@@ -133,9 +139,11 @@ const PORT = process.env.PORT || 3200;
 initializeAssistants()
   .then(() => {
     logger.info({ assistants: assistantLoader.list().length }, 'Worker Pool ready');
-    app.listen(PORT, () => {
-      logger.info({ port: PORT, assistants: assistantLoader.list().length }, 'WorkerPool service listening');
-    });
+    if (require.main === module) {
+      app.listen(PORT, () => {
+        logger.info({ port: PORT, assistants: assistantLoader.list().length }, 'WorkerPool service listening');
+      });
+    }
   })
   .catch((err) => {
     logger.error({ err }, 'Worker Pool failed to initialize; not starting');

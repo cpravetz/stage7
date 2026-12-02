@@ -1,6 +1,6 @@
 import { NextFunction, Router, Request, Response } from 'express'
 import { runtime } from '../utils/sharedInstance'
-import { asyncHandler, Stage7Error } from '@stage7/shared'
+import { asyncHandler, Stage7Error, isProduction } from '@stage7/shared'
 import { AgentDefinition, AgentLearningInput, AgentTask, AgentCollaboration, AgentSpecialization } from '../types'
 import { z } from 'zod'
 
@@ -265,22 +265,45 @@ router.get('/missions/:missionId/agents/:id/specializations', asyncHandler((req:
   res.json(specializations)
 }))
 
-router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  // Defense for throws outside asyncHandler-wrapped routes; wrapped routes are
-  // handled by the shared handler, which serializes Stage7Error.toJson().
-  const appError = err instanceof Stage7Error
-    ? err
-    : new Stage7Error(err instanceof Error ? err.message : 'Internal server error', 500)
+/**
+ * OD-19 D3: defense for throws outside asyncHandler-wrapped routes; wrapped
+ * routes are handled by the shared handler, which serializes
+ * Stage7Error.toJson(). Untyped failures answer the safe envelope — the raw
+ * message never ships through toJson().
+ */
+export const agentRouterErrorHandler = (err: unknown, req: Request, res: Response, _next: NextFunction): void => {
   const failureCode = err && typeof err === 'object' && 'failureCode' in err
-    && typeof err.failureCode === 'string' && /^[A-Z_]+$/.test(err.failureCode)
-    ? err.failureCode
-    : undefined
-  res.status(appError.statusCode).json({
+    && typeof (err as { failureCode?: unknown }).failureCode === 'string'
+    && /^[A-Z_]+$/.test((err as { failureCode: string }).failureCode)
+    ? (err as { failureCode: string }).failureCode
+    : undefined;
+  if (err instanceof Stage7Error) {
+    res.status(err.statusCode).json({
+      ...err.toJson(),
+      ...(failureCode ? { failureCode } : {}),
+    });
+    return;
+  }
+  const status = (err as { statusCode?: unknown } | null)?.statusCode;
+  if (typeof status === 'number' && status >= 400 && status < 600) {
+    res.status(status).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Internal server error',
+      statusCode: status,
+      ...(failureCode ? { failureCode } : {}),
+    });
+    return;
+  }
+  res.status(500).json({
     success: false,
-    error: appError.message,
-    statusCode: appError.statusCode,
+    error: 'Internal server error',
+    statusCode: 500,
+    ...(req.id ? { requestId: req.id } : {}),
     ...(failureCode ? { failureCode } : {}),
-  })
-})
+    ...(!isProduction() && err instanceof Error ? { details: { message: err.message } } : {}),
+  });
+};
+
+router.use(agentRouterErrorHandler);
 
 export default router

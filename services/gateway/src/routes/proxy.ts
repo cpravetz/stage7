@@ -1,6 +1,6 @@
 import { NextFunction, Router, Request, Response } from 'express';
 import { gatewayProxy } from '../utils/sharedInstances';
-import { asyncHandler, Stage7Error, healthRouter, logger, requireServiceToken, stripTrailingSlashes } from '@stage7/shared';
+import { asyncHandler, Stage7Error, healthRouter, isProduction, logger, requireServiceToken, stripTrailingSlashes } from '@stage7/shared';
 import rateLimit from 'express-rate-limit';
 
 const router: Router = Router();
@@ -91,10 +91,13 @@ const proxyHandler = asyncHandler(async (req: Request, res: Response) => {
     await proxyRequest(req, res, serviceId);
   } catch (error) {
     if (!res.headersSent) {
+      // OD-19 D4: no err.message in production — http-proxy messages embed
+      // internal host:port (e.g. connect ECONNREFUSED 172.18.0.5:4100).
       res.status(502).json({
         error: 'Bad gateway',
         service: serviceId,
-        details: error instanceof Error ? error.message : String(error),
+        requestId: req.id,
+        ...(!isProduction() && error instanceof Error ? { details: error.message } : {}),
       });
     }
   }

@@ -6,10 +6,11 @@ import messagingRoutes from './routes/messaging';
 import workersRoutes from './routes/workers';
 import { gatewayRegistry, gatewayProxy, setWsGateway } from './utils/sharedInstances';
 import { ServiceDefinition } from './utils/serviceRegistry';
-import { logger } from '@stage7/shared';
+import { logger, errorHandler, requestId } from '@stage7/shared';
 import { WebSocketGateway } from './services/WebSocketGateway';
 
 const app: express.Application = express();
+app.use(requestId());
 
 const MISSING_SERVICES: ServiceDefinition[] = [
   { id: 'brain', name: 'Brain / LLM Layer', baseUrl: 'http://brain:3100', healthPath: '/api/brain/health' },
@@ -35,15 +36,21 @@ app.use('/api/gateway', express.json({ limit: '50mb' }), messagingRoutes);
 app.use('/api/workers', workersRoutes);
 app.use('/api', proxyRoutes);
 
+// OD-19 D4: terminal JSON handler — nothing falls through to Express's
+// bare-text finalhandler (e.g. malformed JSON on gateway-direct routes).
+app.use(errorHandler());
+
 const PORT = process.env.PORT || 3000;
 
 const server = http.createServer(app);
 const wsGateway = new WebSocketGateway(server, '/ws');
 setWsGateway(wsGateway);
 
-server.listen(PORT, () => {
-  wsGateway.start();
-  logger.info({ port: PORT, services: gatewayRegistry.list().map((s) => s.id) }, 'Gateway service listening');
-});
+if (require.main === module) {
+  server.listen(PORT, () => {
+    wsGateway.start();
+    logger.info({ port: PORT, services: gatewayRegistry.list().map((s) => s.id) }, 'Gateway service listening');
+  });
+}
 
 export default app;
