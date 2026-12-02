@@ -101,7 +101,14 @@ router.post(
           );
         }
       }
-      throw error;
+      if (error instanceof Stage7Error) throw error;
+      // OD-19 D3: the scheduler boundary answers a typed, safe 503; the real
+      // cause stays in the log, joinable to the client response by requestId.
+      logger.error(
+        { missionId, requestId: req.id, err: error instanceof Error ? error.message : String(error) },
+        'Mission start failed',
+      );
+      throw new Stage7Error('Mission could not start: the workflow scheduler is unreachable.', 503, { missionId });
     }
 
     res.status(202).json({
@@ -338,7 +345,14 @@ router.post(
           },
         );
       }
-      throw new Stage7Error(error instanceof Error ? error.message : String(error), 500);
+      // OD-19 D3: the resume catch-all never ships the raw cause — a fixed,
+      // safe message goes to the client; the log keeps the cause keyed by
+      // requestId.
+      logger.error(
+        { workflowId, requestId: req.id, err: error instanceof Error ? error.message : String(error) },
+        'Mission resume failed',
+      );
+      throw new Stage7Error('Mission could not resume.', 500, { workflowId });
     }
     res.status(202).json({ status });
   }),
