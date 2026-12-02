@@ -1,10 +1,11 @@
 import express from 'express'
 import agentsRouter from './routes/agents'
 import { runtime } from './utils/sharedInstance'
-import { healthRouter } from '@stage7/shared'
+import { errorHandler, healthRouter, requestId } from '@stage7/shared'
 
 const app: express.Express = express()
 
+app.use(requestId())
 app.use(express.json({ limit: '50mb' }))
 
 app.use('/api/agent-runtime', healthRouter({
@@ -13,11 +14,9 @@ app.use('/api/agent-runtime', healthRouter({
 }));
 app.use('/api/agent-runtime', agentsRouter)
 
-app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  const status = err?.statusCode || 500
-  const message = err?.message || 'Agent Runtime Internal server error'
-  res.status(status).json({ success: false, error: message, statusCode: status })
-})
+// OD-19 D4: the shared terminal handler replaces the un-gated raw-message
+// handler — typed errors pass through, everything else answers the safe envelope.
+app.use(errorHandler())
 
 const PORT = process.env.PORT || 3400
 
