@@ -4,12 +4,18 @@ import api from '../services/api';
 
 /**
  * Client-side mirror of the auth service's user-token lifetime (7 days, see
- * USER_TOKEN_TTL_SECONDS in services/auth/src/services/TokenService.ts). Used
- * to decide when a stored token is close enough to expiry to refresh ahead of
- * a request. It must not be shorter than the real TTL, or the client would
- * refresh on every single request.
+ * USER_TOKEN_TTL_SECONDS in services/auth/src/services/TokenService.ts).
+ *
+ * The refresh-ahead window must stay FAR below the token TTL: the request
+ * interceptor refreshes whenever a token is inside this window, so a window
+ * equal to (or longer than) the TTL makes every request trigger a refresh.
+ * That flood trips the auth service's per-IP tokenLimiter (200 refreshes /
+ * 15 min, aggregated across all browser traffic behind the gateway), and
+ * once real tokens expire the 429'd refreshes can no longer recover the
+ * session — every API call then fails 401. One hour refreshes at most once
+ * per client per hour while still renewing well ahead of expiry.
  */
-const USER_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+const REFRESH_AHEAD_WINDOW_SECONDS = 60 * 60;
 
 interface AuthUser {
   id: string;
@@ -69,7 +75,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 }));
 
-export function authTokenExpiringSoon(token: string, withinSeconds = USER_TOKEN_TTL_SECONDS): boolean {
+export function authTokenExpiringSoon(token: string, withinSeconds = REFRESH_AHEAD_WINDOW_SECONDS): boolean {
   try {
     const payload = token.split('.')[1];
     if (!payload) return false;
