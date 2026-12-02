@@ -55,4 +55,9 @@ function main(): number {
   return errors > 0 ? 1 : 0;
 }
 
-process.exitCode = main();
+// Run only as the process entry: importing this module (as the trigger-review
+// script does when indexing adk sources) must not execute the validator or
+// mutate process.exitCode.
+if (require.main === module) {
+  process.exitCode = main();
+}

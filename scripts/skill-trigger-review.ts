@@ -20,6 +20,14 @@ import path from 'node:path';
 
 const ROOT = path.resolve(__dirname, '..');
 const D = path.join(ROOT, 'services/tool-executor/src/data/skills');
+// Skill definitions live under assistants/<id>/skills/ (and adk/shared for the
+// email integration), not under data/skills — that directory holds only the
+// aggregate re-export and the factories. Restricting the handler-source index
+// to data/skills left `src` empty for every assistant-defined Skill, so every
+// required input was reported as never read (all nine 2026-12-02 findings were
+// this artifact, not real defects). Walk the definition directories too.
+const E = path.join(ROOT, 'services/tool-executor/src/assistants');
+const K = path.join(ROOT, 'services/tool-executor/src/adk');
 const A = path.join(ROOT, 'services/worker-pool/assistants');
 const DESIGN = path.join(ROOT, 'docs/assistants_design_0922_v7.md');
 
@@ -48,6 +56,8 @@ const walkDir = (dir: string): void => {
   }
 };
 walkDir(D);
+walkDir(E);
+walkDir(K);
 const fileText = new Map<string, string>();
 for (const f of files) {
   fileText.set(f, fs.readFileSync(f, 'utf8'));
