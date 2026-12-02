@@ -143,7 +143,7 @@ describe('MissionClient forwards caller identity headers to Vault credential loo
     await expect(client.resumeMission('mission-header-use-configured', {
       useConfiguredCredentials: true,
       headers: FORWARDED_HEADERS,
-    })))).resolves.toBe('resuming')
+    })).resolves.toBe('resuming')
 
     expect(vaultLookups.length).toBeGreaterThan(0)
     for (const lookup of vaultLookups) {
@@ -159,7 +159,7 @@ describe('MissionClient forwards caller identity headers to Vault credential loo
     await expect(client.resumeMission('mission-header-secret-ref', {
       interactionResponse: 'authToken: secret:twilio-auth',
       headers: FORWARDED_HEADERS,
-    })))).resolves.toBe('resuming')
+    })).resolves.toBe('resuming')
 
     expect(vaultLookups.length).toBeGreaterThan(0)
     for (const lookup of vaultLookups) {
@@ -176,7 +176,7 @@ describe('MissionClient forwards caller identity headers to Vault credential loo
     await expect(client.resumeMission('mission-header-already-configured', {
       interactionResponse: 'The credentials are already configured and ready to use.',
       headers: FORWARDED_HEADERS,
-    })))).resolves.toBe('resuming')
+    })).resolves.toBe('resuming')
 
     expect(vaultLookups.length).toBeGreaterThan(0)
     for (const lookup of vaultLookups) {
@@ -192,7 +192,7 @@ describe('MissionClient forwards caller identity headers to Vault credential loo
 
     await expect(client.resumeMission('mission-header-none', {
       useConfiguredCredentials: true,
-    })))).resolves.toBe('resuming')
+    })).resolves.toBe('resuming')
 
     expect(vaultLookups.length).toBeGreaterThan(0)
     for (const lookup of vaultLookups) {
