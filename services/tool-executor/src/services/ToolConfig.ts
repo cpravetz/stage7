@@ -9,6 +9,22 @@ export function schemaRecord(value: unknown): Record<string, unknown> | undefine
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
+/**
+ * Vault name of the value an operator saves under Tools → <tool> → Configure and
+ * of the value Mission Room's secure form saves (`tool:<toolId>:<key>`). The
+ * executor must read the same entry, otherwise "Use values already saved in
+ * Vault" cannot satisfy a credential request.
+ */
+export function toolBindingSecretName(tool: Pick<Tool, 'id' | 'name'>, credentialKey: string): string | undefined {
+  // A tool name is a human-readable display name, so prefer the id and fall back
+  // to the name; either is a valid vault name once it carries no path separators.
+  return [tool.id, tool.name]
+    .map((value) => (typeof value === 'string' ? value.trim() : ''))
+    .filter((value) => value.length > 0)
+    .map((value) => `tool:${value}:${credentialKey}`)
+    .find((name) => !/[/\\]/.test(name));
+}
+
 function isVaultSecretProperty(schema: Record<string, unknown>): boolean {
   return schema['x-stage7-secret'] === true || (schema.sensitive === true && schema.format === 'password');
 }
@@ -50,15 +66,26 @@ export class ToolConfigResolver {
   private async tryResolveFromVault(tool: Tool, credentialKey: string, input?: Record<string, unknown>): Promise<unknown> {
     try {
       const tenantId = (tool as any)?.tenantId || (input as any)?.tenantId || 'system';
-      const secretName = ToolConfigResolver.vaultSecretName(credentialKey);
-      const result = await decryptVaultSecret({ byName: secretName });
-      if (result.ok && result.plaintext && result.plaintext.trim().length > 0) {
-        return result.plaintext;
+      // The tool binding is tried first: it is the entry the operator saved for
+      // this tool, and it is the only one that can hold a different value per
+      // tool for the same logical key.
+      const bindingName = toolBindingSecretName(tool, credentialKey);
+      const candidates = [...new Set([
+        ...(bindingName ? [bindingName] : []),
+        ToolConfigResolver.vaultSecretName(credentialKey),
+      ])];
+      let lastStatus: number | undefined;
+      for (const secretName of candidates) {
+        const result = await decryptVaultSecret({ byName: secretName });
+        if (result.ok && result.plaintext && result.plaintext.trim().length > 0) {
+          return result.plaintext;
+        }
+        lastStatus = result.status;
       }
-      if (result.status === 404) {
+      if (lastStatus === 404) {
         // Try to ensure/create empty secret
         try {
-          await ensureVaultSecret(secretName, tenantId);
+          await ensureVaultSecret(ToolConfigResolver.vaultSecretName(credentialKey), tenantId);
         } catch (err) {
           logger.warn({ err, toolId: tool.id, credentialKey }, 'Failed to ensure secret for credential');
         }
@@ -331,6 +358,7 @@ export class ToolConfigResolver {
     const hintsFor = (entry: typeof credentialEntries[number]) => ({
       candidateNames: [
         entry.source.vaultSecretId,
+        toolBindingSecretName(tool, entry.logicalKey),
         `secret:${entry.logicalKey}`,
         entry.logicalKey,
       ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0),
@@ -351,10 +379,15 @@ export class ToolConfigResolver {
       },
     );
     for (const credential of credentialEntries) {
-      if (!resolved[credential.logicalKey] && credential.source.configKey) {
-        const value = await this.tryResolveFromVault(tool, credential.logicalKey, _input);
-        if (typeof value === 'string' && value.trim()) resolved[credential.logicalKey] = value;
-      }
+      if (resolved[credential.logicalKey]) continue;
+      // The operator may have saved the value under this tool's binding name in
+      // Vault (Tools → Configure, or Mission Room's secure form) even though the
+      // declared source (invented vaultSecretId, env key, config key) resolves to
+      // nothing and no listed secret matched the hints. Read that entry before
+      // declaring the credential missing, so "Use values already saved in Vault"
+      // satisfies the request.
+      const value = await this.tryResolveFromVault(tool, credential.logicalKey, _input);
+      if (typeof value === 'string' && value.trim()) resolved[credential.logicalKey] = value;
     }
 
     const overrides = this.pendingCredentialOverrides.get(tool.id) || {};

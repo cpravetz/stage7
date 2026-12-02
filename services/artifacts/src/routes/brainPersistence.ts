@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { asyncHandler, Stage7Error } from '@stage7/shared';
+import { asyncHandler, requireTenantContext, Stage7Error } from '@stage7/shared';
 import { artifactsService as service } from '../services/ArtifactsService';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 router.use(asyncHandler(async (_req, _res, next) => {
   await service.ready();

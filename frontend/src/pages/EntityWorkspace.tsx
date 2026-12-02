@@ -40,7 +40,7 @@ const EntityWorkspace = () => {
   const recurringSchedules = useMissionsStore((s) => s.recurringSchedules);
   const fetchRecurringSchedules = useMissionsStore((s) => s.fetchRecurringSchedules);
   const [toolBindings, setToolBindings] = useState<ToolBinding[]>([]);
-  const [availableSkills, setAvailableSkills] = useState<Array<{ id: string; name: string; description: string; inputSchema?: Record<string, unknown>; configSchema?: Record<string, unknown>; manifest?: Record<string, unknown> }>>([]);
+  const [availableSkills, setAvailableSkills] = useState<Array<{ id: string; key?: string; name: string; description: string; inputSchema?: Record<string, unknown>; configSchema?: Record<string, unknown>; manifest?: Record<string, unknown>; triggers?: Array<Record<string, unknown>>; outputSchema?: Record<string, unknown> }>>([]);
   const [availableTools, setAvailableTools] = useState<Array<{ id: string; name: string; description: string }>>([]);
   const [hitlApprovals, setHitlApprovals] = useState<HITLApproval[]>([]);
   const [loadingApprovals, setLoadingApprovals] = useState(false);
@@ -145,36 +145,65 @@ const EntityWorkspace = () => {
   }, [entity, missions, optimisticMissions]);
 
   useEffect(() => {
-    fetchJSON<{ tools: ToolCatalogEntry[] }>('/api/tool-executor/tools')
-      .then((data) => {
-        const tools = data.tools || [];
-        const lowerOrderIds = new Set<string>();
-        for (const t of tools) {
-          const lower = (t.manifest?.lowerOrderTools as string[] | undefined) || [];
-          for (const id of lower) if (id) lowerOrderIds.add(id);
-        }
-        const isSkillTool = (tool: ToolCatalogEntry): boolean => {
-          if (tool.isSkill === true) return true;
-          if (tool.isSkill === false) return false;
-          const triggers = tool.triggers as Array<{ kind: string }> || [];
-          return triggers.some((t) => t.kind === 'user') && !lowerOrderIds.has(tool.id);
-        };
-        setAvailableSkills(tools.filter((t) => isSkillTool(t)).map((t) => ({
-          id: t.id,
-          name: t.name,
-          description: t.description,
-          inputSchema: t.inputSchema,
-          configSchema: (t.manifest?.configSchema || t.configSchema) as Record<string, unknown> | undefined,
-          manifest: t.manifest,
-          triggers: t.triggers,
-        })));
-        // Exclude both top-level skills and lower-order (helper) tools from the Available tools list
-        setAvailableTools(tools.filter((t) => !isSkillTool(t) && !lowerOrderIds.has(t.id)).map((t) => ({ id: t.id, name: t.name, description: t.description })));
-      })
-      .catch(() => {
+    // Load general tools and skills separately. The /tools endpoint intentionally
+    // excludes isSkill === true tools, so canonical skills (with their triggers,
+    // input/config schemas) must be fetched from /skills; otherwise the Overview
+    // Skills panel cannot tell a user-triggered skill from an automatic one and
+    // shows the "automatic tool" placeholder for every skill.
+    const loadCatalog = async () => {
+      let tools: ToolCatalogEntry[] = [];
+      let skills: ToolCatalogEntry[] = [];
+      try {
+        const [toolsRes, skillsRes] = await Promise.all([
+          fetchJSON<{ tools: ToolCatalogEntry[] }>('/api/tool-executor/tools'),
+          fetchJSON<{ skills: ToolCatalogEntry[] }>('/api/tool-executor/skills').catch(() => ({ skills: [] as ToolCatalogEntry[] })),
+        ]);
+        tools = toolsRes.tools || [];
+        skills = skillsRes.skills || [];
+      } catch {
         setAvailableSkills([]);
         setAvailableTools([]);
-      });
+        return;
+      }
+
+      const lowerOrderIds = new Set<string>();
+      for (const t of [...tools, ...skills]) {
+        const lower = (t.manifest?.lowerOrderTools as string[] | undefined) || [];
+        for (const id of lower) if (id) lowerOrderIds.add(id);
+      }
+
+      const isSkillTool = (tool: ToolCatalogEntry): boolean => {
+        if (tool.isSkill === true) return true;
+        if (tool.isSkill === false) return false;
+        const triggers = tool.triggers as Array<{ kind: string }> || [];
+        return triggers.some((t) => t.kind === 'user') && !lowerOrderIds.has(tool.id);
+      };
+
+      // Merge skills derived from /tools (runtime tools with user triggers) with
+      // the canonical skills from /skills. Canonical skills win on id collision.
+      const skillMap = new Map<string, ToolCatalogEntry>();
+      for (const t of tools) {
+        if (isSkillTool(t)) skillMap.set(t.id, t);
+      }
+      for (const t of skills) {
+        skillMap.set(t.id, t);
+      }
+
+      setAvailableSkills([...skillMap.values()].map((t) => ({
+        id: t.id,
+        key: t.id,
+        name: t.name,
+        description: t.description,
+        inputSchema: t.inputSchema,
+        configSchema: (t.manifest?.configSchema || t.configSchema) as Record<string, unknown> | undefined,
+        manifest: t.manifest,
+        triggers: t.triggers,
+        outputSchema: (t.manifest?.outputSchema || (t as { outputSchema?: Record<string, unknown> }).outputSchema) as Record<string, unknown> | undefined,
+      })));
+      // Exclude both top-level skills and lower-order (helper) tools from the Available tools list
+      setAvailableTools(tools.filter((t) => !isSkillTool(t) && !lowerOrderIds.has(t.id)).map((t) => ({ id: t.id, name: t.name, description: t.description })));
+    };
+    void loadCatalog();
   }, []);
 
   useEffect(() => {

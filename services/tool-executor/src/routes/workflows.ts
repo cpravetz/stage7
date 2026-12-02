@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { asyncHandler } from '@stage7/shared';
+import { asyncHandler, requireTenantContext } from '@stage7/shared';
 import { ToolNotFoundError } from '../utils/errors';
 import {
   ctoWorkflow,
@@ -29,6 +29,7 @@ import { toolRegistry, executor, workspaceManager } from '../utils/sharedInstanc
 import type { RuntimeWorkflow } from '../types';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 const workflows: AssistantWorkflow[] = [
   ctoWorkflow,

@@ -1,6 +1,6 @@
 import express, { Router, Request, Response } from 'express';
 import httpProxy from 'http-proxy';
-import { asyncHandler, Stage7Error, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { asyncHandler, requireTenantContext, Stage7Error, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 
 const WORKER_POOL_URL = process.env.WORKER_POOL_URL || 'http://worker-pool:3200';
 const proxy = httpProxy.createProxyServer({
@@ -9,6 +9,7 @@ const proxy = httpProxy.createProxyServer({
 });
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 router.use((req: Request, res: Response, next: Function) => {
   if (req.path === '/assistants' && req.method === 'POST') {

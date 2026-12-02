@@ -1,10 +1,11 @@
 import { Router, Request, Response } from 'express'
 import { z } from 'zod'
-import { asyncHandler, httpRequest, interServiceTimeoutMs } from '@stage7/shared'
+import { asyncHandler, requireTenantContext, httpRequest, interServiceTimeoutMs } from '@stage7/shared'
 import logger from '../utils/logger'
 import { randomUUID } from 'node:crypto'
 
 const router: Router = Router()
+router.use(requireTenantContext());
 
 const ARTIFACTS_URL = process.env.ARTIFACTS_URL || ''
 const WATCH_COLLECTION = 'watches'

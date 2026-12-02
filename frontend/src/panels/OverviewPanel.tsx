@@ -14,6 +14,30 @@ import { describeMissionSchedule } from '../utils/missionSchedule';
 import { Link } from 'react-router-dom';
 import { withAuthHeaders } from '../utils/api';
 
+const isConfigValueMissing = (value: unknown): boolean =>
+  value === undefined
+  || value === null
+  || value === ''
+  || (Array.isArray(value) && value.length === 0);
+
+// A skill "requires configuration" when its config schema declares required
+// fields that have no value yet. When a schema declares no required fields
+// (the shipped skills do not), fall back to "nothing configured yet" so a
+// freshly bound skill routes the user to its settings instead of failing on Run.
+const skillRequiresConfiguration = (
+  configSchema: Record<string, unknown> | undefined,
+  config: Record<string, unknown> | undefined,
+): boolean => {
+  if (!configSchema) return false;
+  if (Object.keys(getSchemaProperties(configSchema)).length === 0) return false;
+  const values = config || {};
+  const required = Array.isArray(configSchema.required) ? configSchema.required as unknown[] : [];
+  if (required.length > 0) {
+    return required.some((key) => isConfigValueMissing(values[String(key)]));
+  }
+  return !Object.values(values).some((value) => !isConfigValueMissing(value));
+};
+
 interface OverviewPanelProps {
   entity: Entity;
   toolBindings: ToolBinding[];
@@ -196,6 +220,14 @@ export const OverviewPanel = ({
               const toolRunning = runningMap[tool.name];
               const userTriggered = isUserTriggered(tool);
               const hasOutput = !!toolRunResult;
+              const needsConfiguration = userTriggered && skillRequiresConfiguration(configSchema, tool.config);
+
+              const openSkillSettings = () => {
+                useAssistantViewStore.getState().setModel(entity.id, {
+                  activeTab: 'tool-settings',
+                  pendingConfigSkill: tool.name,
+                });
+              };
 
               return (
                 <div key={tool.name} className="card skill-panel">
@@ -238,13 +270,23 @@ export const OverviewPanel = ({
                             />
                           ) : null}
                           <div className="skill-run-actions">
-                            <button
-                              type="button"
-                              onClick={() => handleRunTool(tool)}
-                              disabled={toolRunning}
-                            >
-                              {toolRunning ? 'Running…' : (typeof skill?.manifest?.actionLabel === 'string' && skill.manifest.actionLabel.trim()) || 'Run'}
-                            </button>
+                            {needsConfiguration ? (
+                              <button
+                                type="button"
+                                className="secondary"
+                                onClick={openSkillSettings}
+                              >
+                                Please configure
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleRunTool(tool)}
+                                disabled={toolRunning}
+                              >
+                                {toolRunning ? 'Running…' : (typeof skill?.manifest?.actionLabel === 'string' && skill.manifest.actionLabel.trim()) || 'Run'}
+                              </button>
+                            )}
                             {tool.name === 'career-job-discovery' && (
                               <WatchControls skillId={tool.name} defaultQuery={String((toolRunInputs && (toolRunInputs as Record<string, unknown>).query) || '')} />
                             )}

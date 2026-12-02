@@ -11,7 +11,7 @@
  */
 
 import { Router, Request, Response, NextFunction } from 'express'
-import { asyncHandler } from '@stage7/shared'
+import { asyncHandler, requireTenantContext } from '@stage7/shared'
 import { z } from 'zod'
 import logger from '../utils/logger'
 import { mcpToolExecutive } from '../services/MCPToolExecutive'
@@ -29,6 +29,7 @@ import { MCPToolDiscoveryRequiredError } from '../types'
 import type { PermissionDecision } from '../types/mcp-discovery'
 
 const router: Router = Router()
+router.use(requireTenantContext());
 
 const discoverSchema = z.object({
   capability: z.string().min(1),

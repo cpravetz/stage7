@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { asyncHandler } from '@stage7/shared';
+import { asyncHandler, requireTenantContext } from '@stage7/shared';
 import { eventLog } from '../utils/sharedInstance';
 
 /**
@@ -11,6 +11,7 @@ import { eventLog } from '../utils/sharedInstance';
  * Skill touched this object" without reconstructing it from execution history.
  */
 const router: Router = Router();
+router.use(requireTenantContext());
 
 router.get(
   '/',

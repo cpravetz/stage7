@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { asyncHandler } from '@stage7/shared';
+import { asyncHandler, requireTenantContext } from '@stage7/shared';
 import { getBrainInstance } from '../utils/sharedInstance';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 const EmbeddingsSchema = z.object({
   texts: z.array(z.string().min(1)).min(1).max(64),

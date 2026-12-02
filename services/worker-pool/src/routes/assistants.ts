@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { AssistantExecutor } from '../services/AssistantExecutor';
-import { AssistantDefinition, asyncHandler, Stage7Error, StoredKnowledgeEntry, AssistantKnowledgeScope, AssistantKnowledgeOrigin, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { AssistantDefinition, asyncHandler, requireTenantContext, Stage7Error, StoredKnowledgeEntry, AssistantKnowledgeScope, AssistantKnowledgeOrigin, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import { assistantLoader as loader, assistantExecutor as executor, knowledgeService } from '../utils/sharedInstance';
 import { registerAssistantTools } from '../shared/mcp';
 
@@ -60,6 +60,7 @@ export function validateCatalogIntegrity(catalog: any[]): { valid: boolean; orph
 }
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 router.post('/assistants', asyncHandler(async (req, res) => {
   const definition = req.body as AssistantDefinition;

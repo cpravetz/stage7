@@ -3,7 +3,7 @@ import { MissionOrchestrator } from '../planner/MissionOrchestrator';
 import { Router, Request, Response } from 'express';
 import { MissionClient, isMissionAwaitingInputError } from '../client/MissionClient';
 import { WorkflowInput, MissionTaskCheckpoint, MissionPendingInteraction } from '../types/workflow';
-import { asyncHandler, Stage7Error, PlanSchema, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { asyncHandler, requireTenantContext, Stage7Error, PlanSchema, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import { getMissionResumeProgress } from '../recovery/missionProgress';
 import { missionRecurrenceSchema } from '../schedules/missionRecurrence';
 import {
@@ -41,6 +41,7 @@ const client = missionClient;
 const artifactsBase = validateServiceUrl(process.env.ARTIFACTS_URL);
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 router.post(
   '/missions',

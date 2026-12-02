@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { artifactsService as service } from '../services/ArtifactsService';
 import { MAX_VECTOR_DIM } from '../services/MongoStore';
-import { asyncHandler, Stage7Error } from '@stage7/shared';
+import { asyncHandler, requireTenantContext, Stage7Error } from '@stage7/shared';
 import { z } from 'zod';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 router.use(asyncHandler(async (_req, _res, next) => {
   await service.ready();
   if (!service.isPersistenceAvailable()) {

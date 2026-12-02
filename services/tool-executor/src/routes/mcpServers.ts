@@ -4,11 +4,12 @@ import path from 'path'
 import { z } from 'zod'
 import { MCPServerConfig } from '../services/MCPClient'
 import { ValidationError } from '../utils/errors'
-import { asyncHandler } from '@stage7/shared'
+import { asyncHandler, requireTenantContext } from '@stage7/shared'
 import logger from '../utils/logger'
 import { executor } from '../utils/sharedInstance'
 
 const router: Router = Router()
+router.use(requireTenantContext());
 
 const DEFAULT_CONFIG_PATH = '/tmp/stage7-mcp/mcp-servers.json'
 

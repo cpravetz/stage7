@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { SkillCategory, TrajectoryAgentRole } from '@stage7/shared';
 import { MissionToSkillCompiler } from '../adk/compilers/mission-skill-compiler';
 import { toolRegistry } from '../utils/sharedInstance';
-import { asyncHandler } from '@stage7/shared';
+import { asyncHandler, requireTenantContext } from '@stage7/shared';
 
 const roles: TrajectoryAgentRole[] = [
   'Coordinator',
@@ -49,6 +49,7 @@ const requestSchema = z.object({
 });
 
 const router = Router();
+router.use(requireTenantContext());
 const compiler = new MissionToSkillCompiler();
 
 router.post('/compile-skill', asyncHandler(async (req, res) => {

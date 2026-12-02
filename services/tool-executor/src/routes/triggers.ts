@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import { asyncHandler } from '@stage7/shared';
+import { asyncHandler, requireTenantContext } from '@stage7/shared';
 import { triggerScheduler } from '../utils/sharedInstance';
 import { parseCron } from '../adk/cron';
 
@@ -15,6 +15,7 @@ import { parseCron } from '../adk/cron';
  */
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 const CreateScheduleSchema = z.object({
   skillId: z.string().min(1),

@@ -24,6 +24,7 @@ export interface AssistantViewModel {
   useResultBusy: boolean;
   lastRunToolName: string | null;
   lastRunStatus: LastRunStatus;
+  pendingConfigSkill: string | null;
 }
 
 interface AssistantViewState {
@@ -60,6 +61,7 @@ const createDefaultAssistantViewModel = (): AssistantViewModel => ({
   useResultBusy: false,
   lastRunToolName: null,
   lastRunStatus: null,
+  pendingConfigSkill: null,
 });
 
 export const useAssistantViewStore = create<AssistantViewState>((set, get) => ({

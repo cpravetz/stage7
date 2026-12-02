@@ -2,6 +2,15 @@ import { create } from 'zustand';
 import axios from 'axios';
 import api from '../services/api';
 
+/**
+ * Client-side mirror of the auth service's user-token lifetime (7 days, see
+ * USER_TOKEN_TTL_SECONDS in services/auth/src/services/TokenService.ts). Used
+ * to decide when a stored token is close enough to expiry to refresh ahead of
+ * a request. It must not be shorter than the real TTL, or the client would
+ * refresh on every single request.
+ */
+const USER_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+
 interface AuthUser {
   id: string;
   email: string;
@@ -60,7 +69,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 }));
 
-export function authTokenExpiringSoon(token: string, withinSeconds = 60 * 60): boolean {
+export function authTokenExpiringSoon(token: string, withinSeconds = USER_TOKEN_TTL_SECONDS): boolean {
   try {
     const payload = token.split('.')[1];
     if (!payload) return false;

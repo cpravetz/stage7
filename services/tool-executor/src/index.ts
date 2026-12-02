@@ -144,6 +144,15 @@ app.get('/api/tool-executor/tools', (_req, res) => {
   res.json({ tools: toolRegistry.list().filter((t) => t.isSkill !== true) });
 });
 
+// Skills are the user-facing tools (isSkill === true). They are intentionally
+// excluded from /tools so the global Tools page only lists general tools, but the
+// assistant workspace needs their manifests (triggers, input/config schemas) to
+// render launch controls and route "Please configure" to the right settings
+// section. Expose them under their own endpoint.
+app.get('/api/tool-executor/skills', (_req, res) => {
+  res.json({ skills: toolRegistry.list().filter((t) => t.isSkill === true) });
+});
+
 app.use('/api/tool-executor', toolRoutes);
 app.use('/api/tool-executor', batchExecutionRoutes);
 app.use('/api/tool-executor', mcpServerRoutes);

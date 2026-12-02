@@ -5,7 +5,7 @@ import { createCodeSkill } from '../adk/code-skill-factory';
 import { CredentialRequiredError } from '../types';
 import { ValidationError } from '../utils/errors';
 import { toolRegistry, executor } from '../utils/sharedInstance';
-import { asyncHandler } from '@stage7/shared';
+import { asyncHandler, requireTenantContext } from '@stage7/shared';
 
 const jsonSchema = z.object({
   type: z.literal('object'),
@@ -71,6 +71,7 @@ function parseFinalOutput(output: unknown): unknown {
 }
 
 const router = Router();
+router.use(requireTenantContext());
 
 router.post('/tools/execute-batch', asyncHandler(async (req, res) => {
   const request = batchRequestSchema.parse(req.body);

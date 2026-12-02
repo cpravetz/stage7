@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { asyncHandler } from '@stage7/shared';
+import { asyncHandler, requireTenantContext } from '@stage7/shared';
 import { ValidationError } from '../utils/errors';
 import { toolRegistry, executor, workspaceManager } from '../utils/sharedInstance';
 import { AssistantWorkflow } from '../adk/workflow-common';
@@ -7,6 +7,7 @@ import { allWorkflows as workflows } from '../data/skills';
 import type { RuntimeWorkflow } from '../types';
 
 const router: Router = Router();
+router.use(requireTenantContext());
 
 function findWorkflow(assistant: string): AssistantWorkflow | undefined {
   return workflows.find((w) => w.assistant.toLowerCase() === assistant.toLowerCase());
