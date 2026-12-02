@@ -1,4 +1,5 @@
 import { sportsSkills } from '../src/assistants/sports';
+import { ToolExecutor } from '../src/services/ToolExecutor';
 import { Tool } from '../src/types';
 
 describe('sportsSkills', () => {
@@ -191,5 +192,62 @@ describe('sportsSkills', () => {
         expect(src).not.toContain('/tmp/sports/group-a');
       }
     });
+  });
+});
+
+describe('Handler returns its rendered result', () => {
+  // A handler that builds and persists its record but forgets to return leaves
+  // the caller with undefined while the store shows a saved artifact. Two
+  // sports Skills shipped that way (battlecard-creator had the same defect and
+  // was fixed in place); these tests invoke the real handlers through the
+  // executor and pin the sibling contract: the persisted record comes back
+  // with a present block rendering it.
+  const runSkill = async (id: string, input: Record<string, unknown>) => {
+    const skill = sportsSkills.find(s => s.id === id)!;
+    const executor = new ToolExecutor(new Map([[skill.id, skill]]));
+    const out = await executor.execute(skill, input);
+    // ExecutionResult.output.output holds the handler's serialized JSON.
+    const raw = (out as { output?: { output?: string } }).output?.output;
+    if (typeof raw !== 'string') return raw;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      // A handler that returns nothing surfaces here as an executor error
+      // envelope rather than JSON; report it so the assertion failure names it.
+      return { success: false, raw };
+    }
+  };
+
+  it('Line-Alert Dispatcher returns the dispatched alert and a present block', async () => {
+    const result = await runSkill('sports-line-alert-dispatcher', {
+      entity: 'Lakers moneyline',
+      sport: 'NBA',
+      movementThreshold: 0.2,
+      // Represent-tier gate: dry-run passes the confirmation check and matches
+      // the Skill's own default (nothing is ever sent live).
+      dryRun: true,
+    });
+    expect(result.success).toBe(true);
+    expect(result.data.alert.entity).toBe('Lakers moneyline');
+    expect(result.data.alert.id).toMatch(/^la_/);
+    expect(result.data.alert.neverPlaceWagers).toBe(true);
+    // The store persists across runs, so the array may already hold earlier
+    // alerts; what matters is the returned record landing as its newest entry.
+    expect(result.data.alerts.at(-1).id).toBe(result.data.alert.id);
+    expect(result.present[0].body).toContain('Line alert dispatched');
+  });
+
+  it('Tactical Roster Evaluator returns the evaluation and a present block', async () => {
+    const result = await runSkill('sports-tactical-roster-evaluator', {
+      entity: 'Lakers',
+      opponent: 'Celtics',
+      playerMetrics: { points: 110, efficiency: 1.2 },
+      opponentMetrics: { points: 104, efficiency: 0.9 },
+    });
+    expect(result.success).toBe(true);
+    expect(result.data.evaluation.entity).toBe('Lakers');
+    expect(result.data.evaluation.id).toMatch(/^tre_/);
+    expect(result.data.evaluations.at(-1).id).toBe(result.data.evaluation.id);
+    expect(result.present[0].body).toBeTruthy();
   });
 });
