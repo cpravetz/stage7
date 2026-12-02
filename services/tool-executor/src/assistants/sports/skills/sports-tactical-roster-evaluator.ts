@@ -201,6 +201,28 @@ export const TACTICAL_ROSTER_EVALUATOR = createDeclarativeCodeSkill({
 
       store.evaluations.push(evaluation);
       ctx.store.save('tactical-roster-eval', store);
+
+      // The evaluation was built and persisted but never returned, so the Skill
+      // produced no output at all while appearing to succeed. Report it, and say
+      // when it came from local input rather than the configured stats provider.
+      const summaryLines = [
+        'Tactical evaluation: ' + entity + ' vs ' + opponent + ' (' + sport + ')',
+        'Overall assessment: ' + evaluation.overallAssessment + ' | data points: ' + evaluation.dataPoints,
+        'Recommendations: ' + evaluation.recommendations.length + ' | expected edge: ' + evaluation.lineupOptimization.expectedEdge.toFixed(3),
+      ];
+      if (fetched.connectivityStatus !== 'ok') {
+        summaryLines.push('Stats source: local input only - no stats provider connected, so no live data was read.');
+      }
+
+      return {
+        success: true,
+        status: 'ok',
+        data: { evaluation: evaluation, evaluations: store.evaluations, storePath: ctx.store.getFilePath('tactical-roster-eval') },
+        source: fetched.source,
+        connectivityStatus: fetched.connectivityStatus,
+        error: null,
+        present: [ctx.render.text('tactical-evaluation', 'Tactical & roster evaluation', summaryLines.join('\n'))],
+      };
     }
   });
 TACTICAL_ROSTER_EVALUATOR.configSchema = {
