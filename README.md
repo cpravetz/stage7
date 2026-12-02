@@ -104,14 +104,6 @@ Set `OLLAMA_API_BASE` and, if required, `OLLAMA_API_KEY` in `.env`. See [Using S
 Stage7 is licensed under the **GNU General Public License v3.0**. See [LICENSE](./LICENSE).
 The license is published both in the repository and in GitHub's repository metadata.
 
-## Verification
-
-The tool-executor unit suite is currently green: **86 suites and 3004 tests pass**. Run the same focused suite locally with:
-
-```bash
-npm test --workspace=@stage7/tool-executor -- --runInBand
-```
-
 ## Key Components
 
 ### Core Agentic Services (Primary)

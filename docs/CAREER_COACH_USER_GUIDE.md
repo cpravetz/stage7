@@ -51,7 +51,7 @@ salaries, or job listings to fill a gap.
 ## What you need before you start
 
 - A computer with **Docker Desktop** (Windows or Mac) or **Docker Engine** (Linux)
-- About 8 GB of free memory
+- About 4 GB of free memory
 - One AI model, either free and local or free with a cloud account. See
   [Step 4](#step-4-connect-an-ai-model)
 

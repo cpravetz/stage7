@@ -13,7 +13,7 @@ prepares your applications, runs your interview practice, and keeps track of whe
 ## What you need first
 
 - A computer with **Docker Desktop** installed (Windows and Mac) or **Docker Engine** (Linux)
-- About 8 GB of free memory
+- About 4 GB of free memory
 - A free OpenRouter account, or an account with whichever AI model provider you prefer
 
 Everything else is built in.
