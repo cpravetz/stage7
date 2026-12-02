@@ -262,11 +262,10 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
   // saw. A client that sends a full array (the ~60 `ctx.store.save` call sites)
   // and a client that sends one record both land here and mean the same thing:
   // upsert these records.
-  let stored: unknown = null;
+  let stored: unknown;
   if (body.reconcile !== false) {
     const existing = await loadRecord(collection, key);
-    stored = existing ? existing.data : null;
-    const result = reconcileCollection(collection, data, stored);
+    const result = reconcileCollection(collection, data, existing ? existing.data : null);
     if (result.conflict) {
       res.status(409).json({
         success: false,

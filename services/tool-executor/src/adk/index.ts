@@ -50,6 +50,29 @@ export {
   type HydrationOutcome,
 } from './schema-version';
 
+// ADK_DEVELOPER_GUIDE.md §5.2: the registration seam the folders export into and
+// bootstrap.ts gathers. Exported here so `adk:validate` and tooling can inspect
+// the assembled chains without reaching into the service layer.
+export {
+  registerAssistantHydration,
+  hydrationForRun,
+  listHydration,
+  type HydrationAdapters,
+} from './hydration';
+
+// ADK_DEVELOPER_GUIDE.md §7.3: the pending-approval record and its checks.
+export {
+  createPendingApproval,
+  approvalDigest,
+  isExpired,
+  staleFields,
+  approvalBlocker,
+  DEFAULT_APPROVAL_TTL_MS,
+  type PendingApproval,
+  type PendingApprovalStatus,
+  type ApprovalTriggerKind,
+} from './approvals';
+
 export {
   TRIGGER_KINDS,
   validateNativeTriggers,
@@ -73,6 +96,10 @@ export {
   declaredEventIds,
   isDryRun,
   subscriberMatches,
+  STORE_WRITE_LOG,
+  LOOP_MARKER,
+  MAX_EVENT_LOOP_DEPTH,
+  type EventOrigin,
   type SkillEvent,
   type EventKind,
 } from './events';

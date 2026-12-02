@@ -187,9 +187,10 @@ export class ToolExecutor {
    * publish internal dispatch bookkeeping, so it is stripped before the Skill
    * sees its input. Read it from `opts.context` instead.
    */
-  private stripLoopMarker(input: Record<string, unknown>, opts?: { context?: Record<string, unknown> }): Record<string, unknown> {
+  private stripLoopMarker(input: Record<string, unknown>): Record<string, unknown> {
     if (!('__stage7Loop' in input)) return input;
     const { __stage7Loop: _loop, ...rest } = input;
+    void _loop;
     return rest;
   }
 
@@ -568,7 +569,7 @@ export class ToolExecutor {
           const res = await fetch(lookupUrl, { method: 'GET', headers: { 'Accept': 'application/json' } });
           const text = await res.text().catch(() => '');
           let body: any = text;
-          try { body = text ? JSON.parse(text) : text; } catch {}
+          try { body = text ? JSON.parse(text) : text; } catch { /* not JSON; keep the raw text */ }
           return {
             ...base,
             lookupAttempted: true,
@@ -634,7 +635,7 @@ export class ToolExecutor {
     const workspace = this.ensureWorkspace(tool, input, opts);
     if (workspace.workspaceId) opts = { ...opts, workspaceId: workspace.workspaceId };
     const workflow = workspace.workflow;
-    input = this.stripLoopMarker(input, opts);
+    input = this.stripLoopMarker(input);
 
     logger.info({ executionId, idempotencyKey: executionId, toolId: tool.id, toolName: tool.name, toolType: tool.type, workspaceId: opts?.workspaceId, assistantId: opts?.assistantId }, 'Tool execution started');
 
@@ -819,7 +820,7 @@ export class ToolExecutor {
     const workspace = this.ensureWorkspace(tool, input, opts);
     if (workspace.workspaceId) opts = { ...opts, workspaceId: workspace.workspaceId };
     const workflow = workspace.workflow;
-    input = this.stripLoopMarker(input, opts);
+    input = this.stripLoopMarker(input);
 
     logger.info({ executionId, idempotencyKey: executionId, toolId: tool.id, toolName: tool.name, toolType: tool.type, workspaceId: opts?.workspaceId, assistantId: opts?.assistantId }, 'Tool execution started');
 

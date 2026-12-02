@@ -2,8 +2,6 @@
 
 This guide details the technical contracts, file structures, TypeScript interfaces, runtime context APIs, and execution signatures required to build Assistants, Skills, and Tools using the Assistant Development Kit (ADK). It implements the architecture defined in **ADK_OVERVIEW.md**, which is the source of truth; where the two disagree, the Overview wins.
 
-> **Status markers.** Items marked **[PROPOSED]** are required by capabilities the Overview promises (LLM execution, RAG, chat interaction, tool orchestration) but are not yet specified there. They are collected in Appendix A for confirmation.
-
 ---
 
 ## 1. Directory Structure & Layout Protocol
@@ -185,7 +183,9 @@ The `ctx` object passed to every skill and tool handler provides safe access to 
 
 ### 4.1 Core context
 
-The runtime builds `ctx` in `src/adk/shared/stage7-runtime.js` (the same object the executor injects into the sandbox). The settled surface is:
+The runtime builds `ctx` in `src/adk/shared/stage7-runtime.js` — **that file is the implementation**, and the object it returns is the one a handler receives. `src/adk/context.ts` is the typed description of the same surface for readers and for tests that run a handler in-process; it is not what the executor calls. If the two ever disagree, the runtime is right and the description is the bug.
+
+The settled surface is:
 
 ```typescript
 export interface ExecutionContext {
@@ -198,12 +198,18 @@ export interface ExecutionContext {
   /** Resolves one declared credential, or undefined when it is not configured. */
   getCredential(logicalKey: string): string | undefined;
   store: {
-    /** Synchronous local read, falling back to the shared collection store. */
+    /** Synchronous read, hydrated through the collection's adapters (§5). */
     load<T = any>(collectionName: string, defaultValue?: T[]): T[];
     /** Remote-first read (Mongo copy first, local file as fallback). */
     loadAsync<T = any>(collectionName: string, defaultValue?: T[]): Promise<T[]>;
-    /** Persists records, stamping `_schemaVersion` and `_updatedAt`. */
+    /** Persists records; reconciles by id and stamps them (§4.3). */
     save<T = any>(collectionName: string, data: T[]): void;
+    /** Creates one record; fails when its id is already present. */
+    put<T = any>(collectionName: string, doc: T): T;
+    /** Updates one record by id; fails on a stale `_rev`. */
+    update<T = any>(collectionName: string, doc: T): T;
+    /** Removes one record by id. Returns whether it was there. */
+    remove(collectionName: string, id: string): boolean;
     /** Removes a collection locally and remotely (best effort). */
     delete(collectionName: string): void;
     /** Lists collection keys from the remote store. */
@@ -225,19 +231,21 @@ export interface ExecutionContext {
 }
 ```
 
-There is no filesystem path accessor; all persistence goes through the stage7 persistence layer. `ctx.delegate` is the delegation path today — the `ctx.tools.call` shape in §4.2 is the proposed name for the same capability.
+`ctx.store.load` and `ctx.store.save` are **synchronous**, and `load` returns records (not a Promise) because that is how handlers use it. `loadAsync` is the remote-first read for a handler that can await.
 
-### 4.2 Additions required by the Overview **[PROPOSED]**
+There is no filesystem path accessor; all persistence goes through the stage7 persistence layer.
 
-The Overview commits Skills to LLM execution, RAG retrieval, chat interaction, and orchestration of lower-order steps, but defines no handler-level API for them. The following surface is proposed so handlers do not bypass the harness:
+### 4.2 LLM, knowledge, chat, and tool ports
+
+The Overview commits Skills to LLM execution, RAG retrieval, chat interaction, and orchestration of lower-order steps. These are the handler-level APIs for them, so a handler never has to open its own socket to reach a stage7 service:
 
 ```typescript
 export interface ExecutionContext {
   // ...core context above...
 
-  /** Routed through the stage7 LLM interface. Validation failures feed the self-correction protocol (§9). */
+  /** Routed through the stage7 LLM interface (Brain). Validation failures feed the self-correction protocol (§9). */
   llm: {
-    generateStructured<T = any>(prompt: string, outputSchema: JSONSchemaObject): Promise<T>;
+    generateStructured<T = any>(prompt: string, outputSchema: SchemaRecord): Promise<T>;
   };
 
   /** Queries the unified Vector Knowledge Store (static domain knowledge + dynamic learnings). */
@@ -247,18 +255,44 @@ export interface ExecutionContext {
 
   /** Dual-channel interaction (Overview §2.3): speak in the Assistant Chat Window. */
   chat: {
-    ask(question: string): Promise<string>;     // clarifying question when inputs are missing or ambiguous
-    notify(message: string): Promise<void>;     // proactive status update
+    ask(question: string): Promise<string>;
+    notify(message: string): Promise<void>;
   };
 
   /** Invokes a lower-order tool or sub-skill THROUGH the harness (retry, self-correction, schema stamping). */
   tools: {
     call<T = any>(toolId: string, input: any): Promise<SkillExecutionResult<T>>;
   };
+
+  /** The dispatch chain this run belongs to (§8.5). */
+  loop: { origin: string; depth: number; maxDepth: number };
 }
 ```
 
-Skills call lower-order steps with `ctx.tools.call(...)`, **not** by invoking another definition's `.handler` directly, because a direct call would skip the harness protocols in §9.
+**`ctx.delegate` and `ctx.tools.call` are the same function.** `delegate` is the name §4.1 shipped first; `tools.call` is the name that groups it with the other ports. Both exist because removing either would break call sites written against it, and they are deliberately one implementation — two delegation paths that could diverge is exactly the bug worth avoiding.
+
+Skills call lower-order steps with `ctx.tools.call(...)` or `ctx.delegate(...)`, **not** by invoking another definition's `.handler` directly, because a direct call would skip the harness protocols in §9.
+
+#### Degradation, and the one port that cannot work
+
+Each port is wired in `stage7-runtime.js` against the service that owns it: `llm` calls Brain's `/api/brain/complete`, `knowledge` calls the worker-pool knowledge search, `chat.notify` writes to the chat-notification store, and `tools.call` goes through the executor's delegation bridge. Endpoints resolve from the run options, then the Skill's configuration (`brainEndpoint`, `workerEndpoint`, `toolExecutorEndpoint`), then the container defaults.
+
+- **`knowledge.query` returns `[]` when the store is unreachable.** Retrieval is enrichment, not a precondition; an empty result is a truthful answer and lets the handler continue.
+- **`chat.notify` swallows a delivery failure.** A notification is advisory and must never fail the work it was reporting on.
+- **`llm.generateStructured` throws on a non-conforming reply** rather than returning a half-typed object, so §9's self-correction sees a real validation failure.
+- **`chat.ask` cannot work, and refuses with an explanation.** A clarifying question needs a human answer before the run can continue, and a sandboxed execution has no turn to receive one on — the executor answers synchronously. Rather than hang the run on a reply that never arrives, `ask` throws with user-safe wording telling the author to return `{ success: false, error }` naming the missing input. Input validation belongs in the return value, not in a mid-run question.
+
+### 4.3 Store concurrency
+
+A run is not the only writer. User, scheduled, and event-triggered runs of the same Skill can overlap, and `ctx.store.save(key, array)` used to overwrite the whole collection — so two runs that started from the same snapshot ended with one of them silently erased. The rules now are:
+
+- **`save(key, array)` reconciles, it does not replace.** The array is a projection of the records the caller owns: a record it names is upserted by id, a record it does not name is left alone. Nothing is pruned. This is what makes the ~60 existing `save(key, [...])` call sites safe without rewriting them.
+- **Deletion is explicit.** `remove(key, id)` or `delete(key)` says "these records are gone". `save` never implies it.
+- **`save(key, object)` writes a document verbatim.** Handlers also store single documents under a key; that shape is not a collection, so it is neither reconciled nor stamped.
+- **Optimistic concurrency is available.** Every write stamps `_rev`. `update(key, doc)` and a `save` of a record carrying a `_rev` fail with `StoreConflictError` when the stored record changed underneath the caller and its content actually differs — rather than overwriting the concurrent change. The handler reloads and decides; §9 escalates a conflict the handler does not resolve.
+- **Prefer `put` / `update` / `remove` for per-record work.** They are the per-document operations, and they conflict-check rather than merge.
+
+`save` remains synchronous, so a conflict it cannot observe synchronously is left to the host: the server reconciles by id and reports a 409 for a stale `_rev`.
 
 ---
 
@@ -270,6 +304,8 @@ To update data structures without database migration scripts, declare a `schemaV
 2. On write, the ADK stamps `_schemaVersion` and `_updatedAt`.
 3. On read, if `doc._schemaVersion < currentVersion`, the adapter transforms or defaults fields lazily in memory before the handler sees the record.
 4. Adapters are **chained**, so a v1 document passes through every step up to the current version.
+
+Steps 2 and 3 are enforced by the runtime store (`stage7-runtime.js`), not by the handler: `ctx.store.load` hydrates, and every collection write stamps. A Skill that never calls an adapter still gets correctly stamped documents.
 
 ### 5.1 Hydration Pattern Example
 
@@ -288,6 +324,31 @@ export function hydrateTicket(rawDoc: any): TicketRecord {
   return { ...doc, _schemaVersion: version } as TicketRecord;
 }
 ```
+
+### 5.2 Registering an adapter
+
+An adapter reaches the runtime through the Assistant's own folder, and nowhere else. The folder is an immutable blueprint, so registration is an export, not a mutation of shared state:
+
+```typescript
+// src/assistants/support/index.ts
+import type { HydrationAdapters } from '../../adk/hydration';
+
+export const supportHydration: HydrationAdapters = {
+  tickets: [
+    { toVersion: 2, upgrade: (doc) => ({ ...doc, status: doc.status || 'open', priority: doc.priority || 'medium' }) },
+  ],
+};
+```
+
+1. **Export `<id>Hydration` from the Assistant's `index.ts`**, keyed by collection name. Each entry is `{ toVersion, upgrade }`; `upgrade` must be pure.
+2. **`bootstrap.ts` gathers every `<id>Hydration` export** into one `HydrationRegistry` (`src/adk/hydration.ts`) when the catalog is built. An Assistant with no adapters exports nothing — that is correct, not an error.
+3. **The executor hands the chains to the sandbox runtime** through `CodeExecutionOptions.runtime.hydration`, narrowed to the collections the running Skill declares in `manifest.collections`. A Skill that declares none receives every chain (hydration of a collection it never reads is a no-op; the alternative is a Skill whose reads silently skip the upgrade because its author forgot a field).
+
+Rules that keep this checkable:
+
+- **One chain per collection.** Two Assistants declaring an adapter at the same `toVersion` for the same collection is an error at catalog build, not a silent winner — the chain is chained by version, so a duplicate version is ambiguous.
+- **Registration is idempotent per build.** Building the catalog twice in one process re-registers the same adapters as a no-op, so tests and `adk:validate` can each build their own.
+- **Adapters travel as source.** They are serialized into the sandbox with `Function.prototype.toString` and re-materialized there, so the adapter the host describes is the one the write path runs. A bound or native function has no reconstructable source and is dropped — `npm test` asserts host/sandbox parity so that gap cannot ship silently.
 
 ---
 
@@ -324,7 +385,7 @@ export const SUPPORT_SENTIMENT_ANALYSIS = createDeclarativeCodeSkill({
   },
   triggers: [],
   handler: async function handler(input, ctx) {
-    // [PROPOSED] ctx.llm; output is validated against the schema, failures enter self-correction (§9)
+    // ctx.llm routes through Brain; output is validated against the schema, failures enter self-correction (§9)
     const result = await ctx.llm.generateStructured(
       `Classify the sentiment of this customer message:\n${input.text}`,
       {
@@ -384,11 +445,11 @@ export const SUPPORT_RESOLVE_TICKET = createDeclarativeCodeSkill({
   handler: async function handler(input, ctx) {
     const { ticketId, issue } = input;
 
-    // 1. Run the lower-order step through the harness [PROPOSED ctx.tools]
+    // 1. Run the lower-order step through the harness (ctx.tools.call)
     const sentimentRes = await ctx.tools.call('support-sentiment-analysis', { text: issue });
     const sentiment = sentimentRes.data?.sentiment || 'neutral';
 
-    // 2. Draft the resolution using static domain knowledge + learnings [PROPOSED ctx.knowledge / ctx.llm]
+    // 2. Draft the resolution using static domain knowledge + learnings (ctx.knowledge / ctx.llm)
     const guidance = await ctx.knowledge.query(`resolution guidance: ${issue}`, { topK: 3 });
     const { draft } = await ctx.llm.generateStructured(
       `Draft a customer response. Sentiment: ${sentiment}.\nIssue: ${issue}\nGuidance:\n${guidance.map(g => g.text).join('\n')}`,
@@ -488,11 +549,74 @@ export const SEND_EXTERNAL_NOTIFICATION = createDeclarativeCodeSkill({
 When a gated Skill is triggered, from any trigger kind, the harness:
 
 1. serializes the pending execution state (the resolved input and merged config),
-2. renders an approval card on the Skill's Overview panel,
-3. sends a notification to the Assistant Chat Window,
-4. does **not** execute the handler until the user confirms.
+2. records a **Pending Approval** (§7.3) and a `draft` entry on the Skill's workspace,
+3. renders an approval card on the Skill's Overview panel,
+4. sends a notification to the Assistant Chat Window,
+5. does **not** execute the handler until the user approves.
 
 Skills that hand their output to the user never reach an external system from the handler; the user performs final delivery. Advisory Skills run autonomously.
+
+### 7.3 Pending approvals
+
+A gate answers one question — "does a human agree?" — but a scheduled or event-triggered gate raises three more: who sees the request, how long it stays valid, and what happens if the world changed before anyone answered. A `draft` line on a workspace history answers none of them, and an event-triggered run has no workspace at all. So a gated run also writes a **pending approval**:
+
+```typescript
+interface PendingApproval {
+  executionId: string;              // also the idempotency key
+  toolId: string; toolName: string; assistantId: string;
+  workspaceId?: string;
+  triggerKind: 'user' | 'schedule' | 'event';
+  triggerKey?: string;              // the schedule or event that produced the run
+  input: Record<string, unknown>;   // exactly what the handler would run with
+  config: Record<string, unknown>;  // merged config the run resolved
+  inputHash: string;                // sha256 over the normalized input
+  configHash: string;               // sha256 over the merged config
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'stale';
+  createdAt: string; expiresAt: string;
+  resolvedAt?: string; resolvedBy?: string; reason?: string;
+}
+```
+
+The four semantics, and why each is what it is:
+
+- **Queueing.** One record per pending run, persisted through the same artifacts-backed store as trigger records and workspaces (`pending-approvals` collection, local mirror). It is listable, so a queue of thirty scheduled approvals is a list rather than thirty silent rows in thirty histories.
+- **Idempotency key = `executionId`.** That is the key the executor already uses for its own execution records, and the approve path resumes with it, so a double-click returns the existing execution instead of sending twice. A re-fired trigger mints a new execution and therefore a new request — except when a gate is already pending for that trigger, which the scheduler suppresses (§7.4).
+- **Expiry.** A day for a scheduled run, an hour for an event-triggered one, overridable per run with `context.approvalTtlMs`. A cron re-fires on its own, so an unanswered card is a missed window; an event is a single occurrence, and approving it a week later acts on a world that has moved on. The `TriggerScheduler` sweeps expired records on each tick — it is the only clock that runs without anyone watching — and leaves them in place as an audit trail of "nobody answered".
+- **Stale input.** `configHash` is taken when the card is created and recomputed on approval. If the merged configuration changed in between, the approval is **refused** and the record flips to `stale`: the user approved a specific action against a specific configuration, not "whatever this Skill is configured to do now". The input itself is not re-hashed against a caller's payload because it is not accepted from the caller — the stored input is the only input.
+
+### 7.4 Answering an approval
+
+```bash
+# The queue
+GET  /api/tool-executor/approvals?status=pending
+
+# Approve and run, using the input the runtime recorded
+POST /api/tool-executor/approvals/:executionId/approve   { "actor": "jane" }
+# Reject
+POST /api/tool-executor/approvals/:executionId/reject    { "actor": "jane", "note": "wrong customer" }
+```
+
+Approval **resumes the run the user was shown**, from the stored input plus `confirmation: true`. It does not accept a replacement input. Re-submitting a whole collection with `confirmation: true` was the only way to answer a gate before this existed, and it is exactly the lost-update hazard §4.3 describes — a stale copy of a collection overwriting a newer one.
+
+A refused approval is a `409` with the record, not a silent no-op:
+
+| Response | Meaning |
+| --- | --- |
+| `200` | Approved and executed (or rejected). |
+| `409` | Already resolved, expired, stale, or refused a config change. Carries the record. |
+| `404` | No such pending approval. |
+| `410` | The Skill is no longer registered. |
+
+`GET /api/tool-executor/approvals/:executionId/drift` returns the current fingerprint, so a client can show "this changed" before the user clicks rather than surfacing it as a `409` afterwards.
+
+### 7.5 Scheduled and event-triggered gates
+
+Gating is unchanged by trigger kind: the scheduler never sends `confirmation`, and a cron schedule is not a standing authorisation. What the scheduler adds is the queue discipline:
+
+- **A pending approval suppresses that trigger's re-fire.** Firing again would stack a second card for an action nobody has approved yet. The occurrence is recorded as `skipped` with the blocking `executionId`, because silence would read as "it ran".
+- **An expiry is swept, not retried.** The next occurrence creates a fresh request.
+- **Approving one occurrence does not approve the next.** Each run is gated on its own.
+- **An event-triggered run with no workspace still queues.** That was the case with nowhere to land before.
 
 ---
 
@@ -513,13 +637,13 @@ triggers: [
     cron: '0 9 * * 1', // Every Monday at 9:00 AM
     defaultInput: { analysisType: 'weekly_summary' }
   },
-  // Event-triggered: state change in Mongo or an external webhook
+  // Event-triggered: fired when another Skill announces a matching event id
   {
     kind: 'event',
-    eventSource: 'mongo:tickets:inserted',
+    eventId: 'support.ticket.classified',
     mapEventToInput: (eventPayload) => ({
-      ticketId: eventPayload.document.id,
-      issue: eventPayload.document.description
+      ticketId: eventPayload.data.ticketId,
+      issue: eventPayload.data.issue
     })
   }
 ]
@@ -631,8 +755,8 @@ the same change twice.
 A Skill that can stage instead of act reports a dry run by `input.dryRun === true` or by its own
 `status: 'dry-run'`. The runtime then announces **only** the derived `.completed` event, never the
 declared business ids — `finance.report.published` says a board report was published, and a staged
-report is not a published one. Fifteen Skills have a dry-run path and a declared event, and all
-fifteen are covered by this one rule rather than fifteen patches.
+report is not a published one. Fourteen Skills have a dry-run path and a declared event, and all
+fourteen are covered by this one rule rather than fourteen patches.
 
 Both signals are checked because neither suffices: `reporting-data-ops` defaults `dryRun` to true but
 leaves it undefined on the input, so it announces its own `status: 'dry-run'`.
@@ -700,6 +824,22 @@ without forwarding it into the manifest, leaving a declaration that announces no
 external `system`" as mutating, which flagged six read-only analyzers — content analytics, learner
 insight, market research, audience insights, product metrics, songwriter trend analysis — as Skills that
 change data. Declaring a business event for a reader would have invented six.
+
+### 8.5 Event loops in the runtime
+
+A Skill subscribed to an event its own run announces re-fires itself, and a chain of two Skills can ping-pong. Two guards exist, and neither is sufficient alone:
+
+- **The in-process re-entrancy guard** (`ToolEventDispatcher`) refuses to re-enter a dispatch chain that is still on the stack. That catches a direct cycle, and it cannot see a re-fire that arrives on a *later tick* — which is precisely what a durable event stream or a scheduler re-fire produces.
+- **The cross-tick origin/depth marker.** Every event carries `origin` (the execution that started the chain) and `depth` (dispatches from it). The sandbox writes its marker to a sidecar (`__stage7Loop`), the executor reads it back and stamps it on the events the run announces, and the dispatcher passes `depth + 1` to the Skill it triggers. The scheduler and the dispatcher refuse to continue a chain past `MAX_EVENT_LOOP_DEPTH` (3), logging the origin so the cycle is diagnosable rather than a mystery spam.
+
+```typescript
+// A run learns the chain it is in without reading it from input:
+const { origin, depth, maxDepth } = ctx.loop;   // e.g. { origin: 'exec_e3f', depth: 1, maxDepth: 3 }
+```
+
+The marker is transport, not input: the executor strips `__stage7Loop` before the handler sees `input`, so an internal dispatch detail never appears in a handler's payload or a Skill's output.
+
+**Never subscribe to your own event**, and **do not both delegate and subscribe** (§8.3.2). Those are authoring rules that keep the graph acyclic; the runtime guards are the backstop for the cycles nobody declared on purpose. A cycle that reaches the depth limit is stopped, not silently allowed to burn a queue.
 
 ---
 
@@ -778,12 +918,13 @@ This is the end-to-end checklist for standing up a new Assistant. It uses the sh
 - [ ] Set `confirmBeforeSend: true` when the handler acts on an external system — this is the approval gate (§2.2). Leave it unset for read-only or user-delivered Skills.
 - [ ] Set `manifest.actionLabel` (short verb phrase for the Action Button) and `manifest.lowerOrderTools` (the tool ids this Skill orchestrates) (§2.3).
 - [ ] Declare `emitEvent` when the run produces a meaningful business change; keep it a single id or a list, and never subscribe the Skill to its own event (§8.2–8.3).
-- [ ] Call lower-order steps with `ctx.delegate(toolId, input)` (or the proposed `ctx.tools.call`), never by invoking another definition's `.handler` directly (§4.1–4.2).
+- [ ] Call lower-order steps with `ctx.tools.call(toolId, input)` or `ctx.delegate(toolId, input)` (the same function), never by invoking another definition's `.handler` directly (§4.1–4.2).
 - [ ] Use `ctx.render.text/markdown/list` for deterministic panel output; keep any `present` card free of stack traces and internal paths (§9).
+- [ ] If the Skill reads or writes a collection whose shape has changed, register its hydration adapter from `index.ts` as `<id>Hydration` (§5.2) and declare the collection in `manifest.collections`.
 
 ### 11.5 Wire the Assistant entry point (`index.ts`)
 
-- [ ] Replace `index.ts` with the shape in §6.3: export `<id>CanonicalSkills`, `<id>LowerOrderTools`, `<id>Skills`, and `<id>Workflow = createWorkflow({ assistant, productObject, flow, skills })` (no `stages`/`annotateStages` — they do not exist).
+- [ ] Replace `index.ts` with the shape in §6.3: export `<id>CanonicalSkills`, `<id>LowerOrderTools`, `<id>Skills`, and `<id>Workflow = createWorkflow({ assistant, productObject, flow, skills })` (no `stages`/`annotateStages` — they do not exist). If the Assistant ships hydration adapters, also export `<id>Hydration` (§5.2).
 
 ### 11.6 Register the Assistant
 
@@ -799,14 +940,4 @@ This is the end-to-end checklist for standing up a new Assistant. It uses the sh
 
 ### 11.8 Deploy
 
-- [ ] Deploy the folder; the folder is the immutable blueprint. All runtime state (configs, records, learnings, dynamic triggers) lives in stage7 persistence, never in the folder (§1, Overview §2.1).
-
----
-
-## Appendix A — Open items to confirm
-
-1. **`ctx` additions (§4.2):** `llm`, `knowledge`, `chat`, `tools`, and `config`. `config` follows from Overview §5.1(4); the rest are proposed to support Overview §2.3, §4.1, and §3.1.
-2. **Hydration adapter registration:** how an adapter is attached to a collection (index.ts export, manifest entry, or factory option) is not specified.
-3. **Store concurrency:** `store.load`/`store.save` operate on whole collections. With concurrent user, scheduled, and event-triggered runs this risks lost updates; per-document operations may be needed.
-4. **Event loops:** an event trigger on a collection that the triggered Skill itself writes can re-fire indefinitely. A runtime loop guard (origin marker or depth limit) should be specified.
-5. **Approval at scale:** the runtime semantics of pending approvals for scheduled or event-triggered gated runs (queueing, expiry, idempotency, and stale-input handling) are not yet defined.
+- [ ] Deploy the folder; the folder is the immutable blueprint. All runtime state (configs, records, learnings, dynamic triggers, pending approvals) lives in stage7 persistence, never in the folder (§1, Overview §2.1).

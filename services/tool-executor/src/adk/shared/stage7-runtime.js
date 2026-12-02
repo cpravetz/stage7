@@ -301,6 +301,12 @@ function stampForWrite(doc, schemaVersion) {
     doc && typeof doc === "object" && !Array.isArray(doc)
       ? doc
       : { value: doc };
+  // A revision must depend on when the write happened, not only on what it
+  // writes. Hashing content alone is not enough: a write that happens to carry
+  // the same content as the one it replaces would produce the same `_rev`, and a
+  // caller holding either copy would then believe it still held the current
+  // record. Time plus a random segment makes every write a distinct revision, so
+  // a stale `_rev` is always detectably stale.
   const stamped = Object.assign({}, source, {
     _schemaVersion: schemaVersion,
     _updatedAt: new Date().toISOString(),
@@ -308,6 +314,8 @@ function stampForWrite(doc, schemaVersion) {
       schemaVersion +
       "-" +
       recordHash(source) +
+      "-" +
+      Date.now().toString(36) +
       "-" +
       crypto.randomUUID().slice(0, 8),
   });
@@ -327,12 +335,14 @@ function stampForWrite(doc, schemaVersion) {
  */
 function reconcile(collection, incoming, current) {
   const merged = new Map();
-  for (const doc of current || []) {
+  const currentDocs = Array.isArray(current) ? current : [];
+  for (const doc of currentDocs) {
     const id = recordId(doc);
     if (id) merged.set(id, doc);
   }
   const owned = new Set();
-  for (const doc of incoming || []) {
+  const incomingDocs = Array.isArray(incoming) ? incoming : [];
+  for (const doc of incomingDocs) {
     const id = recordId(doc);
     if (!id) {
       // A record with no identity cannot be reconciled; keep it addressable by a
@@ -572,10 +582,15 @@ function createRuntimeContext(opts) {
 
   /** Run a collection through its registered adapter chain (§5). */
   function hydrate(collectionName, docs) {
+    // Only an array is a collection. `ctx.store.load(key, null)` returns the
+    // caller's own default (an object, or null meaning "absent") and must come
+    // back exactly as passed: hydrating it would hand a handler a document where
+    // it asked for "nothing there", and `load(k, null)` is a documented idiom.
+    if (!Array.isArray(docs)) return docs;
     const adapters = Array.isArray(hydration[collectionName])
       ? hydration[collectionName]
       : [];
-    if (adapters.length === 0 || !Array.isArray(docs)) return docs;
+    if (adapters.length === 0) return docs;
     return docs.map(function (doc) {
       return hydrateDocument(doc, adapters, schemaVersion);
     });
@@ -662,14 +677,41 @@ function createRuntimeContext(opts) {
       return hydrate(key, readLocal(key, defaultValue));
     },
     /**
-     * Persists a collection. Reconciles against the current remote copy by record
-     * id (§4.3) instead of replacing it, so a concurrent run's records survive.
-     * Throws `StoreConflictError` when a record the caller read by `_rev` has
-     * changed underneath it.
+     * Persists records.
+     *
+     * An **array** is a collection: it is reconciled against the stored copy by
+     * record id (§4.3) so a concurrent run's records survive, and the records it
+     * names are stamped.
+     *
+     * A **single object** is a document, and is written verbatim. Handlers use
+     * both shapes (`ctx.store.save('last-sent', sent)` is documented), and
+     * stamping a document whose shape the handler owns would change what it reads
+     * back — the opposite of what a schema stamp is for.
      */
     save(key, data) {
+      const existed = existedBefore([
+        path.join(baseDir, key + ".json"),
+        path.join(GLOBAL_STORE_DIR, key + ".json"),
+      ]);
+
+      if (!Array.isArray(data)) {
+        // A document, not a collection. Written as given: no reconciliation (there
+        // is no per-record identity to reconcile) and no stamping (the shape
+        // belongs to the handler).
+        recordWrite(key, existed);
+        writeLocal(key, data);
+        void remoteCall("POST", key, {
+          data: data,
+          persistedAt: new Date().toISOString(),
+          source: `skill:${key}`,
+          reconcile: false,
+        });
+        return undefined;
+      }
+
       const current = readCurrent(key, []);
       const merged = reconcile(key, data, current);
+      const currentDocs = Array.isArray(current) ? current : [];
       // Only stamp records this run touched; a record it merely carried along
       // keeps the version a previous run wrote.
       const stamped = merged.records.map(function (doc) {
@@ -677,18 +719,12 @@ function createRuntimeContext(opts) {
         const touched =
           !id ||
           merged.owned.has(id) ||
-          !current.some(function (c) {
+          !currentDocs.some(function (c) {
             return recordId(c) === id;
           });
         return touched ? stampForWrite(doc, schemaVersion) : doc;
       });
-      recordWrite(
-        key,
-        existedBefore([
-          path.join(baseDir, key + ".json"),
-          path.join(GLOBAL_STORE_DIR, key + ".json"),
-        ]),
-      );
+      recordWrite(key, existed);
       writeLocal(key, stamped);
       // Mirror to Mongo. Intentionally not awaited: `save` is sync by contract.
       void remoteCall("POST", key, {
@@ -710,8 +746,9 @@ function createRuntimeContext(opts) {
           `ctx.store.put("${key}", doc) requires a record with an "id", "_id" or "key" field`,
         );
       const current = readCurrent(key, []);
+      const currentDocs = Array.isArray(current) ? current : [];
       if (
-        current.some(function (c) {
+        currentDocs.some(function (c) {
           return recordId(c) === id;
         })
       ) {
@@ -720,14 +757,14 @@ function createRuntimeContext(opts) {
           id,
           undefined,
           (
-            current.find(function (c) {
+            currentDocs.find(function (c) {
               return recordId(c) === id;
             }) || {}
           )._rev,
         );
       }
       const stamped = stampForWrite(doc, schemaVersion);
-      const next = current.concat([stamped]);
+      const next = currentDocs.concat([stamped]);
       recordWrite(key, false);
       writeLocal(key, next);
       void remoteCall("POST", key, {
@@ -750,16 +787,17 @@ function createRuntimeContext(opts) {
           `ctx.store.update("${key}", doc) requires a record with an "id", "_id" or "key" field`,
         );
       const current = readCurrent(key, []);
-      const index = current.findIndex(function (c) {
+      const currentDocs = Array.isArray(current) ? current : [];
+      const index = currentDocs.findIndex(function (c) {
         return recordId(c) === id;
       });
       if (index < 0) throw storeConflict(key, id, doc._rev, undefined);
-      conflictCheck(key, [doc], [current[index]]);
+      conflictCheck(key, [doc], [currentDocs[index]]);
       const stamped = stampForWrite(
-        Object.assign({}, current[index], doc),
+        Object.assign({}, currentDocs[index], doc),
         schemaVersion,
       );
-      const next = current.slice();
+      const next = currentDocs.slice();
       next[index] = stamped;
       recordWrite(key, true);
       writeLocal(key, next);
@@ -774,10 +812,11 @@ function createRuntimeContext(opts) {
     /** Remove one record by id. Returns whether it was there. */
     remove(key, id) {
       const current = readCurrent(key, []);
-      const next = current.filter(function (c) {
+      const currentDocs = Array.isArray(current) ? current : [];
+      const next = currentDocs.filter(function (c) {
         return recordId(c) !== id;
       });
-      const removed = next.length !== current.length;
+      const removed = next.length !== currentDocs.length;
       if (removed) {
         writeLog.push({ key: key, operation: "deleted" });
         flushWriteLog();
