@@ -91,18 +91,13 @@ directly:
 ./setup.sh --assistants=cto,hr
 ```
 
-After startup:
-
-1. Open `http://localhost:8080`.
-2. Register an account in the frontend.
-3. Start a simple mission.
-4. Inspect service health, mission progress, tools, and agent activity in the UI.
+After startup, see [First Steps After Installation](#first-steps-after-installation).
 
 For manual builds, environment variables, and day-to-day rebuild commands, see the [Docker Build & Deployment Guide](./DOCKER_BUILD_GUIDE.md).
 
 ### Using Ollama
 
-Set `OLLAMA_API_BASE` and, if required, `OLLAMA_API_KEY` in `.env`. The full Compose stack can use a self-hosted LLM provider; no cloud billing is required when all configured services use local providers.
+Set `OLLAMA_API_BASE` and, if required, `OLLAMA_API_KEY` in `.env`. See [Using Self-Hosted LLMs](#using-self-hosted-llms) for the full provider set and configuration details.
 
 ## License
 
