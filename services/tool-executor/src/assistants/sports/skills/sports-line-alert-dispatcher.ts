@@ -148,6 +148,19 @@ export const LINE_ALERT_DISPATCHER = createDeclarativeCodeSkill({
       ctx.store.save('line-alerts', store);
 
       const presentBody = 'Line alert dispatched for ' + entity + ' (' + sport + '): condition=' + condition + ', movement threshold=' + movementThreshold + ', signal type=' + signalType + ', alert type=' + alertType + ', action recommendation=' + actionRecommendation + ', exposure ratio=' + exposureRatio.toFixed(3) + ', markets=' + JSON.stringify(markets) + ', channels=' + JSON.stringify(lineAlertSpec.channels) + '. ' + lineAlertSpec.neverPlaceWagers + '. ';
+
+      // The alert was built and persisted but never returned, so the Skill
+      // produced no output at all while appearing to succeed. Report it, in
+      // the same shape the sibling dispatchers report.
+      return {
+        success: true,
+        status: 'ok',
+        data: { alert: lineAlertSpec, alerts: store.alerts, storePath: ctx.store.getFilePath('line-alerts') },
+        source: lineAlertSpec.source,
+        connectivityStatus: oddsResult.status,
+        error: null,
+        present: [ctx.render.text('line-alert', 'Line alert dispatch', presentBody)],
+      };
     }
   });
 LINE_ALERT_DISPATCHER.configSchema = {
