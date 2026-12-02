@@ -4,7 +4,7 @@ import { createExternalActionSkill } from '../../../adk/code-skill-factory';
 
 export const PRODUCT_CONFLUENCE = createExternalActionSkill({
     id: 'product-confluence',
-    tier: 'represent',
+    confirmBeforeSend: true,
     isSkill: false,
     name: 'Confluence Integration',
     description: 'Create and update Confluence pages and spaces. Uses configurable Confluence instance with endpoint and auth.',

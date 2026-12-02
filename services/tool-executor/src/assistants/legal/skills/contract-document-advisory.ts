@@ -52,7 +52,6 @@ const CONTRACT_DOCUMENT_ADVISORY_USER = createDeclarativeCodeSkill({
     required: ['success'],
   },
   isSkill: true,
-  tier: 'advise',
   // Drafting, redlining and finalising a document are this Skill's own work.
   // Holding the tools here keeps them reachable by delegation rather than as
   // four separate entry points competing with the Skill that uses them.

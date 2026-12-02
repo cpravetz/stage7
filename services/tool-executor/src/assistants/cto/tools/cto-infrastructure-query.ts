@@ -37,7 +37,6 @@ export const CTO_INFRASTRUCTURE_QUERY = (() => { const t = createDeclarativeCode
       body: SchemaProps.text({}),
     }), { description: 'Pre-formatted user-facing output blocks' }),
   }),
-  tier: 'advise',
   domainKnowledge: 'Infrastructure querying conventions, observability tooling, cloud provider operations, and cost visibility',
   handler: async function handler(input, ctx) {
     const INFRA_PROVIDERS = ['datadog','aws','gcp','azure','kubernetes','service-mesh','cost-optimization','iac-monitoring','database-operations','team-metrics','github-read'];

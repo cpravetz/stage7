@@ -48,7 +48,7 @@ const CRM_SYNC = createDeclarativeCodeSkill({
   },
   outputSchema: RESULT_SCHEMA,
   triggers: [],
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'sales.deal.synced',
   domainKnowledge:
     'CRM record synchronisation: deal stage and value writes, upsert matching, and the ' +

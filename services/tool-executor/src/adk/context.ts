@@ -1,18 +1,20 @@
 /**
  * The execution context (ADK_DEVELOPER_GUIDE.md §4).
  *
- * Two things matter here beyond assembling the object.
+ * This file is the **typed description** of `ctx`. The object a handler actually
+ * runs with is built by `src/adk/shared/stage7-runtime.js`, which CodeExecutor
+ * copies into the sandbox; a second implementation here was never reachable from
+ * a running Skill, so anything added to it — hydration, the llm/knowledge/chat/
+ * tools ports — had no effect on real execution. Payload-affecting changes belong
+ * in the runtime; this file describes them and must follow.
  *
- * First, the store. `load` runs the collection's hydration adapters and `save`
- * stamps every record, so §5.1's read/write rules hold for a handler that uses
- * the documented API — including a handler that never thought about schema
- * versions at all.
+ * Two properties this description states, and the runtime implements:
  *
- * Second, degradation. The guide marks `llm`, `knowledge`, `chat` and `tools`
- * as **[PROPOSED]**, so a host may legitimately not have wired them. Every one
- * of those is resolved through a guard that fails loudly and in user-safe terms
- * rather than being `undefined`, which would surface as `TypeError` from inside
- * the handler and hide the real cause behind the escalation card.
+ * - The store's `load` returns hydrated records and `save` stamps them, so §5's
+ *   read/write rules hold for a handler that never thought about schema versions.
+ * - Every port degrades to a loud, user-safe failure rather than `undefined`: an
+ *   absent port surfacing as `TypeError` from inside a handler hides the real
+ *   cause behind the escalation card (§9).
  */
 
 import type { SchemaRecord } from '../types';
@@ -28,8 +30,28 @@ import {
 import { escalationCard, classifyFailure } from './resilience';
 
 export interface StorePort {
-  load(collectionName: string): Promise<Record<string, any>[]>;
-  save(collectionName: string, docs: Record<string, any>[]): Promise<void>;
+  /**
+   * Reads a collection. Synchronous, like the sandbox store: `ctx.store.load`
+   * returns records, not a Promise, because that is what ~40 handlers iterate.
+   * A host with an async backing store buffers it before building the context.
+   */
+  load(collectionName: string): Record<string, any>[];
+  loadAsync?(collectionName: string): Promise<Record<string, any>[]>;
+  save(collectionName: string, docs: Record<string, any>[]): void;
+  /** Per-record writes (§4.3); optional so a minimal in-process host still works. */
+  put?(collectionName: string, doc: Record<string, any>): void;
+  update?(collectionName: string, doc: Record<string, any>): void;
+  remove?(collectionName: string, id: string): boolean;
+  delete?(collectionName: string): void;
+  list?(): Promise<string[]>;
+}
+
+/**
+ * A collection the runtime has upgraded, from its stored version toward
+ * `currentVersion`. The transform is in memory only (§5.1).
+ */
+export function hydrate(collectionName: string, docs: Record<string, any>[], hydration: HydrationRegistry, currentVersion: number): Record<string, any>[] {
+  return hydrateAll(docs, getAdapters(hydration, collectionName), currentVersion);
 }
 
 export interface ExecutionContextPorts {
@@ -45,6 +67,8 @@ export interface ExecutionContextPorts {
   /** Which collections this Skill writes, and at which version. */
   schemaVersion?: number;
   hydration?: HydrationRegistry;
+  /** The run's id, used to root the dispatch chain (§8.5). */
+  executionId?: string;
 }
 
 function unavailable(capability: string): never {
@@ -53,6 +77,12 @@ function unavailable(capability: string): never {
 
 /**
  * Builds an ExecutionContext.
+ *
+ * This is the typed, in-process description of `ctx`, used by tests and by a
+ * host that runs a handler without a sandbox. The runtime that a code Skill
+ * actually receives is `stage7-runtime.js`; the two must describe the same
+ * surface, and the store semantics here mirror its: `load` hydrates, `save`
+ * stamps and reconciles.
  *
  * `schemaVersion` is the writing Skill's declared version; every document it
  * saves is stamped with it, which is what lets a later, newer blueprint tell
@@ -65,29 +95,78 @@ export function createExecutionContext(input: any, ports: ExecutionContextPorts)
   const credentials = ports.credentials ?? {};
 
   const store = {
-    async load<T = any>(collectionName: string, defaultValue: T[] = [] as unknown as T[]): Promise<T[]> {
-      const docs = await ports.store.load(collectionName);
-      const adapters: HydrationAdapter[] = getAdapters(hydration, collectionName);
+    load<T = any>(collectionName: string, defaultValue: T[] = [] as unknown as T[]): T[] {
+      const docs = ports.store.load(collectionName);
       if (!Array.isArray(docs) || docs.length === 0) return defaultValue;
+      const adapters: HydrationAdapter[] = getAdapters(hydration, collectionName);
       return hydrateAll(docs, adapters, writeVersion) as T[];
     },
 
-    async save<T = any>(collectionName: string, data: T[]): Promise<void> {
+    /**
+     * Persists records, reconciled by id against the current collection.
+     *
+     * The host store decides how it merges (§4.3): a record this call names is
+     * upserted, a record it does not name is left alone, and a record whose
+     * `_rev` moved underneath the caller raises `StoreConflictError` rather than
+     * overwriting a concurrent change.
+     */
+    save<T = any>(collectionName: string, data: T[]): void {
       const stamped = (data ?? []).map((doc) => stampForWrite(doc as Record<string, any>, writeVersion));
-      await ports.store.save(collectionName, stamped as unknown as Record<string, any>[]);
+      ports.store.save(collectionName, stamped as unknown as Record<string, any>[]);
+    },
+
+    /** Remote-first read (Mongo copy first); falls back to `load` when unported. */
+    async loadAsync<T = any>(collectionName: string, defaultValue: T[] = [] as unknown as T[]): Promise<T[]> {
+      if (!ports.store.loadAsync) return store.load(collectionName, defaultValue);
+      const docs = await ports.store.loadAsync(collectionName);
+      if (!Array.isArray(docs) || docs.length === 0) return defaultValue;
+      const adapters: HydrationAdapter[] = getAdapters(hydration, collectionName);
+      return hydrateAll(docs, adapters, writeVersion) as T[];
+    },
+
+    /** Create one record. */
+    put<T = any>(collectionName: string, doc: T): T {
+      const stamped = stampForWrite(doc as Record<string, any>, writeVersion) as T & Record<string, any>;
+      if (!ports.store.put) return unavailable('ctx.store.put');
+      ports.store.put(collectionName, stamped);
+      return stamped;
+    },
+
+    /** Update one record. */
+    update<T = any>(collectionName: string, doc: T): T {
+      const stamped = stampForWrite(doc as Record<string, any>, writeVersion) as T & Record<string, any>;
+      if (!ports.store.update) return unavailable('ctx.store.update');
+      ports.store.update(collectionName, stamped);
+      return stamped;
+    },
+
+    remove(collectionName: string, id: string): boolean {
+      if (!ports.store.remove) return unavailable('ctx.store.remove');
+      return ports.store.remove(collectionName, id);
+    },
+
+    delete(collectionName: string): void {
+      if (!ports.store.delete) return;
+      ports.store.delete(collectionName);
+    },
+
+    async list(): Promise<string[]> {
+      return ports.store.list ? ports.store.list() : [];
     },
   };
 
+  // Id-first signatures and envelope-returning emit, matching the runtime
+  // implementation in `adk/shared/stage7-runtime.js`.
   const render = {
-    text(type: 'report' | 'card' | 'summary', title: string, lines: string[]): RenderBlock {
-      return { id: `${type}-${slug(title)}`, title, kind: 'text', body: (lines ?? []).join('\n') };
+    text(id: string, title: string, body: string | string[]): RenderBlock {
+      return { id, title, kind: 'text', body: Array.isArray(body) ? body.join('\n') : String(body ?? '') };
     },
-    markdown(title: string, body: string): RenderBlock {
-      return { id: `markdown-${slug(title)}`, title, kind: 'markdown', body: body ?? '' };
+    markdown(id: string, title: string, body: string | string[]): RenderBlock {
+      return { id, title, kind: 'markdown', body: Array.isArray(body) ? body.join('\n') : String(body ?? '') };
     },
-    list(title: string, items: string[]): RenderBlock {
+    list(id: string, title: string, items: string[]): RenderBlock {
       return {
-        id: `list-${slug(title)}`,
+        id,
         title,
         kind: 'text',
         body: (items ?? []).map((item) => `- ${item}`).join('\n'),
@@ -136,16 +215,38 @@ export function createExecutionContext(input: any, ports: ExecutionContextPorts)
         return ports.tools.call(toolId, toolInput) as Promise<SkillExecutionResult<T>>;
       },
     },
+    // The delegation name §4.1 shipped first, behind the same port as
+    // `tools.call`: one capability, two names, never two implementations.
+    delegate<T = any>(toolId: string, toolInput: any): Promise<SkillExecutionResult<T>> {
+      return this.tools.call<T>(toolId, toolInput);
+    },
+    loop: {
+      origin: ports.executionId ?? '',
+      depth: 0,
+      maxDepth: 3,
+    },
     emit: {
       success(result: SkillExecutionResult) {
         return result;
       },
-      failure(error: unknown) {
+      failure(error: unknown, result?: Partial<SkillExecutionResult>) {
+        const res = result ?? {};
+        const message = typeof error === 'string'
+          ? error
+          : (error instanceof Error ? error.message : String(error));
         const classified = classifyFailure(error);
         const card = escalationCard(classified);
+        const output = {
+          success: false,
+          data: res.data || null,
+          error: message,
+          present: res.present || [card],
+          ...res,
+        };
         // The sandbox surfaces a Skill's result on stdout, so it has to be
         // printed here or the executor reports "no output".
-        console.log(JSON.stringify(card));
+        console.log(JSON.stringify(output));
+        return output as SkillExecutionResult;
       },
       notConnected(reason: string, details: Record<string, any> = {}) {
         return {
@@ -158,12 +259,4 @@ export function createExecutionContext(input: any, ports: ExecutionContextPorts)
       },
     },
   };
-}
-
-function slug(title: string): string {
-  return String(title ?? 'block')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 48) || 'block';
 }

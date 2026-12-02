@@ -36,7 +36,6 @@ export const healthcareClinicalDecisionSupportEvaluator = createDeclarativeCodeS
   name: 'Clinical Decision-Support Evaluator',
   description: 'Synthesize supplied patient symptoms, history, and evidence-based guideline inputs into provider-facing considerations with explicit safety boundaries and no autonomous diagnosis.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Clinical symptom assessment, patient history analysis, and evidence-based guideline synthesis',
   inputSchema: createSchemaRecord({
     patient: SchemaProps.object({

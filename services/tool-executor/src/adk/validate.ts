@@ -15,11 +15,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { Tool } from '../types';
 import { expectedSubfolder, inspectLayout } from './blueprint';
-import { assertNoGateOptOutConfig, declaresMutatingExternalAction, findManualGateDeclarations, gateOf } from './gates';
 import { validateNativeTriggers } from './triggers';
 import { parseCadence, parseCron } from './cron';
 import { altersData, completionEventId, declaredEventIds, emittedEventIds, hasDeclaredEvent, outcomeEventId } from './events';
-import { isGovernanceTier } from './types';
 import type { AssistantBlueprint } from './types';
 
 export type RuleId =
@@ -29,9 +27,6 @@ export type RuleId =
   | 'knowledge-consolidated'
   | 'no-routing-enum'
   | 'explicit-isSkill'
-  | 'single-tier'
-  | 'no-manual-gate'
-  | 'tier-only-entrypoints'
   | 'overview-action'
   | 'collection-references'
   | 'secret-flagging'
@@ -45,7 +40,7 @@ export type RuleId =
   | 'unschedulable-cadence'
   | 'invalid-cron-expression'
   | 'emit-event-declared'
-  | 'aid-does-not-deliver';
+  | 'unreferenced-lower-order-tool';
 
 export interface ValidationFinding {
   rule: RuleId;
@@ -280,28 +275,6 @@ export function validateBlueprint(
       add('explicit-isSkill', 'error', sourceFile, 'does not declare isSkill explicitly');
     }
 
-    // Governance tier is a property of a user-facing higher-order Skill. A
-    // lower-order tool is reached by delegation and does not carry one.
-    if (skill.isSkill === true && !isGovernanceTier(skill.tier)) {
-      add(
-        'single-tier',
-        'error',
-        sourceFile,
-        `declares tier "${String(skill.tier)}"; every Skill declares exactly one of advise, aid, represent`,
-      );
-    }
-
-    // Read from the source, not the constructed Skill: the factory stamps the
-    // derived gate onto every gated Skill, so the object cannot distinguish an
-    // author declaration from a derived field.
-    for (const gate of findManualGateDeclarations(source.text, sourceFile)) {
-      add('no-manual-gate', 'error', gate.path, gate.message);
-    }
-
-    for (const gate of assertNoGateOptOutConfig(skill.configSchema, sourceFile)) {
-      add('no-manual-gate', 'error', gate.path, gate.message);
-    }
-
     const declaredVersion = (skill as any).schemaVersion;
     if (typeof declaredVersion !== 'number' || !Number.isInteger(declaredVersion) || declaredVersion < 1) {
       add(
@@ -472,20 +445,6 @@ export function validateBlueprint(
       }
     }
 
-    // An `aid` Skill hands the user a work product to send. One that declares a
-    // mutating external action has misclassified itself, so this is an error
-    // rather than a hint: the gate is being held shut by the tier backstop, not
-    // by the tier, and the definition needs fixing either way.
-    if (skill.tier === 'aid' && declaresMutatingExternalAction(skill)) {
-      add(
-        'aid-does-not-deliver',
-        'error',
-        sourceFile,
-        `is an aid Skill but declares the mutating external action "${String((skill.manifest as Record<string, unknown>).action)}". ` +
-          'Either make it represent, or make it produce a work product instead of writing',
-      );
-    }
-
     for (const key of ['inputSchema', 'configSchema'] as const) {
       const schema = (skill as any)[key];
       if (!isSchemaProperty(schema)) continue;
@@ -505,17 +464,14 @@ export function validateBlueprint(
     if (skill.isSkill === false) {
       // A lower-order tool must be reachable from a Skill that owns the
       // conversation, or nothing the user can start ever reaches it. `toolId`
-      // is reported because that is the field to add; `represent` is called out
-      // because a gated tool with no gated parent is a write nothing can approve.
+      // is reported because that is the field to add.
       const reachable = referencedByCanonicalSkill(blueprint, skill.id);
       if (!reachable) {
         add(
-          'tier-only-entrypoints',
+          'unreferenced-lower-order-tool',
           'warning',
           sourceFile,
-          skill.tier === 'represent'
-            ? `is a represent-tier tool that no higher-order Skill in this Assistant references, so a live write is reachable with no approval above it; add it to that Skill's lowerOrderTools`
-            : 'is a lower-order tool that no higher-order Skill in this Assistant references',
+          'is a lower-order tool that no higher-order Skill in this Assistant references',
         );
       }
     }

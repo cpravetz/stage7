@@ -60,7 +60,6 @@ export const REVENUE_SKILL = createDeclarativeCodeSkill({
     note: SchemaProps.text({ description: 'Connector or data-source disclosure' }),
     error: SchemaProps.text({ description: 'Error message when analysis fails' }),
   }, { required: ['success', 'status', 'propertyId', 'data', 'source'] }),
-  tier: 'advise',
   domainKnowledge: 'Hotel revenue management, ADR, RevPAR, occupancy analytics, and staff performance',
   triggers: [
     { kind: 'user', phrase_examples: ['Run a revenue performance review', 'Analyse this property\u2019s revenue'] },

@@ -3,7 +3,7 @@ import { createExternalActionSkill, SchemaProps } from '../../../adk/code-skill-
 /**
  * Day-of incident entry in the operations log.
  *
- * v9 §2: a `represent` Skill reaches a provider and mutates there, so the tier
+ * A gated Skill reaches a provider and mutates there, so `confirmBeforeSend`
  * is the approval gate. The ops log is the record an insurer, a venue or a
  * post-event review reads, so an entry is never written speculatively and the
  * escalation clock is part of the payload rather than a side effect.
@@ -102,7 +102,7 @@ const LOG_INCIDENT = createExternalActionSkill({
     required: ['success', 'system', 'action', 'request', 'response', 'error'],
   },
   timeoutMs: 30000,
-  tier: 'represent',
+  confirmBeforeSend: true,
   isSkill: true,
   manifest: { actionLabel: 'Log incident', emitEvent: 'event.incident.logged' },
 });

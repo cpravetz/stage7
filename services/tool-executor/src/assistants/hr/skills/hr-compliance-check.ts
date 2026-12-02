@@ -33,7 +33,6 @@ export const HR_COMPLIANCE_CHECK = createDeclarativeCodeSkill({
     required: [],
   },
   outputSchema: hrResultSchema('Compliance check report with findings for EEO, GDPR, and ADEA violations'),
-  tier: 'advise',
   domainKnowledge: HR_DOMAIN_KNOWLEDGE,
   triggers: [
     { kind: 'schedule', cadence: 'monthly' },

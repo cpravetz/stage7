@@ -352,8 +352,9 @@ async function run(skill: Tool, c: Case) {
   if (c.config) (tool as any).externalConfig = c.config;
   else delete (tool as any).externalConfig;
 
-  // Represent-tier Skills refuse to run without an explicit confirmation, so
-  // supply one; otherwise the probe measures the gate, not the Skill.
+  // Gated Skills (confirmBeforeSend) refuse to run without an explicit
+  // confirmation, so supply one; otherwise the probe measures the gate, not
+  // the Skill.
   const finalInput = (tool as any).confirmBeforeSend ? { ...c.input, confirmation: true } : c.input;
 
   // Register every Skill, not just the one under test: Skills that delegate to
@@ -373,10 +374,9 @@ async function run(skill: Tool, c: Case) {
       name: 'API Client',
       description: 'Probe stub for the native HTTP client',
       type: 'code',
-      tier: 'execute',
       inputSchema: {},
       outputSchema: {},
-      // A code skill, because dispatch routes handler-less stubs through the code
+      // A code skill, because dispatch routes handler-less stubs through the codutes handler-less stubs through the code
       // path, which needs real source to run in the sandbox.
       manifest: {
         language: 'javascript',

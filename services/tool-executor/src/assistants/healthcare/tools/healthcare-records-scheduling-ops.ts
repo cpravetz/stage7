@@ -7,7 +7,7 @@ export const RECORDS_SCHEDULING_OPS = createExternalActionSkill({
   isSkill: false,
   name: 'Records & Scheduling Ops',
   description: 'Manage medical records, apply tags, search records, schedule appointments, and optimize provider schedules through the healthcare records and scheduling system.',
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: 'Medical records management, appointment scheduling, and provider schedule optimization',
   manifest: {
     emitEvent: 'healthcare.appointment.scheduled',

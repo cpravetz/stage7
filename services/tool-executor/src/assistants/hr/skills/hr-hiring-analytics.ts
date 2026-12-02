@@ -33,7 +33,6 @@ export const HR_HIRING_ANALYTICS = createDeclarativeCodeSkill({
     required: [],
   },
   outputSchema: hrResultSchema('Hiring analytics report with candidate counts by stage, time-to-fill, and diversity metrics'),
-  tier: 'advise',
   domainKnowledge: HR_DOMAIN_KNOWLEDGE,
   triggers: [
     { kind: 'schedule', cadence: 'weekly' },

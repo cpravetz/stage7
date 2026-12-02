@@ -68,7 +68,7 @@ const VENDOR_CONTRACT_MANAGEMENT = createExternalActionSkill({
   },
   outputSchema: EVENT_EXTERNAL_OUTPUT_SCHEMA,
   timeoutMs: 60000,
-  tier: 'represent',
+  confirmBeforeSend: true,
   manifest: { actionLabel: 'Manage vendor contracts', emitEvent: 'event.vendor_contract.updated' },
   isSkill: true,
 });

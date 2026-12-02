@@ -154,6 +154,8 @@ services:
       - "4300:4300"
     env_file:
       - .env
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
     depends_on:
       redis:
         condition: service_healthy

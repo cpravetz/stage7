@@ -5,7 +5,7 @@ import { EXTERNAL_OUTPUT_SCHEMA } from '../marketing-contract';
 
 export const MARKETING_SOCIAL_MEDIA = createExternalActionSkill({
     id: 'marketing-social-media',
-    tier: 'represent',
+    confirmBeforeSend: true,
     isSkill: false,
     name: 'Marketing Social Media',
     description: 'Create, schedule, publish, and monitor social posts across configurable social media platforms.',

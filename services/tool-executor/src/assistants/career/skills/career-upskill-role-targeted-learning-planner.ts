@@ -43,7 +43,6 @@ const UPSKILL_ROLE_TARGETED_LEARNING_PLANNER = createDeclarativeCodeSkill({
   triggers: [
     { kind: 'user', phrase_examples: ['Plan my upskilling', 'What should I learn for this role', 'Close my skill gaps'] },
   ],
-  tier: 'advise',
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
   manifest: {

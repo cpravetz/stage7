@@ -170,7 +170,7 @@ describe('Connector skills report honestly when unconfigured', () => {
 
 /**
  * Every declared input, filled with a type-appropriate probe value, plus the
- * confirmation a represent-tier Skill needs to get past its send gate.
+ * confirmation a gated Skill needs to get past its send gate.
  */
 function probeInput(skill: Tool): Record<string, unknown> {
   const props = (skill.inputSchema as { properties?: Record<string, unknown> })?.properties ?? {};

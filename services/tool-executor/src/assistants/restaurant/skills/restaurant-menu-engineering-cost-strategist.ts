@@ -42,7 +42,6 @@ export const RESTAURANT_MENU_ENGINEERING_COST_STRATEGIST = createDeclarativeCode
     },
   ],
   isSkill: true,
-  tier: 'advise',
   domainKnowledge: 'Restaurant menu engineering, food cost analysis, pricing optimization, and category mix analysis',
   manifest: {
     configSchema: RESTAURANT_MENU_ENGINEERING_COST_STRATEGIST_CONFIG

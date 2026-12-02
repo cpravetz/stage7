@@ -5,7 +5,6 @@ import { extractJsonObject } from '../../../adk/resilience';
 
 export const CREATE_ROADMAP = createDeclarativeCodeSkill({
     id: 'create-roadmap',
-    tier: 'advise',
     isSkill: true,
     name: 'Create Roadmap',
     description: 'Generate a product roadmap with RICE-prioritized goals, topologically-sorted initiatives, capacity planning, milestones, risk assessment, theme allocation, and OKR alignment.',

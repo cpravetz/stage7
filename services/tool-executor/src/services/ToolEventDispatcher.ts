@@ -9,6 +9,8 @@ import {
   completionEventId,
   declaredEventIds,
   isDryRun,
+  MAX_EVENT_LOOP_DEPTH,
+  type EventOrigin,
   type StoreWrite,
 } from '../adk/events';
 import type { EventLog } from './EventLog';
@@ -95,7 +97,7 @@ export class ToolEventDispatcher {
       // Never route an event back to the Skill that announced it. A self
       // subscription is a real hazard rather than a theoretical one: it makes
       // the Skill run a second time for a single user action, which for a
-      // `represent` Skill means sending the message or filing the application
+      // gated Skill means sending the message or filing the application
       // twice.
       if (emitterId !== undefined && tool.id === emitterId) continue;
       const triggers = tool.triggers || [];
@@ -106,11 +108,28 @@ export class ToolEventDispatcher {
   }
 
   /**
+   * Whether a chain has run out of dispatches (§8.5).
+   *
+   * The in-process `eventDispatchChain` guard only sees a re-entry that happens
+   * while the original dispatch is still on the stack. A chain that comes back on
+   * a later tick — the scheduler re-firing a cron, a durable event replay — is
+   * invisible to it, so the depth carried on the event is what bounds that.
+   */
+  private loopExhausted(loop?: EventOrigin): boolean {
+    return !!loop && loop.depth > MAX_EVENT_LOOP_DEPTH;
+  }
+
+  /**
    * Run a downstream skill with the upstream result as its input. Resolves
    * rather than rejects on failure: a downstream skill that breaks must not
    * fail the upstream one that triggered it.
    */
-  async dispatchEventTrigger(tool: Tool, upstreamData: unknown, workspaceId?: string): Promise<void> {
+  async dispatchEventTrigger(
+    tool: Tool,
+    upstreamData: unknown,
+    workspaceId?: string,
+    loop?: EventOrigin,
+  ): Promise<void> {
     // Keyed on the tool alone: a nested re-entry of the same Skill is a cycle
     // whatever ids are involved.
     const chainKey = tool.id;
@@ -118,10 +137,22 @@ export class ToolEventDispatcher {
       logger.warn({ toolId: tool.id }, 'Skipping event dispatch: cycle already in progress');
       return;
     }
+    if (this.loopExhausted(loop)) {
+      logger.warn(
+        { toolId: tool.id, origin: loop?.origin, depth: loop?.depth, maxDepth: MAX_EVENT_LOOP_DEPTH },
+        'Skipping event dispatch: dispatch chain reached its depth limit',
+      );
+      return;
+    }
 
     this.eventDispatchChain.add(chainKey);
     try {
-      const result = await this.nestedExecutor(tool.id, { upstreamData, workspaceId });
+      // `__stage7Loop` is how the depth survives into the callee: the nested
+      // executor strips it off the input and continues the chain, so a Skill that
+      // triggers itself three times over stops on the fourth rather than forever.
+      const nestedInput: Record<string, unknown> = { upstreamData, workspaceId };
+      if (loop) nestedInput.__stage7Loop = { origin: loop.origin, depth: loop.depth + 1 };
+      const result = await this.nestedExecutor(tool.id, nestedInput);
       if (result && result.success === false) {
         logger.warn({ toolId: tool.id, error: result.error }, 'Downstream event-triggered skill reported failure');
       }
@@ -147,6 +178,7 @@ export class ToolEventDispatcher {
     workspaceId?: string,
     assistantId?: string,
     executionId?: string,
+    loop?: EventOrigin,
   ): void {
     const owningAssistant = this.owningAssistantId(tool, assistantId);
     const event = buildOutcomeEvent({
@@ -156,6 +188,7 @@ export class ToolEventDispatcher {
       error,
       ...(executionId ? { executionId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
+      ...(loop ? { loop } : {}),
       emittedAt: new Date(),
     });
 
@@ -174,7 +207,7 @@ export class ToolEventDispatcher {
       'Dispatching outcome event to downstream skills',
     );
     for (const target of downstream) {
-      void this.dispatchEventTrigger(target, { status, error, skillId: tool.id }, workspaceId);
+      void this.dispatchEventTrigger(target, { status, error, skillId: tool.id }, workspaceId, loop);
     }
   }
 
@@ -203,6 +236,7 @@ export class ToolEventDispatcher {
     executionId?: string,
     input?: Record<string, unknown>,
     writes?: StoreWrite[],
+    loop?: EventOrigin,
   ): void {
     const owningAssistant = this.owningAssistantId(tool, assistantId);
     const dryRun = isDryRun(input, output);
@@ -223,6 +257,7 @@ export class ToolEventDispatcher {
       assistantId: owningAssistant,
       ...(executionId ? { executionId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
+      ...(loop ? { loop } : {}),
       data: output,
       emittedAt: new Date(),
       derivedOnly: dryRun,
@@ -254,7 +289,7 @@ export class ToolEventDispatcher {
         // Two declared ids can share a subscriber; run it once for this execution.
         if (dispatched.has(target.id)) continue;
         dispatched.add(target.id);
-        void this.dispatchEventTrigger(target, output, workspaceId);
+        void this.dispatchEventTrigger(target, output, workspaceId, loop);
       }
     }
   }

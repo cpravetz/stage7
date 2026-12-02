@@ -35,7 +35,6 @@ export const TACTICAL_ROSTER_EVALUATOR = createDeclarativeCodeSkill({
   persistenceEnvVar: 'SPORTS_GROUP_A_HOME',
   inputSchema: TACTICAL_ROSTER_EVALUATOR_INPUT,
   outputSchema: sportsResultSchema('Tactical evaluation result'),
-  tier: 'advise',
   domainKnowledge: 'Sports tactical analysis, roster optimization, opponent matchup evaluation',
   triggers: [
     { kind: 'event', on: 'Match calendar entering pre-match window', externalEvent: true, eventId: 'sports.external.match_calendar.updated' },

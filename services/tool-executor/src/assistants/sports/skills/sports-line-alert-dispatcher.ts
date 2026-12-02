@@ -34,7 +34,7 @@ export const LINE_ALERT_DISPATCHER = createDeclarativeCodeSkill({
   persistenceEnvVar: 'SPORTS_GROUP_B_HOME',
   inputSchema: LINE_ALERT_INPUT,
   outputSchema: sportsResultSchema('Line alert dispatch result'),
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'sports.line_alert.dispatched',
   domainKnowledge: 'Sports line movement analysis, market odds monitoring, bankroll exposure',
   triggers: [

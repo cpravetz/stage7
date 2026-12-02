@@ -15,7 +15,6 @@ export const SONGWRITING_LYRIC_CO_CREATION: Tool = {
   id: 'songwriting-lyric-co-creation',
   domainKnowledge:
     'Songwriting co-creation: theme-driven lyric drafting, genre-aware chord progressions, song structure, rhyme and meter, and formatted lead-sheet-style drafts.',
-  tier: 'aid',
   schemaVersion: 1,
   name: 'Songwriting Lyric Co-Creation',
   description:

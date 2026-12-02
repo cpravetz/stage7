@@ -56,7 +56,7 @@ export const TICKET_OPS = createExternalActionSkill({
     required: ['success', 'system', 'action', 'request', 'response', 'error'],
   },
   timeoutMs: 30000,
-  tier: 'represent',
+  confirmBeforeSend: true,
   triggers: [
     { kind: 'event', on: 'Ticket response or status change', externalEvent: true, eventId: 'support.external.ticket_response.received' },
   ],

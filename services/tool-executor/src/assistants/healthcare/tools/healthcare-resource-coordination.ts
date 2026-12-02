@@ -7,7 +7,7 @@ export const RESOURCE_COORDINATION = createExternalActionSkill({
   isSkill: false,
   name: 'Resource Coordination',
   description: 'Coordinate beds, equipment, staff, and rooms across facilities, and match patients to optimal resources based on clinical needs, insurance, and preferences.',
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: 'Healthcare resource coordination, bed/equipment/staff management, and patient-resource matching',
   manifest: {
     emitEvent: 'healthcare.resource.allocated',

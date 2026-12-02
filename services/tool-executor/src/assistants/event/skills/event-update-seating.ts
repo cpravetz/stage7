@@ -3,7 +3,7 @@ import { createExternalActionSkill, SchemaProps } from '../../../adk/code-skill-
 /**
  * Seating change against the floorplan system.
  *
- * v9 §2: a `represent` Skill reaches a provider and mutates there, so the tier
+ * A gated Skill reaches a provider and mutates there, so `confirmBeforeSend`
  * is the approval gate. Moving a party changes the chart everyone else reads,
  * and a table moved without freeing its old seats strands them, so the staged
  * default and the old-seat release both stay in place.
@@ -100,7 +100,7 @@ const UPDATE_SEATING = createExternalActionSkill({
     required: ['success', 'system', 'action', 'request', 'response', 'error'],
   },
   timeoutMs: 30000,
-  tier: 'represent',
+  confirmBeforeSend: true,
   isSkill: true,
   manifest: { actionLabel: 'Update seating', emitEvent: 'event.seating.updated' },
 });

@@ -33,17 +33,16 @@ const DESIGN = path.join(ROOT, 'docs/assistants_design_0922_v7.md');
 
 interface Toolish {
   id: string;
-  tier?: string;
   triggers?: Array<{ kind: string }>;
   manifest?: { lowerOrderTools?: string[]; endpointEnvVar?: string; consumes?: string[]; configSchema?: unknown };
   inputSchema?: { properties?: Record<string, unknown>; required?: string[] };
 }
 
-function designFor(id: string): { trigger: string; tier: string } {
+function designFor(id: string): { trigger: string } {
   const line = fs.readFileSync(DESIGN, 'utf8').split('\n').find((l) => l.startsWith(`| ${id} |`) || l.startsWith(`| ${id} `));
-  if (!line) return { trigger: 'not-in-doc', tier: '?' };
+  if (!line) return { trigger: 'not-in-doc' };
   const c = line.split('|').map((x) => x.trim());
-  return { tier: c[3] ?? '?', trigger: (c[4] ?? '?').replace(/\*\*/g, '').split('—')[0].trim() };
+  return { trigger: (c[4] ?? '?').replace(/\*\*/g, '').split('—')[0].trim() };
 }
 
 const byId = new Map<string, Toolish>();
@@ -88,7 +87,7 @@ for (const a of fs.readdirSync(A).sort()) {
 }
 
 interface Finding {
-  id: string; assistants: string[]; file: string; designTrigger: string; codeTrigger: string; tier: string;
+  id: string; assistants: string[]; file: string; designTrigger: string; codeTrigger: string;
   required: string[]; unused: string[];
   obtainsData: string | null; blocksOnMissing: boolean; consumes: number; lowerOrder: string[];
 }
@@ -156,17 +155,17 @@ for (const [id, tool] of byId) {
   const d = designFor(id);
   findings.push({
     id, assistants: boundBy.get(id) ?? [], file: path.relative(ROOT, src ? [...fileText.entries()].find(([, t]) => t.includes(`id: '${id}'`))?.[0] ?? '' : ''),
-    designTrigger: d.trigger, codeTrigger: trig.map((t) => t.kind).join('+') || 'none', tier: tool.tier ?? d.tier,
+    designTrigger: d.trigger, codeTrigger: trig.map((t) => t.kind).join('+') || 'none',
     required, unused, obtainsData, blocksOnMissing: blocks, consumes: (tool.manifest?.consumes ?? []).length, lowerOrder: lower,
   });
 }
 
 const pad = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1) + '~' : s).padEnd(n);
-console.log(pad('SKILL ID', 44) + pad('ASSISTANT', 11) + pad('v7', 10) + pad('TIER', 10) + pad('REQUIRING', 26) + pad('OBTAINS OWN DATA', 22) + 'BLOCKS IF MISSING');
+console.log(pad('SKILL ID', 44) + pad('ASSISTANT', 11) + pad('v7', 10) + pad('REQUIRING', 26) + pad('OBTAINS OWN DATA', 22) + 'BLOCKS IF MISSING');
 console.log('-'.repeat(140));
 for (const f of findings.sort((a, b) => a.id.localeCompare(b.id))) {
   console.log(
-    pad(f.id, 44) + pad(f.assistants.join(','), 11) + pad(f.designTrigger, 10) + pad(f.tier ?? '?', 10) +
+    pad(f.id, 44) + pad(f.assistants.join(','), 11) + pad(f.designTrigger, 10) +
     pad(f.required.join(', ') + (f.unused.length ? ` (UNUSED: ${f.unused.join(',')})` : ''), 26) +
     pad(f.obtainsData ?? 'no', 22) + (f.blocksOnMissing ? 'YES' : '-')
   );

@@ -176,8 +176,8 @@ export function inspectLayout(root: string): FolderLayoutReport {
 /**
  * Verifies that a file physically lives in the folder matching its `isSkill`.
  *
- * A `represent` tool sitting in `skills/` would mount an Overview panel and be
- * directly runnable, which is precisely the bypass the tier rule exists to
+ * A gated tool sitting in `skills/` would mount an Overview panel and be
+ * directly runnable, which is precisely the bypass the gate rule exists to
  * prevent — so it is checked here rather than left to the runtime.
  */
 export function expectedSubfolder(isSkill: boolean): string {

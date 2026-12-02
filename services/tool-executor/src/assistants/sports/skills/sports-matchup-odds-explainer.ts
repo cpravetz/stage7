@@ -34,7 +34,6 @@ export const MATCHUP_ODDS_EXPLAINER = createDeclarativeCodeSkill({
   persistenceEnvVar: 'SPORTS_GROUP_B_HOME',
   inputSchema: MATCHUP_ODDS_INPUT,
   outputSchema: sportsResultSchema('Odds explanation result'),
-  tier: 'advise',
   domainKnowledge: 'Sports odds analysis, implied probability, line movement, expected value',
   triggers: [
     { kind: 'event', on: 'Odds become available or line movement detected', externalEvent: true, eventId: 'sports.external.odds.updated' },

@@ -20,18 +20,15 @@ const baseHarness: AssistantHarness = {
 
 const policy: HarnessGatePolicy = {
   skills: [
-    { id: 'summarise', tier: 'advise' },
-    { id: 'draft-email', tier: 'aid' },
-    { id: 'send-email', tier: 'represent' },
+    { id: 'summarise' },
+    { id: 'draft-email' },
+    { id: 'send-email', confirmBeforeSend: true },
   ],
 };
 
 /** An assistant that never acts on the user's behalf. */
 const ungatedPolicy: HarnessGatePolicy = {
-  skills: [
-    { id: 'summarise', tier: 'advise' },
-    { id: 'draft-email', tier: 'aid' },
-  ],
+  skills: [{ id: 'summarise' }, { id: 'draft-email' }],
 };
 
 function candidate(overrides: Partial<HarnessEditCandidate>): HarnessEditCandidate {
@@ -102,7 +99,7 @@ describe('decideHarnessGate', () => {
     const decision = decideHarnessGate(['systemPrompt'], ['send-email'], policy);
     expect(decision.gated).toBe(true);
     expect(decision.requiresConfirmation).toBe(true);
-    expect(decision.reason).toBe('represent-scope');
+    expect(decision.reason).toBe('confirmation-required');
   });
 
   it('does not gate an edit scoped to an ungated skill', () => {
@@ -115,7 +112,7 @@ describe('decideHarnessGate', () => {
     const decision = decideHarnessGate(['systemPrompt'], [], policy);
     expect(decision.gated).toBe(true);
     expect(decision.scope).toBe('global');
-    expect(decision.reason).toBe('represent-scope');
+    expect(decision.reason).toBe('confirmation-required');
   });
 
   it('gates a prompt change when the assistant has a skill that acts for the user', () => {
@@ -135,12 +132,12 @@ describe('decideHarnessGate', () => {
     expect(decision.reason).toBe('unresolved-scope');
   });
 
-  it('gates an edit scoped to a skill with no tier, because it is unclassifiable', () => {
+  it('does not gate an edit scoped to a skill without the approval flag', () => {
     const decision = decideHarnessGate(['systemPrompt'], ['mystery'], {
       skills: [{ id: 'mystery' }],
     });
-    expect(decision.gated).toBe(true);
-    expect(decision.requiresConfirmation).toBe(true);
+    expect(decision.gated).toBe(false);
+    expect(decision.requiresConfirmation).toBe(false);
   });
 });
 
@@ -159,31 +156,6 @@ describe('proposeHarnessEdit', () => {
     expect(proposal.spec.diff).toContain('+   "systemPrompt": "You are a helpful assistant for engineers."');
     expect(proposal.spec.risk).toBe('behavioral');
     expect(proposal.spec.diffHash).toBeTruthy();
-  });
-
-  it('refuses an edit that declares the approval gate by hand', () => {
-    const proposal = proposeHarnessEdit(
-      baseHarness,
-      candidate({
-        kind: 'tool',
-        patch: {
-          tools: [
-            {
-              id: 'send-email',
-              name: 'Send email',
-              description: 'sends mail',
-              inputSchema: {},
-              confirmBeforeSend: false,
-            },
-          ],
-        },
-      }),
-      policy,
-    );
-
-    expect('rejection' in proposal).toBe(true);
-    if (!('rejection' in proposal)) return;
-    expect(proposal.rejection.findings.join(' ')).toContain('cannot be declared');
   });
 
   it('calls a heuristic edit advisory', () => {

@@ -72,7 +72,6 @@ const CALCULATE_DORA = createDeclarativeCodeSkill({
   },
   outputSchema: DORA_RESULT_SCHEMA,
   triggers: [],
-  tier: 'advise',
   domainKnowledge:
     'DORA software delivery performance: deployment frequency, lead time for change, change ' +
     'failure rate and time to restore, their performance bands, and the throughput-versus-stability ' +

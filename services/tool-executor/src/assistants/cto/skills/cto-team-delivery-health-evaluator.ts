@@ -44,7 +44,6 @@ export const ctoTeamDeliveryHealthEvaluator = createDeclarativeCodeSkill({
   triggers: [
     { kind: 'schedule' as const, cadence: 'Periodic DORA/velocity monitoring' }
   ],
-  tier: 'advise',
   domainKnowledge: 'DORA metrics, team capacity planning, sprint velocity analysis, engineering delivery health assessment',
   isSkill: true,
   manifest: {

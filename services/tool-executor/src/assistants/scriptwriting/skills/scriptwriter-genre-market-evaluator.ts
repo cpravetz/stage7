@@ -71,7 +71,6 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
       ],
     },
   ],
-  tier: 'advise',
   domainKnowledge: 'Scriptwriting genre conventions, structural readiness analysis, audience alignment',
   isSkill: true,
   manifest: {

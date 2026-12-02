@@ -48,7 +48,7 @@ const PORTAL_RECRUITER_WORKFLOW = createDeclarativeCodeSkill({
   triggers: [
 { kind: 'user', phrase_examples: ['Submit my applications', 'Draft recruiter outreach', 'Run my portal workflow'] },
 ],
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
   manifest: {

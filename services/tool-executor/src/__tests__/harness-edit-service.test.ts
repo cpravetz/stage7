@@ -4,9 +4,9 @@ import { ToolRegistry } from '../services/ToolRegistry';
 import type { Tool } from '../types';
 
 /**
- * The harness names the skills the assistant acts through; the tiers come from
- * the tool registry, so the gate is derived from the same `tier` the runtime
- * enforces.
+ * The harness names the skills the assistant acts through; the approval flags
+ * come from the tool registry, so the gate is derived from the same
+ * `confirmBeforeSend` the runtime enforces.
  */
 const harness: AssistantHarness = {
   version: '1.0',
@@ -16,7 +16,7 @@ const harness: AssistantHarness = {
   heuristics: [],
 };
 
-function tool(id: string, tier: Tool['tier']): Tool {
+function tool(id: string, confirmBeforeSend = false): Tool {
   return {
     id,
     name: id,
@@ -25,7 +25,7 @@ function tool(id: string, tier: Tool['tier']): Tool {
     manifest: {},
     createdAt: new Date(),
     updatedAt: new Date(),
-    tier,
+    confirmBeforeSend,
   };
 }
 
@@ -35,8 +35,8 @@ describe('HarnessEditService', () => {
 
   beforeEach(() => {
     registry = new ToolRegistry();
-    registry.registerDefault(tool('summarise', 'advise'));
-    registry.registerDefault(tool('send-email', 'represent'));
+    registry.registerDefault(tool('summarise'));
+    registry.registerDefault(tool('send-email', true));
     service = new HarnessEditService({ registry });
   });
 

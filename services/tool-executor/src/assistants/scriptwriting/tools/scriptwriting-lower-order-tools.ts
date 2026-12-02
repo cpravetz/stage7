@@ -18,7 +18,6 @@ const DELIVERABLE_ONLY_SYSTEM_PROMPT = [
 export const SCRIPTWRITING_SCENE_BEAT_GENERATOR: Tool = {
   id: 'scriptwriting-scene-beat-generator',
   domainKnowledge: 'Screenwriting craft: scene structure, story beats, slug lines, action, dialogue, pacing and transitions.',
-  tier: 'aid',
   schemaVersion: 1,
   name: 'Scriptwriting Scene & Beat Generator',
   description: 'Generate a scene-by-scene screenplay outline with story-function beats, slug lines, action, character dialogue, pacing and transitions as JSON.',

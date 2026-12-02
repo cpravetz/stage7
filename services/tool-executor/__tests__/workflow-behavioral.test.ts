@@ -290,9 +290,9 @@ describe('Behavioral Tests - Cross-Context Integration', () => {
   beforeEach(() => {
     executor = new ToolExecutor();
     readTool = createContextTool({ id: 'read-patient', name: 'Read Patient' });
-    // The Skill has no tier, so it is gated by the strictest reading. These tests
-    // are about cross-object handoff, not approval, so the gate is satisfied the
-    // way a caller would satisfy it -- with `confirmation` -- rather than disabled.
+    // The Skill declares no confirmation gate (no confirmBeforeSend), so nothing
+    // halts it. These tests are about cross-object handoff, not approval, and
+    // `confirmation` rides along as an ordinary input where a caller would pass it.
     writeTool = createContextTool({ id: 'write-patient', name: 'Update Patient' });
   });
 

@@ -85,7 +85,6 @@ const ACCOUNT_BRIEF_GENERATOR = createDeclarativeCodeSkill({
       ],
     },
   ],
-  tier: 'aid',
   domainKnowledge:
     'MEDDPICC qualification methodology, account planning, buyer persona mapping, competitive framing, and deal coverage math',
   isSkill: true,

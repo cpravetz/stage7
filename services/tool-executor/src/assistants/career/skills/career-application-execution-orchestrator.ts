@@ -27,7 +27,7 @@ const APPLICATION_EXECUTION_ORCHESTRATOR = createDeclarativeCodeSkill({
   triggers: [
     { kind: 'user', phrase_examples: ['Apply to selected jobs', 'Apply to these jobs', 'Submit applications'] },
   ],
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
   manifest: {

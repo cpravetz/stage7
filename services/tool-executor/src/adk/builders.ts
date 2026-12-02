@@ -1,6 +1,5 @@
 import type { Tool } from '../types';
 import { randomUUID } from 'node:crypto';
-import { gateFieldsFor, type GovernanceTier } from './gates';
 import type {
   ApprovalPolicy,
   ApprovalPolicyInput,
@@ -80,8 +79,8 @@ export function assertUnique(values: readonly string[], field: string): void {
 /**
  * Builds a Tool/Skill definition.
  *
- * The approval gate is derived from `tier` here rather than accepted as an
- * input, so a definition assembled by this builder and one assembled by
+ * The approval gate is the author-set `confirmBeforeSend` flag, copied straight
+ * through, so a definition assembled by this builder and one assembled by
  * `createDeclarativeCodeSkill` behave identically at runtime
  * (ADK_DEVELOPER_GUIDE.md §2.2).
  */
@@ -89,7 +88,6 @@ export function createTool(parameters: CreateToolParameters): Tool {
   requireText(parameters.id, 'tool id');
   requireText(parameters.name, 'tool name');
   const now = new Date();
-  const gate = parameters.tier ? gateFieldsFor(parameters.tier) : undefined;
   return {
     id: parameters.id,
     name: parameters.name,
@@ -103,8 +101,7 @@ export function createTool(parameters: CreateToolParameters): Tool {
     externalConfig: parameters.externalConfig,
     triggers: parameters.triggers,
     schemaVersion: parameters.schemaVersion ?? 1,
-    ...(gate ? { confirmBeforeSend: gate.confirmBeforeSend } : {}),
-    tier: parameters.tier,
+    ...(parameters.confirmBeforeSend !== undefined ? { confirmBeforeSend: parameters.confirmBeforeSend } : {}),
     isSkill: parameters.isSkill,
     createdAt: parameters.createdAt ?? now,
     updatedAt: parameters.updatedAt ?? now,

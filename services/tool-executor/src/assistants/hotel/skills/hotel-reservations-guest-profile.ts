@@ -75,7 +75,7 @@ export const RESERVATIONS_SKILL = createExternalActionSkill({
   outputSchema: EXTERNAL_OUTPUT_SCHEMA,
   configSchema: EXTERNAL_CONFIG_SCHEMA,
   timeoutMs: 60000,
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'hotel.reservations.updated',
   domainKnowledge: 'Hotel reservations, guest profiles, PMS operations, and billing',
   triggers: [

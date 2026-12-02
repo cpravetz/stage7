@@ -39,7 +39,6 @@ export const HR_INTERVIEW_SCHEDULING_USER = createDeclarativeCodeSkill({
     required: ['data'],
   },
   outputSchema: HR_EXTERNAL_OUTPUT_SCHEMA,
-  tier: 'aid',
   domainKnowledge: HR_DOMAIN_KNOWLEDGE,
   triggers: [
     {

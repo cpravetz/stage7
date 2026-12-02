@@ -30,7 +30,7 @@ export const CTO_ENGINEERING_ACTION_IAC_DRIFT_REMEDIATION = createDeclarativeCod
       }), { description: 'Pre-formatted user-facing output blocks' }),
     }),
     triggers: IAC_REMEDIATION_TRIGGERS,
-    tier: 'represent',
+    confirmBeforeSend: true,
     domainKnowledge: 'Infrastructure-as-code drift detection, remediation safety, change review, and rollback guarantees',
     manifest: {
       ui: { view: 'remediation-approval' },

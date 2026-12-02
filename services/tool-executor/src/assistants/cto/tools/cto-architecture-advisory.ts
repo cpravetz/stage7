@@ -66,7 +66,6 @@ export const CTO_ARCHITECTURE_ADVISORY = (() => { const t = createDeclarativeCod
       body: SchemaProps.text({}),
     }), { description: 'Pre-formatted user-facing output blocks' }),
   }),
-  tier: 'advise',
   domainKnowledge: 'System design patterns, technology stack trade-offs, scalability boundaries, and architecture review criteria',
   handler: async function handler(input, ctx) {
     const system = input.system;

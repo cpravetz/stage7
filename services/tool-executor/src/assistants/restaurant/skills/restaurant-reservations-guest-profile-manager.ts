@@ -43,7 +43,7 @@ export const RESTAURANT_RESERVATIONS_GUEST_PROFILE_MANAGER = createDeclarativeCo
   ],
   emitEvent: 'restaurant.reservation.requested',
   isSkill: true,
-  tier: 'represent',
+  confirmBeforeSend: true,
   domainKnowledge: 'Restaurant reservation management, guest profile tracking, and booking coordination',
   manifest: {
     configSchema: RESTAURANT_RESERVATIONS_GUEST_PROFILE_MANAGER_CONFIG

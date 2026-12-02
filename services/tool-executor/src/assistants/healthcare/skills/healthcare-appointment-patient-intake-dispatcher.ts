@@ -47,7 +47,7 @@ const intake = createDeclarativeCodeSkill({
   name: 'Appointment & Patient Intake Dispatcher',
   description: 'Stage patient intake in dry-run mode by default and dispatch it to a configured healthcare endpoint only after explicit confirmation, with honest disconnected and safety states.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'healthcare.patient_intake.dispatched',
   domainKnowledge: 'Patient intake scheduling, appointment management, and healthcare endpoint dispatch coordination',
   inputSchema: createSchemaRecord({

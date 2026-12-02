@@ -14,8 +14,7 @@
  */
 
 import type { SkillTrigger } from '../types';
-import type { GovernanceTier } from './types';
-import { deriveApproval, requiresApproval } from './gates';
+import { requiresApproval } from './gates';
 
 export type TriggerKind = SkillTrigger['kind'];
 
@@ -29,8 +28,8 @@ export interface DynamicTriggerRecord {
   skillId: string;
   assistantId: string;
   kind: Extract<SkillTrigger, { kind: 'schedule' } | { kind: 'event' }>;
-  /** Tier captured at the moment the record was written. */
-  tier: GovernanceTier;
+  /** Approval flag captured at the moment the record was written. */
+  confirmBeforeSend: boolean;
   /** Input the scheduler supplies when the adapted trigger fires. */
   input: Record<string, unknown>;
   enabled: boolean;
@@ -131,7 +130,7 @@ export interface CreateDynamicTriggerInput {
   assistantId: string;
   kind: DynamicTriggerRecord['kind'];
   input?: Record<string, unknown>;
-  tier: GovernanceTier;
+  confirmBeforeSend: boolean;
   origin?: string;
   now?: Date;
 }
@@ -141,8 +140,8 @@ export interface CreateDynamicTriggerInput {
  *
  * A user-triggered Skill is the only thing that can be adapted — the Overview
  * starts from a Skill the user pressed, and turns it into a recurring one. An
- * adaptation of a `represent` Skill stays gated on every single run, so the
- * record carries the tier forward instead of letting a schedule look like a
+ * adaptation of a gated Skill stays gated on every single run, so the record
+ * carries the approval flag forward instead of letting a schedule look like a
  * standing authorisation.
  */
 export function createDynamicTriggerRecord(input: CreateDynamicTriggerInput): DynamicTriggerRecord {
@@ -152,7 +151,7 @@ export function createDynamicTriggerRecord(input: CreateDynamicTriggerInput): Dy
     skillId: input.skillId,
     assistantId: input.assistantId,
     kind: input.kind,
-    tier: input.tier,
+    confirmBeforeSend: input.confirmBeforeSend,
     input: input.input ?? {},
     enabled: true,
     createdAt: now,
@@ -162,13 +161,13 @@ export function createDynamicTriggerRecord(input: CreateDynamicTriggerInput): Dy
 }
 
 /** Whether a run of this Skill needs an approval card before its handler runs. */
-export function dynamicRunRequiresApproval(record: Pick<DynamicTriggerRecord, 'tier'>): boolean {
-  return requiresApproval(record.tier);
+export function dynamicRunRequiresApproval(record: Pick<DynamicTriggerRecord, 'confirmBeforeSend'>): boolean {
+  return requiresApproval(record.confirmBeforeSend);
 }
 
 /** The gate that applies to one run of an adapted trigger. */
-export function dynamicRunGate(record: Pick<DynamicTriggerRecord, 'tier'>) {
-  return deriveApproval(record.tier);
+export function dynamicRunGate(record: Pick<DynamicTriggerRecord, 'confirmBeforeSend'>) {
+  return { requiresConfirmation: requiresApproval(record.confirmBeforeSend) };
 }
 
 /**

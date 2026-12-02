@@ -41,7 +41,6 @@ export const RESTAURANT_SHIFT_PREP_LIST_COPILOT = createDeclarativeCodeSkill({
     { kind: 'schedule', cadence: 'daily' },
   ],
   isSkill: true,
-  tier: 'aid',
   domainKnowledge: 'Restaurant shift planning, prep list generation, and staff allocation based on cover forecasts',
   manifest: {
     configSchema: RESTAURANT_SHIFT_PREP_LIST_COPILOT_CONFIG

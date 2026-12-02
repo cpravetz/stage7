@@ -34,7 +34,7 @@ const careResourceReferralCoordinator = createDeclarativeCodeSkill({
   name: 'Care Resource & Referral Coordinator',
   description: 'Coordinate patient care-resource matching, referral creation, and referral status follow-up by delegating to healthcare records scheduling, resource coordination, and patient communication tools with dry-run and explicit-confirmation gates, reporting delegation coverage honestly.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'healthcare.referral.created',
   domainKnowledge: 'Care resource matching, referral coordination, and resource utilization optimization',
   inputSchema: createSchemaRecord({

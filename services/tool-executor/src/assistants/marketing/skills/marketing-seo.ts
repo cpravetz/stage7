@@ -11,7 +11,7 @@ export const MARKETING_SEO = createExternalActionSkill({
     // v9: an aid Skill assembles aids and returns a work product; it does not
 // write to an external system. This one reaches a provider and mutates there,
 // so it is represent and sits behind the approval gate.
-  tier: 'represent',
+  confirmBeforeSend: true,
     manifest: { actionLabel: 'Optimise search presence', emitEvent: 'marketing.search_visibility.optimized' },
     isSkill: true,
     name: 'Marketing SEO',

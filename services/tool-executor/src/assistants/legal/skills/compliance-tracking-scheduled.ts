@@ -53,7 +53,6 @@ const COMPLIANCE_TRACKING_SCHEDULED = createDeclarativeCodeSkill({
     additionalProperties: false,
   },
   isSkill: true,
-  tier: 'advise',
   domainKnowledge: 'Regulatory compliance frameworks (GDPR, HIPAA, SOX, PCI-DSS, FERPA), audit horizon planning, and compliance risk scorecarding',
   triggers: [
     { kind: 'schedule', cron: '0 6 1 * *' },

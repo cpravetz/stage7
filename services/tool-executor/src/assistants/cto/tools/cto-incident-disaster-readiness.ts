@@ -33,7 +33,6 @@ export const CTO_INCIDENT_DISASTER_READINESS = (() => { const t = createDeclarat
       body: SchemaProps.text({}),
     }), { description: 'Pre-formatted user-facing output blocks' }),
   }),
-  tier: 'advise',
   domainKnowledge: 'Incident response runbooks, disaster recovery planning, RTO/RPO targets, and service continuity',
   handler: async function handler(input, ctx) {
     const DISASTER_PROVIDERS = ['disaster-recovery'];

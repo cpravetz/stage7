@@ -4,7 +4,7 @@ import { SchemaProps, createExternalActionSkill } from '../../../adk/code-skill-
 
 export const PRODUCT_JIRA = createExternalActionSkill({
     id: 'product-jira',
-    tier: 'represent',
+    confirmBeforeSend: true,
     isSkill: false,
     name: 'Jira Integration',
     description: 'Create, update, and query Jira issues and sprints. Uses configurable Jira instance with endpoint and auth.',

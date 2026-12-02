@@ -22,7 +22,7 @@ const pipelineOps = createDeclarativeCodeSkill({
   description:
     'Stage or send CRM pipeline operations for a configured sales endpoint. Pass dryRun true to stage the request and see exactly what would be sent; a live write requires dryRun false plus explicit confirmation. With no endpoint configured it reports the staged request and marks itself not connected rather than inventing a result.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'sales.pipeline.record_updated',
   domainKnowledge: 'Sales pipeline management, CRM operations, and deal tracking',
   inputSchema: createSchemaRecord({

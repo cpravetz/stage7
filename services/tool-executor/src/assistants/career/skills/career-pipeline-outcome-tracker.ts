@@ -27,7 +27,6 @@ outputSchema: careerResultSchema('Pipeline data, outcome recording results, role
 triggers: [
 { kind: 'user', phrase_examples: ['How is my pipeline', 'What needs follow-up', 'Track my outcomes'] },
 ],
-tier: 'aid',
 domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
 isSkill: true,
 manifest: {

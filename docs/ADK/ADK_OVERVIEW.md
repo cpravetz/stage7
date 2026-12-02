@@ -11,7 +11,7 @@ The Assistant Development Kit (ADK) is an application harness built on top of **
 │   ┌──────────────────┐      ┌─────────────────────┐      ┌──────────────────┐   │
 │   │    ASSISTANTS    │      │       SKILLS        │      │      TOOLS       │   │
 │   │ Domain Knowledge │ ───► │   LLM Workflows     │ ───► │  Deterministic   │   │
-│   │ & Policy Engine  │      │ Advise/Aid/Represent│      │ Transformations  │   │
+│   │ & Policy Engine  │      │  LLM Workflows      │      │ Transformations  │   │
 │   └──────────────────┘      └─────────────────────┘      └──────────────────┘   │
 └────────────────────────────────────────┬────────────────────────────────────────┘
                                          │
@@ -71,7 +71,7 @@ Skills can be invoked through three explicit trigger mechanisms:
 
 1. **User-Triggered:** Invoked manually via an Action Button on the Skill’s Overview UX panel or via a Chat phrase. Inputs may be supplied by the user or automatically pulled from persisted collections.
 2. **Schedule-Triggered:** Executed automatically on a cron expression declared in the Skill. The `TriggerScheduler` in the tool-executor checks every schedule once a minute and fires the due ones through the same executor a button press uses.
-3. **Event-Triggered:** Fired automatically when another Skill announces a matching event. Matching is by exact event id.
+3. **Event-Triggered:** Fired automatically when another Skill announces a matching event. Matching is by exact event id (`eventId`), never by prose.
 
 #### Events
 
@@ -80,7 +80,9 @@ Every successful Skill run announces an event:
 * A Skill that declares `emitEvent` announces that id.
 * Otherwise the run announces its derived completion event, `<assistantId>.<skillId>.completed`.
 
-A run that failed, or that stopped for confirmation, announces nothing. Events are recorded durably and read back at `GET /api/tool-executor/events`, so there is an audit trail of what changed rather than only an in-process fan-out.
+A run that failed, or that stopped for confirmation, announces `failed` or `aborted` rather than a completion (§3.2.1 of the Developer's Guide). Events are recorded durably and read back at `GET /api/tool-executor/events`, so there is an audit trail of what changed rather than only an in-process fan-out.
+
+An event carries the dispatch chain it belongs to — an `origin` execution and a `depth` — so a re-fire arriving on a later tick can be attributed to the chain that caused it and stopped at a bounded depth instead of looping forever.
 
 #### Adaptive Skill Self-Evolution
 
@@ -90,6 +92,7 @@ Assistants can adapt user-triggered Skills into scheduled or event-triggered Ski
 * The stage7 runtime writes a **Dynamic Trigger Record** to the instance persistence layer (`TriggerRecordStore`).
 * The `TriggerScheduler` evaluates these persisted records alongside the triggers declared in code, and rebuilds its plan from the registry on every tick so a newly deployed Skill schedules itself.
 * Gating is unchanged: the scheduler never sends `confirmation`, so a Skill that carries a confirmation gate is still gated on every run. A recurring trigger is not a standing authorisation.
+* A gated run leaves a **Pending Approval** record — with a TTL, an idempotency key, and a configuration fingerprint — which a human answers through `POST /api/tool-executor/approvals/:executionId/approve`. While one is pending for a trigger, that trigger's re-fire is suppressed rather than stacking a second request, and an approval whose configuration changed in the meantime is refused as stale (Developer's Guide §7.3).
 
 The schedule is inspectable at `GET /api/tool-executor/triggers`, which lists every cron with its next and last fire and reports any cron that cannot be parsed. A declared cron missing from that listing is a declaration nothing is honouring.
 
@@ -167,6 +170,11 @@ To support continuous deployment of Assistant folder blueprints without breaking
 2. **Stamp on Write:** When a Skill or Tool writes to persistence, the ADK automatically stamps `_schemaVersion` and `_updatedAt`.
 3. **Transform on Read (Lazy Migrations):** When loading documents from MongoDB, the ADK passes records through hydration adapters. If `doc._schemaVersion < currentVersion`, fields are transformed or populated with schema defaults lazily in memory before reaching the handler.
 4. **Merge-on-Read Configs:** Configuration evaluation merges `configSchema` defaults with persisted Mongo/Secrets values at runtime.
+5. **Adapters are registered by the folder.** An Assistant exports `<id>Hydration` from its `index.ts`, keyed by collection; the catalog gathers them and the executor hands the chains to the runtime. There is no global registry an Assistant mutates (Developer's Guide §5.2).
+
+### 5.2 Concurrent writes
+
+More than one run can write the same collection — a user action, a schedule, and an event can overlap. Collection writes are therefore **reconciled by record id** rather than replacing the collection, deletions are explicit, and every record carries a `_rev` so a per-record write that would overwrite a concurrent change fails with a conflict instead of losing it (Developer's Guide §4.3).
 
 ---
 

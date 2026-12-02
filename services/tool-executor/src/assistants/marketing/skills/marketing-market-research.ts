@@ -8,7 +8,6 @@ export const MARKETING_MARKET_RESEARCH = createExternalActionSkill({
       { kind: 'user', phrase_examples: ["Research market", "Competitor analysis", "Market survey"] },
     ],
     id: 'marketing-market-research',
-    tier: 'aid',
     manifest: { actionLabel: 'Research the market' },
     isSkill: true,
     name: 'Marketing Market Research',

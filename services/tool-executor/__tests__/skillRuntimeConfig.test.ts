@@ -48,7 +48,6 @@ describe('Resolved Skill config reaches handlers', () => {
         required: ['success', 'data'],
       },
       triggers: [{ kind: 'user' as const, phrase_examples: ['probe config'] }],
-      tier: 'advise' as const,
       isSkill: true,
       async handler(input, ctx) {
         return { success: true, data: ctx.config ?? null };
@@ -174,7 +173,6 @@ describe('config cannot be overridden by run input', () => {
       },
       configSchema,
       triggers: [{ kind: 'user' as const, phrase_examples: ['probe precedence'] }],
-      tier: 'advise' as const,
       isSkill: true,
       async handler(input, ctx) {
         return { success: true, data: ctx.config ?? null };

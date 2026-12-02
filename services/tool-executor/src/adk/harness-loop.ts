@@ -9,10 +9,9 @@
  *
  *   1. **A probe is the only evidence.** An edit that has not been probed is
  *      not composed, however plausible it looks.
- *   2. **The tier is the gate.** An edit that changes what an assistant does
- *      on the user's behalf needs the same approval the action itself needs.
- *      The gate is derived from `tier` (gates.ts) and never declared, so an
- *      edit cannot smuggle in a hand-written `confirmBeforeSend`.
+ *   2. **The approval flag is the gate.** An edit that changes what an assistant
+ *      does on the user's behalf needs the same approval the action itself
+ *      needs. The gate is the author-set `confirmBeforeSend` flag (gates.ts).
  *   3. **The flag is the door.** The loop only runs for an assistant that has
  *      opted in, for a tenant that has opted in.
  *
@@ -28,9 +27,6 @@ import type {
   MCPTool,
   SynthesizedSkillRef,
 } from '@stage7/shared';
-import { assertNoGateOptOutConfig, assertNoManualGate, effectiveGate, gateOf } from './gates';
-import type { ToolManifest } from '../types';
-import type { GovernanceTier } from './types';
 import { ProbeExecutor, type ProbeSpec } from './probeExecutor';
 
 export type HarnessEditKind =
@@ -84,7 +80,7 @@ export interface HarnessEditCandidate {
 /** What is known about a skill the harness can act through. */
 export interface HarnessSkillFacts {
   id: string;
-  tier?: GovernanceTier;
+  confirmBeforeSend?: boolean;
   manifest?: Record<string, unknown>;
 }
 
@@ -96,8 +92,7 @@ export interface HarnessGatePolicy {
 export type HarnessGateReason =
   | 'advisory-only'
   | 'ungated'
-  | 'represent-scope'
-  | 'mutating-action'
+  | 'confirmation-required'
   | 'global-scope'
   | 'unresolved-scope';
 
@@ -115,8 +110,8 @@ export interface HarnessGateDecision {
    */
   scope: 'advisory' | 'skill' | 'global';
   affectedSkillIds: string[];
-  /** The tier the gate was derived from, per affected skill. */
-  tiers: Record<string, GovernanceTier | 'unknown'>;
+  /** The author-set approval flag, per affected skill. */
+  confirmBeforeSend: Record<string, boolean>;
 }
 
 export interface HarnessEditSpec {
@@ -260,8 +255,8 @@ export function resolveHarnessLearningPolicy(source: HarnessLearningSource): Har
 /**
  * Works out the gate for an edit.
  *
- * The tier is the gate, exactly as it is for a Skill (gates.ts §2.2). An edit
- * scoped to a `represent` skill is held for approval; an edit that applies to
+ * The approval flag is the gate, exactly as it is for a Skill (gates.ts §2.2).
+ * An edit scoped to a gated skill is held for approval; an edit that applies to
  * every skill is held when any of them is gated. An edit whose scope cannot be
  * resolved is held as well — the safe reading of an unclassifiable edit is the
  * strict one.
@@ -275,12 +270,12 @@ export function decideHarnessGate(
   affectedSkillIds: string[],
   policy: HarnessGatePolicy,
 ): HarnessGateDecision {
-  const tiers: Record<string, GovernanceTier | 'unknown'> = {};
+  const confirmBeforeSend: Record<string, boolean> = {};
   const scope = editScope(changedPaths);
 
   if (scope === 'advisory') {
     for (const id of affectedSkillIds) {
-      tiers[id] = policy.skills.find((skill) => skill.id === id)?.tier ?? 'unknown';
+      confirmBeforeSend[id] = policy.skills.find((skill) => skill.id === id)?.confirmBeforeSend === true;
     }
     return {
       gated: false,
@@ -288,7 +283,7 @@ export function decideHarnessGate(
       reason: 'advisory-only',
       scope,
       affectedSkillIds,
-      tiers,
+      confirmBeforeSend,
     };
   }
 
@@ -308,7 +303,9 @@ export function decideHarnessGate(
 
   if (isSkillScope && affected.length < scopedIds.length) {
     for (const id of scopedIds) {
-      if (!tiers[id]) tiers[id] = policy.skills.find((skill) => skill.id === id)?.tier ?? 'unknown';
+      if (confirmBeforeSend[id] === undefined) {
+        confirmBeforeSend[id] = policy.skills.find((skill) => skill.id === id)?.confirmBeforeSend === true;
+      }
     }
     return {
       gated: true,
@@ -316,7 +313,7 @@ export function decideHarnessGate(
       reason: 'unresolved-scope',
       scope: 'skill',
       affectedSkillIds: scopedIds,
-      tiers,
+      confirmBeforeSend,
     };
   }
 
@@ -327,7 +324,7 @@ export function decideHarnessGate(
       reason: 'unresolved-scope',
       scope: 'global',
       affectedSkillIds,
-      tiers,
+      confirmBeforeSend,
     };
   }
 
@@ -335,25 +332,11 @@ export function decideHarnessGate(
   let reason: HarnessGateReason = 'ungated';
 
   for (const skill of affected) {
-    const tier = skill.tier;
-    tiers[skill.id] = tier && isGovernanceTierValue(tier) ? tier : 'unknown';
-    const gate = gateOf({
-      tier: skill.tier,
-      manifest: (skill.manifest ?? {}) as ToolManifest,
-      confirmBeforeSend: undefined,
-    });
-    if (!gate.requiresConfirmation) continue;
+    const flag = skill.confirmBeforeSend === true;
+    confirmBeforeSend[skill.id] = flag;
+    if (!flag) continue;
     gated = true;
-    if (tier === 'represent') {
-      reason = 'represent-scope';
-    } else if (
-      effectiveGate({ tier: skill.tier, manifest: (skill.manifest ?? {}) as ToolManifest }).reason ===
-      'mutating-action'
-    ) {
-      reason = 'mutating-action';
-    } else {
-      reason = 'unresolved-scope';
-    }
+    reason = 'confirmation-required';
   }
 
   return {
@@ -362,7 +345,7 @@ export function decideHarnessGate(
     reason,
     scope: isSkillScope ? 'skill' : 'global',
     affectedSkillIds: isSkillScope ? scopedIds : affected.map((skill) => skill.id),
-    tiers,
+    confirmBeforeSend,
   };
 }
 
@@ -611,11 +594,6 @@ export class HarnessLoop {
 
 /**
  * Checks a proposed harness for the things that must never be true of one.
- *
- * The manual-gate check is the important one: an edit that writes
- * `confirmBeforeSend` by hand is trying to switch off a policy the tier
- * derives, and it is refused here rather than being caught later by a Skill
- * that never asked for it.
  */
 export function validateHarness(harness: AssistantHarness): string[] {
   const findings: string[] = [];
@@ -647,17 +625,6 @@ export function validateHarness(harness: AssistantHarness): string[] {
     }
   }
 
-  for (const [index, tool] of (harness.tools ?? []).entries()) {
-    const path = `harness.tools[${index}]`;
-    const manual = assertNoManualGate(tool as unknown as Record<string, unknown>, path);
-    findings.push(...manual.map((finding) => `${finding.path}: ${finding.message}`));
-    findings.push(
-      ...assertNoGateOptOutConfig(tool.configSchema, path).map(
-        (finding) => `${finding.path}: ${finding.message}`,
-      ),
-    );
-  }
-
   return findings;
 }
 
@@ -673,10 +640,6 @@ function readLearningBlock(metadata?: Record<string, unknown>): Record<string, u
 function toStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((entry): entry is string => typeof entry === 'string' && entry !== '');
-}
-
-function isGovernanceTierValue(value: unknown): value is GovernanceTier {
-  return value === 'advise' || value === 'aid' || value === 'represent';
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

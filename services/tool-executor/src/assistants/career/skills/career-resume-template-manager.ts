@@ -67,7 +67,6 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
   name: 'Resume & Template Manager',
   description: 'Manage, edit, upload, and organize resume and cover letter templates.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'aid',
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization',
   isSkill: true,
   // Adding a template is the write half of this Skill, so the standalone tool

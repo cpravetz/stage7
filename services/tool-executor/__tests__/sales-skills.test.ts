@@ -148,7 +148,7 @@ describe('Sales Advisor skills emit presentation blocks', () => {
     ['lead-deal-advisory', LEAD_DEAL_ADVISORY, {}],
     ['outreach-drafting', OUTREACH_DRAFTING, {}],
     // An empty input never reaches pipeline-ops: the core confirmation gate refuses an
-    // unconfirmed represent-tier call first. Use a staged run that omits required detail so the
+    // unconfirmed gated call first. Use a staged run that omits required detail so the
     // skill itself takes its not-connected path.
     ['pipeline-ops', PIPELINE_OPS, { dryRun: true }],
   ] as const)('%s renders clean blocks on its failure path', async (_id, tool, input) => {

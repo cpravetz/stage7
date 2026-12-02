@@ -29,7 +29,6 @@ export const CTO_CLOUD_SPEND_INFRASTRUCTURE_OPTIMIZER = createDeclarativeCodeSki
       }), { description: 'Pre-formatted user-facing output blocks' }),
     }),
     triggers: CLOUD_SPEND_TRIGGERS,
-    tier: 'advise',
     domainKnowledge: 'Cloud cost attribution, rightsizing economics, capacity planning, and infrastructure unit economics',
     manifest: {
       ui: { view: 'cloud-cost-optimizer' }

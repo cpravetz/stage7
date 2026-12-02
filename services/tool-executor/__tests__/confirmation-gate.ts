@@ -13,9 +13,8 @@ import { declaresExternalAction, declaresMutatingExternalAction, effectiveGate }
  * query is "executed". This module uses the two signals the runtime actually
  * honours.
  *
- * 1. `tier === 'represent'` — the declared "acts on the user's behalf" tier.
- *    The design rule is that represent-tier skills REQUIRE confirmBeforeSend;
- *    this is asserted separately in skill-classification.test.ts.
+ * 1. `effectiveGate(skill).gated` — the runtime confirmation gate, keyed on
+ *    the author-set `confirmBeforeSend` flag on the Tool.
  *
  * 2. A declared external-action contract (`manifest.system` + `manifest.action`).
  *    Those identifiers are structured data written by the skill author next to

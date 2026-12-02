@@ -79,15 +79,14 @@ export const leadSheetDemoDispatcher = createDeclarativeCodeSkill({
     // v9: an aid Skill assembles aids and returns a work product; it does not
     // write to an external system. This one dispatches an asset to a provider,
     // so it is represent and sits behind the approval gate.
-    tier: 'represent',
+    confirmBeforeSend: true,
   domainKnowledge: 'Songwriting lead sheet formatting, demo metadata preparation, and asset dispatch',
   isSkill: true,
   manifest: {
     emitEvent: 'songwriting.song_asset.dispatched',
     // Declaring the external action is what lets the platform reason about
-    // this Skill: it reaches a provider, so the gate backstop applies even
-    // though the tier alone would leave it open. It also makes the
-    // aid/represent mismatch visible to `adk:validate` instead of hiding it.
+    // this Skill: it reaches a provider, so the approval gate applies. It also
+    // makes the mismatch visible to `adk:validate` instead of hiding it.
     system: 'songwriting-provider',
     action: 'dispatch-demo-asset',
     configSchema: SONGWRITER_DISPATCH_CONFIG_SCHEMA,

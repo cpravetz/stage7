@@ -53,7 +53,6 @@ export const RISK_SCENARIO = createDeclarativeCodeSkill({
   name: 'Risk & Scenario Advisory',
   description: 'Risk assessment and scenario modeling for strategic decisions. Derives scores from input likelihood/impact; computes projections from supplied assumptions. Use focusArea to select.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'advise',
   domainKnowledge: 'Risk assessment, scenario planning, executive decision support',
   inputSchema: RISK_SCENARIO_INPUT,
   outputSchema: executiveResultSchema('Risk assessment or scenario modeling results with derived scores and projections'),

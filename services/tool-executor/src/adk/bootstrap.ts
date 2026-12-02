@@ -47,6 +47,7 @@ import * as scriptwriting from '../assistants/scriptwriting';
 import * as songwriting from '../assistants/songwriting';
 import * as sports from '../assistants/sports';
 import * as support from '../assistants/support';
+import { registerAssistantHydration } from './hydration';
 
 /**
  * Assistant id -> its module and workflow.
@@ -100,6 +101,32 @@ function skillsFor(id: AssistantId): Tool[] {
 }
 
 /**
+ * Hydration adapters an Assistant exported, if it has any.
+ *
+ * The export name follows the same convention as `<id>Skills`: the folder owns
+ * its adapters, `bootstrap.ts` only knows where to look. An Assistant that has
+ * never changed a record shape exports nothing and gets an empty set, which is
+ * correct rather than an error — most folders have nothing to hydrate.
+ */
+function hydrationFor(id: AssistantId): unknown {
+  return REGISTRY[id].module[`${id}Hydration`];
+}
+
+/**
+ * Register every Assistant's hydration adapters.
+ *
+ * Called once from `buildCatalog`. Registration is idempotent for a given folder
+ * only in the sense that a duplicate version throws: the registry is process
+ * state, so a second call with the same adapters would collide, which is the
+ * signal that something is rebuilding the catalog unexpectedly.
+ */
+function registerHydration(): void {
+  for (const id of ASSISTANT_IDS) {
+    registerAssistantHydration(id, hydrationFor(id) as Parameters<typeof registerAssistantHydration>[1]);
+  }
+}
+
+/**
  * Builds the catalog over every Assistant that ships.
  *
  * A folder that fails to load throws here rather than being skipped, so
@@ -107,6 +134,7 @@ function skillsFor(id: AssistantId): Tool[] {
  */
 export function buildCatalog(): AssistantCatalog {
   const catalog = createCatalog();
+  registerHydration();
 
   for (const id of ASSISTANT_IDS) {
     const { workflow } = REGISTRY[id];

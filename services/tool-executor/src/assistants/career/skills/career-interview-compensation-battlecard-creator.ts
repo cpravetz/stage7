@@ -24,7 +24,6 @@ const INTERVIEW_COMPENSATION_BATTLECARD = createDeclarativeCodeSkill({
   triggers: [
     { kind: 'user', phrase_examples: ['Prepare me for this interview', 'Interview prep checklist', 'Compensation negotiation script'] },
   ],
-  tier: 'aid',
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
   manifest: {

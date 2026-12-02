@@ -223,7 +223,7 @@ describe('Handler returns its rendered result', () => {
       entity: 'Lakers moneyline',
       sport: 'NBA',
       movementThreshold: 0.2,
-      // Represent-tier gate: dry-run passes the confirmation check and matches
+      // Gated Skill: dry-run passes the confirmation check and matches
       // the Skill's own default (nothing is ever sent live).
       dryRun: true,
     });

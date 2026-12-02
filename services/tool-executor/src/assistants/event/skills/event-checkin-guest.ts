@@ -3,7 +3,7 @@ import { createExternalActionSkill, SchemaProps } from '../../../adk/code-skill-
 /**
  * Guest arrival against the ticketing system.
  *
- * v9 §2: a `represent` Skill reaches a provider and mutates there, so the tier
+ * A gated Skill reaches a provider and mutates there, so `confirmBeforeSend`
  * is the approval gate. Check-in is a write to the ticketing system of record,
  * and a duplicate or a wrong-gate check-in is visible to the guest immediately,
  * so the staged/dry-run default stays in place.
@@ -112,7 +112,7 @@ const CHECKIN_GUEST = createExternalActionSkill({
     required: ['success', 'system', 'action', 'request', 'response', 'error'],
   },
   timeoutMs: 30000,
-  tier: 'represent',
+  confirmBeforeSend: true,
   isSkill: true,
   manifest: { actionLabel: 'Check in guest', emitEvent: 'event.guest.checked_in' },
 });

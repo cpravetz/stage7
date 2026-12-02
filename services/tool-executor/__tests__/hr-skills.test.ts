@@ -176,12 +176,10 @@ describe('hrSkills', () => {
 
   describe('Governance tests', () => {
     // hr-screen-resume reads the upload and scores it; it never writes to an
-    // external system, so v9 classes it `advise` and the gate follows the tier.
-    // There is no author-set switch left to assert.
-    it('hr-screen-resume is gated only because of its tier', () => {
+    // external system, so it is ungated.
+    it('hr-screen-resume is ungated', () => {
       const skill = getSkill('hr-screen-resume');
-      expect(skill.tier).toBe('advise');
-      expect(skill.confirmBeforeSend).toBe(false);
+      expect(skill.confirmBeforeSend).not.toBe(true);
     });
 
     it('no HR skill lets configuration switch the gate off', () => {
@@ -263,12 +261,11 @@ describe('hrSkills', () => {
       }
     });
 
-    it('the represent canonical skill declares its endpoint config key and is gated', () => {
+    it('the gated canonical skill declares its endpoint config key and is gated', () => {
       const rep = getCanonical('hr-assess-candidate');
       const manifest = rep.manifest as Record<string, unknown>;
-      expect(rep.tier).toBe('represent');
       expect(manifest.endpointConfigKey).toBeDefined();
-      // Derived from the tier by the factory, never declared by the author.
+      // Set by the author on the Skill, never on the manifest.
       expect(rep.confirmBeforeSend).toBe(true);
       expect(manifest).not.toHaveProperty('confirmBeforeSend');
       expect(rep.manifest.configSchema).toBeDefined();
@@ -349,19 +346,14 @@ describe('hrSkills', () => {
     });
   });
 
-  describe('Tier distribution', () => {
-    // The v9 blueprint distribution: assessment acts for the user, drafting and
-    // scheduling hand the user a work product, and the rest read and advise.
-    it('has one represent skill', () => {
-      expect(hrSkills.filter((s) => s.tier === 'represent').map((s) => s.id)).toEqual(['hr-assess-candidate']);
+  describe('Approval distribution', () => {
+    // Only the assessment skill acts for the user; the rest read and advise.
+    it('has exactly one gated skill', () => {
+      expect(hrSkills.filter((s) => s.confirmBeforeSend === true).map((s) => s.id)).toEqual(['hr-assess-candidate']);
     });
 
-    it('has three aid skills', () => {
-      expect(hrSkills.filter((s) => s.tier === 'aid').length).toBe(3);
-    });
-
-    it('has three advise skills', () => {
-      expect(hrSkills.filter((s) => s.tier === 'advise').length).toBe(3);
+    it('leaves the remaining six skills ungated', () => {
+      expect(hrSkills.filter((s) => s.confirmBeforeSend !== true).length).toBe(6);
     });
   });
 });

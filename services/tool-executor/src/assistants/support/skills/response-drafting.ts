@@ -18,7 +18,6 @@ const RESPONSE_DRAFTING_USER = createDeclarativeCodeSkill({
   name: 'Response Drafting',
   description: 'Draft a support reply to a customer message you supply, using KB articles and response templates.',
   persistenceEnvVar: 'ASSISTANT_HOME',
-  tier: 'aid',
   domainKnowledge: 'Customer success metrics (CSAT, NPS, Churn Rate), SLA management, support escalation tiers, ticket triage',
   inputSchema: {
     type: 'object',

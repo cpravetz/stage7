@@ -48,7 +48,7 @@ const INVESTMENT_MARKET_DATA = createDeclarativeCodeSkill({
   persistenceEnvVar: 'ASSISTANT_HOME',
   inputSchema: marketDataInputSchema,
   outputSchema: investmentResultSchema('Market data request metadata, response, and staging record'),
-  tier: 'represent',
+  confirmBeforeSend: true,
   emitEvent: 'investment.market_data.refreshed',
   domainKnowledge: 'Market data retrieval, ticker symbols, OHLCV time series, fundamental ratios, options chains, economic calendar events',
   triggers: [

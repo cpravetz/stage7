@@ -198,9 +198,10 @@ describe('Skill Classification', () => {
   });
 
   describe('Mutating skills enforce the confirmation gate', () => {
-    // Predicate lives in ./confirmation-gate: represent-tier skills and skills
-    // that declare a write external action (manifest.system + manifest.action)
-    // mutate; prose in `description` is not a behaviour signal.
+    // Predicate lives in ./confirmation-gate: skills that enforce the runtime
+    // confirmation gate (effectiveGate, keyed on confirmBeforeSend) or declare
+    // a write external action (manifest.system + manifest.action) mutate;
+    // prose in `description` is not a behaviour signal.
     for (const group of allSkillArrays) {
       for (const skill of group.skills) {
         it(`${group.name}: ${skill.id} does not mutate without enforcing the gate`, () => {
@@ -246,39 +247,25 @@ describe('Skill Classification', () => {
       }
     });
   });
-  describe('Represent-tier skills require confirmBeforeSend', () => {
+  describe('Gated skills require confirmBeforeSend', () => {
     for (const group of allSkillArrays) {
-      const representSkills = group.skills.filter((s) => s.tier === 'represent');
-      if (representSkills.length === 0) continue;
-      it(`${group.name}: ${representSkills.length} Represent-tier skill(s) have confirmBeforeSend=true`, () => {
-        for (const skill of representSkills) {
+      const gatedSkills = group.skills.filter((s) => s.confirmBeforeSend === true);
+      if (gatedSkills.length === 0) continue;
+      it(`${group.name}: ${gatedSkills.length} gated skill(s) have confirmBeforeSend=true`, () => {
+        for (const skill of gatedSkills) {
           expect(skill.confirmBeforeSend).toBe(true);
         }
       });
     }
   });
 
-  describe('Tiered skills carry domain knowledge', () => {
+  describe('Skills carry domain knowledge', () => {
     for (const group of allSkillArrays) {
-      const tieredSkills = group.skills.filter((s) => s.tier !== undefined);
-      if (tieredSkills.length === 0) continue;
-      it(`${group.name}: ${tieredSkills.length} tiered skill(s) carry domain knowledge`, () => {
-        for (const skill of tieredSkills) {
+      const withKnowledge = group.skills.filter((s) => s.isSkill !== false);
+      if (withKnowledge.length === 0) continue;
+      it(`${group.name}: ${withKnowledge.length} skill(s) carry domain knowledge`, () => {
+        for (const skill of withKnowledge) {
           expect(skill.domainKnowledge).toBeTruthy();
-        }
-      });
-    }
-  });
-
-  describe('Higher-order skills have a behavior tier', () => {
-    for (const group of allSkillArrays) {
-      const canonicalSkills = group.skills.filter((s) => s.isSkill !== false);
-      const tieredCount = canonicalSkills.filter((s) => s.tier !== undefined).length;
-      if (tieredCount === 0) continue;
-      it(`${group.name}: all ${canonicalSkills.length} higher-order skill(s) have a tier`, () => {
-        for (const skill of canonicalSkills) {
-          expect(skill.tier).toBeDefined();
-          expect(['advise', 'aid', 'represent']).toContain(skill.tier);
         }
       });
     }

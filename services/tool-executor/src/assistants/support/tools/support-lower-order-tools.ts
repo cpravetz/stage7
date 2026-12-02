@@ -15,7 +15,6 @@ export const SUPPORT_RESPONSE_DRAFTER: Tool = {
   name: 'Support Response Drafter',
   description: 'Draft a customer support reply using the provided message, tone, knowledge base references, and response template material.',
   type: 'reasoning',
-  tier: 'aid',
   schemaVersion: 1,
   isSkill: false,
   manifest: {},

@@ -30,7 +30,6 @@ import type {
   MCPToolCandidate,
   DataClass,
   SideEffectClass,
-  MCPTrustTier,
 } from '../types/mcp-discovery';
 
 /**
@@ -119,7 +118,6 @@ function normalizeToToolContract(
     createdAt: grant.grantedAt,
     updatedAt: grant.grantedAt,
     isSkill: false,
-    tier: grant.tier as 'advise' | 'aid' | 'represent',
     confirmBeforeSend: grant.sideEffectClass === 'external_action',
     externalConfig: {
       mcpServerId: grant.sourceId,
@@ -127,20 +125,6 @@ function normalizeToToolContract(
       transport: candidate.transport,
     },
   };
-
-  // Map side-effect class to the ADK governance tier so the existing action
-  // gate applies to high-impact actions (§4.4).
-  switch (grant.sideEffectClass) {
-    case 'read_only':
-      tool.tier = 'advise';
-      break;
-    case 'writes_data':
-      tool.tier = 'aid';
-      break;
-    case 'external_action':
-      tool.tier = 'represent';
-      break;
-  }
 
   return tool;
 }

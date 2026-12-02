@@ -44,7 +44,6 @@ export const MARKETING_REPORTS_SCHEDULED = createDeclarativeCodeSkill({
     { kind: 'schedule', cadence: 'weekly' },
   ],
   isSkill: true,
-  tier: 'advise',
   domainKnowledge: 'Marketing frameworks (AIDA, RACE, buyer journey), channel-specific best practices (SEO, paid social, email), content strategy, campaign measurement',
   manifest: {
     // v9 promotes research and audience insight to Overview Skills, so they no

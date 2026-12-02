@@ -63,6 +63,9 @@ export const triggerScheduler = new TriggerScheduler({
   getTools: () => toolRegistry.list(),
   getWorkflows: () => allWorkflows,
   execute: (tool, input, opts) => executor.executeOrRequestCredentials(tool, input, undefined, opts),
+  // One queue, shared with the gate that writes it (§7.3): a card the user can see
+  // must be the record the approve endpoint resolves.
+  approvals: executor.pendingApprovals,
   runMission: async (scheduled: MissionScheduleDispatch) => {
     const response = await httpRequest(`${TEMPORAL_HTTP_URL}/api/temporal/missions`, {
       method: 'POST',
