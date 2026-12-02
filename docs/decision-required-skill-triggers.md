@@ -99,3 +99,29 @@ Required: `targetChannel`. Optional: `data`. Declared Event; the one Skill in th
 - The twelve Skills whose handlers block on a missing required input are **User**-triggered. Rationale and ids in v7 §0.14.
 - `isSkill: false` base tools need no trigger, no UX panel, and no user inputs. They are excluded from this document by construction.
 - `content-multi-channel-publishing` exposes 33 optional inputs spanning CMS, social video and email (`videoFile`, `newsletterId`, `playlistId`). It is a §6 consolidation candidate hiding behind an optional-anything schema; it is not in the table above because its inputs are all optional, but it will not behave as one Skill until it is split.
+
+## Addendum (2026-12-02): the "declared an input the handler never read" findings — nine, all withdrawn as evidence artifacts
+
+After this register closed, `scripts/skill-trigger-review.ts` surfaced a second class on nine further Skills: education-learner-insight (`learner`), event-day-of-operations (`event`), event-vendor-contract-management (`contractId`), songwriter_genre_trend_evaluator (`genre`), and five sports Skills — sports-battlecard-creator (`entity`, `opponent`), sports-line-alert-dispatcher (`entity`, `sport`), sports-matchup-odds-explainer (`event`, `oddsA`, `oddsB`), sports-scouting-alert-dispatcher (`entity`, `alertType`), sports-tactical-roster-evaluator (`entity`, `opponent`). Unlike the register's decidable class, these handlers were reported as reading the input when present and carrying on regardless, so the §0.14 User-reassignment rule did not apply.
+
+Reading each handler showed **none of the nine declared inputs is unread**:
+
+| Skill | Flagged input(s) | Handler evidence |
+|---|---|---|
+| education-learner-insight | `learner` | `createExternalActionSkill`: the generated handler serialises the whole input as the request body (`JSON.stringify(input)` in `adk/code-skill-factory.ts`), so every declared property — `learner` included — is forwarded to `EDUCATION_LMS_ENDPOINT` |
+| event-day-of-operations | `event` | same forwarding path, to `EVENT_OPERATIONS_ENDPOINT` |
+| event-vendor-contract-management | `contractId` | same forwarding path, to `EVENT_VENDOR_ENDPOINT` |
+| songwriter_genre_trend_evaluator | `genre` | same forwarding path, to `CREATIVE_INTELLIGENCE_ENDPOINT` |
+| sports-battlecard-creator | `entity`, `opponent` | handler opens `const entity = input.entity || …` / `const opponent = input.opponent || …`; both feed the playbook, the archive id, and the rendered summary |
+| sports-line-alert-dispatcher | `entity`, `sport` | read at the top of the handler; both feed the alert id, the stored spec, the per-sport store key, and the rendered body |
+| sports-matchup-odds-explainer | `event`, `oddsA`, `oddsB` | `input.event` becomes `eventId`; `input.oddsA`/`input.oddsB` are the fallback odds used whenever the odds provider is unconfigured or errors |
+| sports-scouting-alert-dispatcher | `entity`, `alertType` | read at the top of the handler; both feed the alert id, spec, and summary |
+| sports-tactical-roster-evaluator | `entity`, `opponent` | read at the top of the handler; both parameterise the stats-provider URL and the tactical evaluation |
+
+The findings were artifacts of the review script's evidence, not of the handlers: the script indexed handler source only under `services/tool-executor/src/data/skills` — which holds just the aggregate re-export and the factories now that definitions live in `services/tool-executor/src/assistants/<id>/skills/` — so its per-skill source slice was the empty string, its external-action exemption never matched, and every required input read as never-read. The script now indexes the `assistants/` and `adk/` definition directories as well.
+
+Re-run result (2026-12-02): the class is empty — `declared an input never read by the handler : 0`. The nine remain in the script's table only as no-user-trigger Skills (4 obtain no data of their own and do not block; 5 fetch their own data; 0 block on a missing input), which is the pre-existing trigger question this register already scoped for its own nine — not the input-reading class — and is not re-settled here. No User triggers were reassigned, no suppliers invented.
+
+No declarations were trimmed, no skill definitions changed, and no Part B rows move: every flagged input is read and load-bearing in its handler. The same change guards `adk/cli.ts`'s validator behind `require.main === module`: indexing `adk/` sources now imports that module, which previously ran the full validation pass and mutated `process.exitCode` at import time.
+
+Verification (2026-12-02): `adk:validate` 0 errors / 13 warnings (baseline unchanged); Jest — sports-skills, songwriting-skills, adk-validate-cadence, skillTriggerReachability, trigger-scheduler-catalog, triggerMetadata: 149/149 passing; lint problem counts identical to origin/main.
