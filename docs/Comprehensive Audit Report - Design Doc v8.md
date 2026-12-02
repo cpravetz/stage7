@@ -13,7 +13,9 @@
 
 ### 0.1 Skill **tiers were removed by decision.** v7's tier and gate findings are withdrawn.
 
-v7 judged skills against a `Tier = Advise | Aid | Represent` model (its §0.3/§0.9 framing), and its per-assistant sections repeatedly call an assistant "internally inconsistent" for being `aid` but carrying a gate, or not being `represent` when the design says so. **The tier model is no longer a design element.** The live catalog carries no tier vocabulary; `GovernanceTier` survives in code (`src/adk/types.ts:120`) only as a required enum whose values are meaningless once the tiers are gone.
+> **Resolved on the tierless branch (2026-12-02).** The residual tier code this section described has since been removed: `GovernanceTier` and `TIER_BEHAVIOUR` are deleted (zero occurrences remain) and `tier` is no longer a field on any skill. Gating is now `confirmBeforeSend` alone. Where a claim below asserts tier code still exists, it has been marked with a resolution note.
+
+v7 judged skills against a `Tier = Advise | Aid | Represent` model (its §0.3/§0.9 framing), and its per-assistant sections repeatedly call an assistant "internally inconsistent" for being `aid` but carrying a gate, or not being `represent` when the design says so. **The tier model is no longer a design element.** The live catalog carries no tier vocabulary; ~~`GovernanceTier` survives in code (`src/adk/types.ts:120`) only as a required enum whose values are meaningless once the tiers are gone~~ *(resolved on the tierless branch: `GovernanceTier` has been deleted; no enum survives in the codebase)*.
 
 Consequences, applied throughout this report:
 
@@ -21,16 +23,16 @@ Consequences, applied throughout this report:
 |---|---|
 | "Represent in design, *aid* in code" (Sales, Event, Product, Hotel) | **Not a gap.** There is no Represent/Aid distinction to differ on. A difference is now only *what the gate actually does*. |
 | "`aid` skill gating on confirmation is internally inconsistent" (Event, Hotel) | **Not a gap.** Gate state is a property of the skill, not of a tier. |
-| "`marketing-seo` actions map to a tier" | Superseded. Read gate state directly (`confirmBeforeSend` / `TIER_BEHAVIOUR`), not the tier label. |
+| "`marketing-seo` actions map to a tier" | Superseded. Read gate state directly (`confirmBeforeSend`; `TIER_BEHAVIOUR` no longer exists — resolved on the tierless branch), not the tier label. |
 | "Skill ID mismatch should be resolved by publishing a tier map" | Withdrawn. |
 
 What remains auditable is the **gate contract**, which is concrete and runtime-honoured:
 
-- `TIER_BEHAVIOUR` (`src/adk/gates.ts:30-49`) drives whether a skill is **halted before its handler runs**; its key is the tier, its *values* (`requiresConfirmation`, `dryRunAllowed`) are the only part that matters now.
+- ~~`TIER_BEHAVIOUR` (`src/adk/gates.ts:30-49`) drives whether a skill is **halted before its handler runs**; its key is the tier, its *values* (`requiresConfirmation`, `dryRunAllowed`) are the only part that matters now~~ *(resolved on the tierless branch: `TIER_BEHAVIOUR` has been deleted from `gates.ts`; the gate itself — `effectiveGate`, keyed on the skill's `confirmBeforeSend` flag — now drives the halt)*.
 - `confirmBeforeSend` on the Tool is the per-skill flag the executor reads.
 - The behavioural predicate used by the test suite (`src/__tests__/confirmation-gate.ts`) — *the runtime gate marks it, OR it declares an external-action contract whose action is not read-only* — is now the authoritative definition of "this skill mutates".
 
-**Residual code debt (new).** `tier` is still a **required** field on every skill (`src/adk/types.ts:120`) and is still fed into `TIER_BEHAVIOUR`. With the concept removed, the field is a label nobody reads. Audit §A.1 records this; it is a one-line schema change plus a small sweep of skill files, not a redesign.
+**Residual code debt (new).** ~~`tier` is still a **required** field on every skill (`src/adk/types.ts:120`) and is still fed into `TIER_BEHAVIOUR`. With the concept removed, the field is a label nobody reads. Audit §A.1 records this; it is a one-line schema change plus a small sweep of skill files, not a redesign.~~ *(Resolved on the tierless branch: the `tier` field was removed from every skill; §A.1 below is closed.)*
 
 ### 0.2 Other architectural changes since v7
 
@@ -60,7 +62,7 @@ What remains auditable is the **gate contract**, which is concrete and runtime-h
 
 ## 1. Per-assistant audit
 
-Format: `skill | trigger (impl) | required inputs | inputs shown in the panel`. Gate means `confirmBeforeSend` or a `TIER_BEHAVIOUR` tier whose value requires confirmation. "Panel fields" counts leaves the `SchemaFields` component renders, including nested object properties.
+Format: `skill | trigger (impl) | required inputs | inputs shown in the panel`. Gate means `confirmBeforeSend` (the `TIER_BEHAVIOUR` tier map referenced here when this report was written was removed on the tierless branch — no tier map exists anymore). "Panel fields" counts leaves the `SchemaFields` component renders, including nested object properties.
 
 ### 1.1 Career — design 10 skills / 10 tools; **impl 10 canonical + 10 base**
 
@@ -493,7 +495,7 @@ v7 §8's red state is closed. 95 / 3079 pass. However the red state in v7 was re
 
 These are not design-versus-code gaps. They are defects found while measuring, each verified in source unless marked.
 
-**A.1 — Tier field is now meaningless and still required.** (`src/adk/types.ts:120`) Every skill must declare a `tier` and `TIER_BEHAVIOUR` keys on it. With the model removed, the values are dead labels. Low risk; should be removed rather than tolerated.
+**A.1 — Tier field is now meaningless and still required.** (`src/adk/types.ts:120`) Every skill must declare a `tier` and `TIER_BEHAVIOUR` keys on it. With the model removed, the values are dead labels. Low risk; should be removed rather than tolerated. *(Resolved on the tierless branch: the `tier` field and `TIER_BEHAVIOUR` map were removed; skills no longer declare a tier.)*
 
 **A.2 — Configuration is rendered as user input.** Naming a workspace, choosing a provider, typing `metricsPath` are operator concerns. The form gives them equal weight with the actual task. The fix is already demonstrated by `education-lesson-assessment-drafting-scheduled`: move them to `configSchema` and leave the `inputSchema` to the brief.
 
@@ -516,7 +518,7 @@ These are not design-versus-code gaps. They are defects found while measuring, e
 5. **Restore Support's four intake skills to user-facing (§1.19).** v7 recorded them as fixed; they are not.
 6. **Decide Q.2 (co-creation engine).** A product decision; it is the one open question with a user-facing correctness path, not a schema fix.
 7. **Add design rows for the 13 undesigned skills or fold them back (§3.5).**
-8. **Sync the `shared` build into the test pipeline (§3.6)**, and remove the dead `tier` field (§A.1).
+8. **Sync the `shared` build into the test pipeline (§3.6)**, and remove the dead `tier` field (§A.1). *(Tier-field removal completed on the tierless branch; the shared-build sync remains open.)*
 
 ---
 

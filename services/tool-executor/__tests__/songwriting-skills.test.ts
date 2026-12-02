@@ -173,8 +173,9 @@ describe('Songwriter Creative — Batch A', () => {
     const dispatcher = skillsByName['Represent Lead Sheet & Demo Asset Dispatcher'];
 
     it('has its gate derived, never declared on the manifest', () => {
-      // The gate is a property of the tier, so there is nothing for an author to
-      // write on the manifest and nothing for a reviewer to overlook.
+      // The gate is a property of the confirmBeforeSend flag, not of a tier, so
+      // it is declared on the Skill itself and nothing on the manifest carries
+      // or overrides it.
       expect(dispatcher.confirmBeforeSend).toBe(true);
       expect(dispatcher.manifest.confirmBeforeSend).toBeUndefined();
     });
@@ -267,7 +268,7 @@ describe('Songwriter Creative — Batch A', () => {
       expect(cocreation.manifest.entrypoint).toBe('index.js');
     });
 
-    it('dispatcher is a declarative code skill whose gate follows its tier', () => {
+    it('dispatcher is a declarative code skill gated by confirmBeforeSend', () => {
       const dispatcher = skillsByName['Represent Lead Sheet & Demo Asset Dispatcher'];
       expect(dispatcher.type).toBe('code');
       expect(dispatcher.manifest.sourceCode).toBeTruthy();

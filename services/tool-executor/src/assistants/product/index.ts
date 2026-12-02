@@ -21,9 +21,9 @@ const PRODUCT_SKILLS: Tool[] = [
     CREATE_ROADMAP,    WRITE_PRD,    PRODUCT_JIRA,    PRODUCT_CONFLUENCE,    PRODUCT_DATA_ANALYSIS_USER,    PRODUCT_INSIGHTS_SCHEDULED,    PRODUCT_SLACK,    PRODUCT_CALENDAR,    PRODUCT_MARKDOWN_PARSING,
     ...productLowerOrderTools,
 ];
-// Tier and isSkill are declared where each capability is defined. Domain
-// knowledge is descriptive rather than policy, so the shared default is filled in
-// for the capabilities that do not carry their own.
+// isSkill is declared where each capability is defined. Domain knowledge is
+// descriptive rather than policy, so the shared default is filled in for the
+// capabilities that do not carry their own.
 for (const s of PRODUCT_SKILLS) {
   if (PRODUCT_DOMAIN_KNOWLEDGE && !(s as Tool).domainKnowledge) {
     (s as Tool).domainKnowledge = PRODUCT_DOMAIN_KNOWLEDGE;

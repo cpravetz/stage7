@@ -419,7 +419,7 @@ export const SUPPORT_RESOLVE_TICKET = createDeclarativeCodeSkill({
   inputSchema: {
     type: 'object',
     properties: {
-      ticketId: SchemaProps.text({ description: 'Ticket identifier', sourceCollection: 'tickets' }),
+      ticketId: SchemaProps.reference('tickets', { description: 'Ticket identifier' }),
       issue: SchemaProps.text({ description: 'Issue details provided by customer' }),
     },
     required: ['ticketId', 'issue'],
@@ -939,5 +939,7 @@ This is the end-to-end checklist for standing up a new Assistant. It uses the sh
 - [ ] `npm run lint`.
 
 ### 11.8 Deploy
+
+- [ ] Deploy the folder; the folder is the immutable blueprint. All runtime state (configs, records, learnings, dynamic triggers, pending approvals) lives in stage7 persistence, never in the folder (§1, Overview §2.1).## 11.8 Deploy
 
 - [ ] Deploy the folder; the folder is the immutable blueprint. All runtime state (configs, records, learnings, dynamic triggers, pending approvals) lives in stage7 persistence, never in the folder (§1, Overview §2.1).

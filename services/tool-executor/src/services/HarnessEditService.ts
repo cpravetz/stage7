@@ -41,7 +41,7 @@ export interface HarnessEvolveRequest {
    * The skills the assistant can act through.
    *
    * When omitted, the policy is built from the skills and tools the harness
-   * names, with their tiers read from the tool registry.
+   * names.
    */
   skills?: HarnessSkillFacts[];
   /** The user's approval for edits the gate holds. */

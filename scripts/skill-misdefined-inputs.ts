@@ -18,22 +18,21 @@ const DESIGN = path.join(ROOT, 'docs/assistants_design_0922_v7.md');
 
 interface Toolish {
   id: string;
-  tier?: string;
   triggers?: Array<{ kind: string; on?: string; cadence?: string }>;
   manifest?: { lowerOrderTools?: string[]; endpointEnvVar?: string; configSchema?: unknown; consumes?: string[]; produces?: string[] };
   inputSchema?: { properties?: Record<string, unknown>; required?: string[] };
 }
 
-/** Trigger + tier the design doc assigns each skill id, for comparison. */
-function designFor(id: string): { trigger: string; tier: string } {
-  if (!fs.existsSync(DESIGN)) return { trigger: '?', tier: '?' };
+/** Trigger the design doc assigns each skill id, for comparison. */
+function designFor(id: string): { trigger: string } {
+  if (!fs.existsSync(DESIGN)) return { trigger: '?' };
   const line = fs
     .readFileSync(DESIGN, 'utf8')
     .split('\n')
     .find((l) => l.startsWith(`| ${id} |`) || l.startsWith(`| ${id} `));
-  if (!line) return { trigger: 'not-in-doc', tier: '?' };
+  if (!line) return { trigger: 'not-in-doc' };
   const cells = line.split('|').map((c) => c.trim());
-  return { tier: cells[3] ?? '?', trigger: (cells[4] ?? '?').replace(/\*\*/g, '').split('—')[0].trim() };
+  return { trigger: (cells[4] ?? '?').replace(/\*\*/g, '').split('—')[0].trim() };
 }
 
 const byId = new Map<string, Toolish>();
@@ -73,7 +72,7 @@ for (const a of fs.readdirSync(A).sort()) {
 
 const rows: Array<{
   id: string; assistants: string[]; designTrigger: string; codeTrigger: string;
-  required: string[]; optional: string[]; consumes: number; dataSource: string; tier: string;
+  required: string[]; optional: string[]; consumes: number; dataSource: string;
 }> = [];
 
 for (const [id, tool] of byId) {
@@ -105,7 +104,6 @@ for (const [id, tool] of byId) {
     optional: props.filter((p) => !required.includes(p)),
     consumes,
     dataSource,
-    tier: tool.tier ?? d.tier,
   });
 }
 
@@ -114,7 +112,7 @@ rows.sort((a, b) => Number(b.required.length) - Number(a.required.length) || a.i
 const line = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1) + '…' : s).padEnd(n);
 console.log(
   line('SKILL ID', 44) + line('ASSISTANT', 12) + line('v7 TRIG', 11) + line('CODE TRIG', 10) +
-  line('TIER', 10) + line('SRC', 14) + 'REQUIRED INPUTS'
+  line('SRC', 14) + 'REQUIRED INPUTS'
 );
 console.log('-'.repeat(150));
 for (const r of rows) {
@@ -122,7 +120,7 @@ for (const r of rows) {
   const opt = r.optional.length ? `  [+${r.optional.length} optional: ${r.optional.join(', ')}]` : '';
   console.log(
     line(r.id, 44) + line(r.assistants.join(',') || '(unbound)', 12) + line(r.designTrigger, 11) +
-    line(r.codeTrigger, 10) + line(r.tier ?? '?', 10) + line(r.dataSource, 14) + req + opt
+    line(r.codeTrigger, 10) + line(r.dataSource, 14) + req + opt
   );
 }
 console.log('-'.repeat(150));

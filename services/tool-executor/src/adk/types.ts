@@ -99,9 +99,14 @@ export interface ExecutionContext {
     list(): Promise<string[]>;
   };
   render: {
-    text(type: 'report' | 'card' | 'summary', title: string, lines: string[]): RenderBlock;
-    markdown(title: string, body: string): RenderBlock;
-    list(title: string, items: string[]): RenderBlock;
+    /**
+     * Builds a render block from a caller-supplied block id, a title, and a
+     * body (a string or lines joined by the runtime). Id-first, matching the
+     * runtime implementation in `stage7-runtime.js`.
+     */
+    text(id: string, title: string, body: string | string[]): RenderBlock;
+    markdown(id: string, title: string, body: string | string[]): RenderBlock;
+    list(id: string, title: string, items: string[]): RenderBlock;
   };
   llm: {
     generateStructured<T = any>(prompt: string, outputSchema: SchemaRecord): Promise<T>;
@@ -130,7 +135,8 @@ export interface ExecutionContext {
   };
   emit: {
     success(result: SkillExecutionResult): SkillExecutionResult;
-    failure(error: unknown): void;
+    /** Prints the failure envelope; the optional result fills `data`/`present`. */
+    failure(error: unknown, result?: Partial<SkillExecutionResult>): SkillExecutionResult;
     notConnected(reason: string, details?: Record<string, unknown>): SkillExecutionResult;
   };
 }

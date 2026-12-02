@@ -155,16 +155,18 @@ export function createExecutionContext(input: any, ports: ExecutionContextPorts)
     },
   };
 
+  // Id-first signatures and envelope-returning emit, matching the runtime
+  // implementation in `adk/shared/stage7-runtime.js`.
   const render = {
-    text(type: 'report' | 'card' | 'summary', title: string, lines: string[]): RenderBlock {
-      return { id: `${type}-${slug(title)}`, title, kind: 'text', body: (lines ?? []).join('\n') };
+    text(id: string, title: string, body: string | string[]): RenderBlock {
+      return { id, title, kind: 'text', body: Array.isArray(body) ? body.join('\n') : String(body ?? '') };
     },
-    markdown(title: string, body: string): RenderBlock {
-      return { id: `markdown-${slug(title)}`, title, kind: 'markdown', body: body ?? '' };
+    markdown(id: string, title: string, body: string | string[]): RenderBlock {
+      return { id, title, kind: 'markdown', body: Array.isArray(body) ? body.join('\n') : String(body ?? '') };
     },
-    list(title: string, items: string[]): RenderBlock {
+    list(id: string, title: string, items: string[]): RenderBlock {
       return {
-        id: `list-${slug(title)}`,
+        id,
         title,
         kind: 'text',
         body: (items ?? []).map((item) => `- ${item}`).join('\n'),
@@ -227,12 +229,24 @@ export function createExecutionContext(input: any, ports: ExecutionContextPorts)
       success(result: SkillExecutionResult) {
         return result;
       },
-      failure(error: unknown) {
+      failure(error: unknown, result?: Partial<SkillExecutionResult>) {
+        const res = result ?? {};
+        const message = typeof error === 'string'
+          ? error
+          : (error instanceof Error ? error.message : String(error));
         const classified = classifyFailure(error);
         const card = escalationCard(classified);
+        const output = {
+          success: false,
+          data: res.data || null,
+          error: message,
+          present: res.present || [card],
+          ...res,
+        };
         // The sandbox surfaces a Skill's result on stdout, so it has to be
         // printed here or the executor reports "no output".
-        console.log(JSON.stringify(card));
+        console.log(JSON.stringify(output));
+        return output as SkillExecutionResult;
       },
       notConnected(reason: string, details: Record<string, any> = {}) {
         return {
@@ -245,12 +259,4 @@ export function createExecutionContext(input: any, ports: ExecutionContextPorts)
       },
     },
   };
-}
-
-function slug(title: string): string {
-  return String(title ?? 'block')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 48) || 'block';
 }

@@ -198,9 +198,10 @@ describe('Skill Classification', () => {
   });
 
   describe('Mutating skills enforce the confirmation gate', () => {
-    // Predicate lives in ./confirmation-gate: represent-tier skills and skills
-    // that declare a write external action (manifest.system + manifest.action)
-    // mutate; prose in `description` is not a behaviour signal.
+    // Predicate lives in ./confirmation-gate: skills that enforce the runtime
+    // confirmation gate (effectiveGate, keyed on confirmBeforeSend) or declare
+    // a write external action (manifest.system + manifest.action) mutate;
+    // prose in `description` is not a behaviour signal.
     for (const group of allSkillArrays) {
       for (const skill of group.skills) {
         it(`${group.name}: ${skill.id} does not mutate without enforcing the gate`, () => {
