@@ -1,5 +1,5 @@
 import httpProxy from 'http-proxy';
-import { logger } from '@stage7/shared';
+import { isProduction, logger } from '@stage7/shared';
 
 export class ServiceProxy {
   private proxies: Map<string, httpProxy> = new Map();
@@ -17,7 +17,14 @@ export class ServiceProxy {
     proxy.on('error', (err: Error, req: any, res: any) => {
       logger.error({ serviceId, err: err.message }, 'Proxy error');
       if (res && !res.headersSent) {
-        res.status(502).json({ error: 'Bad gateway', details: err.message });
+        // OD-19 D4: no err.message in production — http-proxy messages embed
+        // internal host:port (e.g. connect ECONNREFUSED 172.18.0.5:4100).
+        res.status(502).json({
+          error: 'Bad gateway',
+          service: serviceId,
+          ...(req?.id ? { requestId: req.id } : {}),
+          ...(!isProduction() ? { details: err.message } : {}),
+        });
       }
     });
 
