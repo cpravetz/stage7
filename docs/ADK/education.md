@@ -25,7 +25,6 @@ The Education Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.1 `education-learner-insight`
 * **Purpose:** Analyzes student engagement and quiz telemetry from Learning Management Systems (LMS).
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly scan
 * **Inputs Schema:**
   ```json
@@ -52,7 +51,6 @@ The Education Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.2 `education-adaptive-personalization`
 * **Purpose:** Constructs personalized lesson sequences and spaced-repetition review schedules.
-* **Tier:** `advise`
 * **Trigger:** **User** — Path request
 * **Inputs Schema:**
   ```json
@@ -71,7 +69,6 @@ The Education Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.3 `education-lesson-assessment-drafting-user`
 * **Purpose:** Drafts quizzes, rubrics, and exam units aligned with target cognitive Bloom levels upon user request.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Assessment request
 * **Inputs Schema:**
   ```json
@@ -91,7 +88,6 @@ The Education Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.4 `education-lesson-assessment-drafting-scheduled`
 * **Purpose:** Periodically audits course curriculum gaps and drafts automated review quizzes.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Schedule** — Weekly audit
 * **Inputs Schema:**
   ```json
@@ -117,7 +113,6 @@ The Education Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.5 `education-resource-library`
 * **Purpose:** Searches and curates open-educational resources (OER), media, and reading materials.
-* **Tier:** `aid`
 * **Trigger:** **User** — Library search
 * **Inputs Schema:**
   ```json

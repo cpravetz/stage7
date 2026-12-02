@@ -480,7 +480,7 @@ curl -X POST http://localhost:3900/api/tool-executor/tools/career-job-discovery-
 | `X-Assistant-Id: career` | Required. Without it a skill run is refused with a validation error |
 | `input.dryRun` | `true` previews an action instead of taking it. Keep it `true` until you trust the output |
 
-Skills that act on your behalf are also gated by risk tier. The three application and outreach skills
+Skills that act on your behalf also carry an approval gate. The three application and outreach skills
 return HTTP 403 with a confirmation-required error unless you pass an explicit confirmation, and return
 HTTP 428 if credentials a skill needs are missing. This is a safety feature working correctly, not a
 fault.
@@ -629,8 +629,7 @@ or submit, and optionally a specific saved resume template or cover letter templ
 **What you get:** Per-role results with anything that could not be matched, plus a tracking record you
 can see later in the pipeline.
 
-**Safety:** This is a `represent` tier skill. It asks you to confirm before anything is really submitted,
-and `dryRun` defaults to `true`.
+**Safety:** This skill asks you to confirm before anything is really submitted, and `dryRun` defaults to `true`.
 
 **Tip:** Leave the template pickers alone for your first batch. Using your default documents tells you
 whether the pipeline works at all before you complicate it.
@@ -884,7 +883,6 @@ To back up your whole search, copy the `CAREER_HOME` folder. To move to a new ma
 | --- | --- |
 | Skill | A thing you can run from the Overview tab. Ten of them |
 | Tool | A building block a Skill calls. Ten of them, hidden from the panel |
-| Tier | The risk level of a Skill. `advise` and `aid` run freely; `represent` needs confirmation |
 | Dry run / preview | Prepare the work, take no real action |
 | ATS | The applicant tracking system a company posts jobs through |
 | Fit score | How well a role matches your profile, out of 100 |

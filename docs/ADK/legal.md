@@ -27,7 +27,6 @@ The Legal Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.1 `contract-document-advisory-user`
 * **Purpose:** Reviews commercial contract documents, identifies risk variances against corporate playbooks, and generates issue lists upon user request.
-* **Tier:** `advise`
 * **Trigger:** **User** — Contract review requested
 * **Inputs Schema:**
   ```json
@@ -46,7 +45,6 @@ The Legal Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.2 `contract-document-advisory-scheduled`
 * **Purpose:** Periodically scans contract repositories to identify expiring terms, auto-renewals, or non-standard provisions.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly sweep
 * **Inputs Schema:**
   ```json
@@ -72,7 +70,6 @@ The Legal Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.3 `legal-document-ops`
 * **Purpose:** Single higher-order skill orchestrating legal document operations (drafting, redlining, clause analysis, and finalization) without routing enums.
-* **Tier:** `aid`
 * **Trigger:** **User** — Document work requested
 * **Inputs Schema:**
   ```json
@@ -97,7 +94,6 @@ The Legal Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.4 `legal-research`
 * **Purpose:** Conducts statutory legal research, analyzes case precedents, and synthesizes legal memorandum briefings.
-* **Tier:** `advise`
 * **Trigger:** **User** — Research question asked
 * **Inputs Schema:**
   ```json
@@ -116,7 +112,6 @@ The Legal Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.5 `compliance-tracking-user`
 * **Purpose:** Checks operational processes against specific regulatory frameworks (GDPR, CCPA, HIPAA, SOC2).
-* **Tier:** `advise`
 * **Trigger:** **User** — Compliance check requested
 * **Inputs Schema:**
   ```json
@@ -135,7 +130,6 @@ The Legal Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.6 `compliance-tracking-scheduled`
 * **Purpose:** Periodically audits corporate controls against target regulatory compliance standards.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Monthly audit
 * **Inputs Schema:**
   ```json
@@ -164,19 +158,15 @@ The Legal Assistant loads static domain knowledge from its `knowledge/` director
 ## 4. Assistant Scoped Tools (`isSkill: false`)
 
 1. **`legal_draft`**:
-   * **Tier:** `aid`
    * **Inputs:** `documentType` (string), `partyDetails` (object), `terms` (object)
    * **Purpose:** Generates initial legal document drafts from standard clause templates.
 2. **`legal_redline`**:
-   * **Tier:** `aid`
    * **Inputs:** `originalText` (string), `proposedText` (string)
    * **Purpose:** Generates strike-through redline markup diffs and calculates risk variance.
 3. **`legal_analyze_clauses`**:
-   * **Tier:** `advise`
    * **Inputs:** `clauseText` (string), `targetStandard` (string)
    * **Purpose:** Compares target clause text against standard playbooks to produce risk scores.
 4. **`legal_finalize`**:
-   * **Tier:** `aid`
    * **Inputs:** `documentText` (string)
    * **Purpose:** Clean-formats approved legal documents into execution-ready final drafts.
 

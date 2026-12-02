@@ -26,7 +26,6 @@ The Hotel Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.1 `hotel-revenue-performance-advisory`
 * **Purpose:** Evaluates occupancy and room pricing performance to recommend dynamic ADR adjustments.
-* **Tier:** `advise`
 * **Trigger:** **User** — Revenue review requested
 * **Inputs Schema:**
   ```json
@@ -47,7 +46,6 @@ The Hotel Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.2 `hotel-guest-experience`
 * **Purpose:** Handles guest concierge inquiries, dining recommendations, and service requests.
-* **Tier:** `aid`
 * **Trigger:** **Event** — Guest service message
 * **Inputs Schema:**
   ```json
@@ -66,7 +64,6 @@ The Hotel Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.3 `hotel-reservations-manager`
 * **Purpose:** Processes room reservations, stay modifications, and cancellations in the PMS.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Room booking request
 * **Inputs Schema:**
   ```json
@@ -86,7 +83,6 @@ The Hotel Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.4 `hotel-guest-profile-manager`
 * **Purpose:** Updates guest loyalty tiers, stay preferences, and special occasion notes.
-* **Tier:** `aid`
 * **Trigger:** **User** — Loyalty update
 * **Inputs Schema:**
   ```json
@@ -106,7 +102,6 @@ The Hotel Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.5 `hotel-maintenance-dispatcher`
 * **Purpose:** Dispatches maintenance work orders for room equipment issues and tracks resolution.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Fault reported
 * **Inputs Schema:**
   ```json
@@ -126,7 +121,6 @@ The Hotel Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.6 `hotel-room-status-manager`
 * **Purpose:** Updates PMS room availability status (Dirty, Clean, Inspected, Out of Order).
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Status update
 * **Inputs Schema:**
   ```json
@@ -145,7 +139,6 @@ The Hotel Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.7 `hotel-housekeeping-manager`
 * **Purpose:** Assigns housekeeping cleaning schedules based on check-outs and priority guest arrivals.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Housekeeping dispatch
 * **Inputs Schema:**
   ```json
@@ -164,7 +157,6 @@ The Hotel Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.8 `hotel-inventory-manager`
 * **Purpose:** Adjusts hotel amenity, linen, and minibar stock counts.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Stock adjustment
 * **Inputs Schema:**
   ```json

@@ -25,7 +25,6 @@ The Support Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.1 `support-resolve-ticket`
 * **Purpose:** Evaluates incoming support tickets, performs sentiment and issue analysis, searches knowledge bases, and provides resolution summary cards.
-* **Tier:** `advise`
 * **Trigger:** **User** — Ticket submitted for resolution
 * **Inputs Schema:**
   ```json
@@ -44,7 +43,6 @@ The Support Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.2 `response-drafting-user`
 * **Purpose:** Drafts empathetic and accurate customer email/chat responses based on knowledge base search results.
-* **Tier:** `aid`
 * **Trigger:** **User** — Request reply draft
 * **Inputs Schema:**
   ```json
@@ -64,7 +62,6 @@ The Support Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.3 `response-drafting-notifier`
 * **Purpose:** Periodically scans queue for unassigned open tickets and generates queued response drafts.
-* **Tier:** `aid`
 * **Trigger:** **Schedule** — Every 15 minutes
 * **Inputs Schema:**
   ```json
@@ -91,7 +88,6 @@ The Support Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.4 `ticket-ops`
 * **Purpose:** Updates ticket status, priority, and routing assignments across connected external helpdesks (Zendesk / Freshdesk / Salesforce Service Cloud).
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Ticket state changed
 * **Inputs Schema:**
   ```json
@@ -111,7 +107,6 @@ The Support Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.5 `analytics-planning`
 * **Purpose:** Analyzes support queue telemetry to calculate FRT SLAs, CSAT scores, and ticket volume trends.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly review
 * **Inputs Schema:**
   ```json
@@ -140,15 +135,12 @@ The Support Assistant loads static domain knowledge from its `knowledge/` direct
 ## 4. Assistant Scoped Tools (`isSkill: false`)
 
 1. **`support-sentiment-analysis`**:
-   * **Tier:** `advise`
    * **Inputs:** `text` (string)
    * **Purpose:** Scores customer emotional sentiment (positive, neutral, negative, frustrated, urgent) and sentiment magnitude.
 2. **`support-issue-analysis`**:
-   * **Tier:** `advise`
    * **Inputs:** `issueText` (string)
    * **Purpose:** Classifies support issue category, sub-category, and priority level.
 3. **`support-search-kb`**:
-   * **Tier:** `advise`
    * **Inputs:** `query` (string)
    * **Config / Secrets:** `kbEndpoint` (url)
    * **Purpose:** Executes semantic vector search against internal support knowledge base.

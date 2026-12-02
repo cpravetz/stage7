@@ -26,7 +26,6 @@ The Scriptwriter Assistant loads static domain knowledge from its `knowledge/` d
 
 ### 3.1 `scriptwriting-genre-market-evaluator-user`
 * **Purpose:** Evaluates screenplay market readiness, commercial genre fit, and target audience positioning upon user request.
-* **Tier:** `advise`
 * **Trigger:** **User** — Market fit review
 * **Inputs Schema:**
   ```json
@@ -55,7 +54,6 @@ The Scriptwriter Assistant loads static domain knowledge from its `knowledge/` d
 
 ### 3.2 `scriptwriting-market-report-scheduled`
 * **Purpose:** Generates periodic genre market demand reports across target script categories.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Monthly report
 * **Inputs Schema:**
   ```json
@@ -81,7 +79,6 @@ The Scriptwriter Assistant loads static domain knowledge from its `knowledge/` d
 
 ### 3.3 `scriptwriting-scene-beat-dialogue-copilot`
 * **Purpose:** Outlines scene beats, crafts character subtext dialogue, and writes Fountain-formatted script pages.
-* **Tier:** `aid`
 * **Trigger:** **User** — Scene drafting
 * **Inputs Schema:**
   ```json
@@ -100,7 +97,6 @@ The Scriptwriter Assistant loads static domain knowledge from its `knowledge/` d
 
 ### 3.4 `scriptwriting-narrative-arc-pacing-evaluator`
 * **Purpose:** Analyzes narrative pacing, scene tension curves, and structural act proportions across script drafts.
-* **Tier:** `advise`
 * **Trigger:** **User** — Pacing review
 * **Inputs Schema:**
   ```json
@@ -119,7 +115,6 @@ The Scriptwriter Assistant loads static domain knowledge from its `knowledge/` d
 
 ### 3.5 `scriptwriting-script-formatting-submission-manager`
 * **Purpose:** Validates Fountain syntax and exports/dispatches industry-standard Final Draft (FDX) or PDF submission packages.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Script finalized
 * **Inputs Schema:**
   ```json

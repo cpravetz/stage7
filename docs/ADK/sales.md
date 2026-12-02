@@ -26,7 +26,6 @@ The Sales Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.1 `lead-deal-advisory`
 * **Purpose:** Evaluates deal risk and pipeline health using MEDDPICC scoring.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Daily deal audit
 * **Inputs Schema:**
   ```json
@@ -45,7 +44,6 @@ The Sales Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.2 `outreach-drafting`
 * **Purpose:** Generates personalized cold outreach, follow-up emails, and LinkedIn messaging tailored to prospect persona.
-* **Tier:** `aid`
 * **Trigger:** **User** — Outreach request
 * **Inputs Schema:**
   ```json
@@ -64,7 +62,6 @@ The Sales Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.3 `sales-account-brief-generator`
 * **Purpose:** Compiles full company research dossiers and stakeholder maps prior to sales discovery calls.
-* **Tier:** `aid`
 * **Trigger:** **User** — Dossier request
 * **Inputs Schema:**
   ```json
@@ -83,7 +80,6 @@ The Sales Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.4 `pipeline-ops`
 * **Purpose:** Executes CRM updates, stage movements, close date modifications, and forecasting notes.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Stage update triggered
 * **Inputs Schema:**
   ```json
@@ -106,7 +102,6 @@ The Sales Assistant loads static domain knowledge from its `knowledge/` director
 ## 4. Assistant Scoped Tools (`isSkill: false`)
 
 1. **`sales_crm_sync`**:
-   * **Tier:** `represent`
    * **Inputs:** `dealData` (object), `action` (string)
    * **Config / Secrets:** `crmApiKey` (secret)
    * **Purpose:** Connects directly to Salesforce / HubSpot REST APIs to perform read/write sync operations on deals and contacts.

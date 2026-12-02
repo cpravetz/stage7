@@ -26,7 +26,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.1 `career-job-market-positioning-evaluator`
 * **Purpose:** Evaluates executive/professional positioning against target industry sectors and market demand.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly market audit
 * **Inputs Schema:**
   ```json
@@ -45,7 +44,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.2 `career-job-discovery-fit-ranking`
 * **Purpose:** Sweeps job boards to discover, score, and rank open positions matching candidate criteria.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Daily sweep
 * **Inputs Schema:**
   ```json
@@ -74,7 +72,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.3 `career-resume-template-manager`
 * **Purpose:** Manages resume versions and renders ATS-compliant document templates.
-* **Tier:** `aid`
 * **Trigger:** **User** — Template request
 * **Inputs Schema:**
   ```json
@@ -94,7 +91,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.4 `career-interview-compensation-battlecard-creator`
 * **Purpose:** Prepares custom interview strategy briefings, executive negotiation tactics, and compensation battlecards.
-* **Tier:** `aid`
 * **Trigger:** **Event** — Interview scheduled
 * **Inputs Schema:**
   ```json
@@ -114,7 +110,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.5 `career-interview-practice-mock-interviewer`
 * **Purpose:** Conducts interactive mock interviews with real-time feedback and answer scoring.
-* **Tier:** `aid`
 * **Trigger:** **User** — Practice session requested
 * **Inputs Schema:**
   ```json
@@ -134,7 +129,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.6 `career-governed-application-outreach-manager`
 * **Purpose:** Coordinates governed job applications and outreach communications with approval gates.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Outreach initiated
 * **Inputs Schema:**
   ```json
@@ -153,7 +147,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.7 `career-application-execution-orchestrator`
 * **Purpose:** Automates portal applications across multiple target listings.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **User** — Multi-apply submitted
 * **Inputs Schema:**
   ```json
@@ -172,7 +165,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.8 `career-portal-recruiter-workflow`
 * **Purpose:** Responds to recruiter outreach and manages portal messages.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Recruiter message received
 * **Inputs Schema:**
   ```json
@@ -192,7 +184,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.9 `career-pipeline-outcome-tracker`
 * **Purpose:** Tracks job application progress, interview feedback, and offer outcomes.
-* **Tier:** `aid`
 * **Trigger:** **Event** — Application status changed
 * **Inputs Schema:**
   ```json
@@ -213,7 +204,6 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.10 `career-upskill-role-targeted-learning-planner`
 * **Purpose:** Identifies skill gaps and builds role-targeted learning plans.
-* **Tier:** `advise`
 * **Trigger:** **Event** — Skill gap identified
 * **Inputs Schema:**
   ```json
@@ -235,16 +225,13 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 ## 4. Assistant Scoped Tools (`isSkill: false`)
 
 1. **`career_profile_intake`**:
-   * **Tier:** `advise`
    * **Inputs:** `rawResumeText` (string)
    * **Purpose:** Parses unstructured text into a canonical candidate JSON schema.
 2. **`career_job_discovery`**:
-   * **Tier:** `advise`
    * **Inputs:** `searchQuery` (string)
    * **Config / Secrets:** `jobBoardApiKey` (secret)
    * **Purpose:** Queries external job search engines and returns raw listing payloads.
 3. **`career_apply_execute`**:
-   * **Tier:** `represent`
    * **Inputs:** `payload` (object), `credentials` (object)
    * **Config / Secrets:** `portalEndpoint` (secret)
    * **Purpose:** Performs HTTP form post / API submission to candidate ATS portals.

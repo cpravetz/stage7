@@ -27,7 +27,6 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-tactical-roster-evaluator`
 * **Purpose:** Evaluates player performance metrics and opponent tactical matchups prior to matches.
-* **Tier:** `advise`
 * **Trigger:** **Event** — Pre-match window
 * **Inputs Schema:**
   ```json
@@ -46,7 +45,6 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-battlecard-creator`
 * **Purpose:** Prepares comprehensive scouting reports and battlecards detailing opponent weaknesses.
-* **Tier:** `aid`
 * **Trigger:** **Event** — Pre-match window
 * **Inputs Schema:**
   ```json
@@ -65,7 +63,6 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-scouting-alert-dispatcher`
 * **Purpose:** Dispatches scouting and player health alert dispatches to coaching staff.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Player health or tactical change
 * **Inputs Schema:**
   ```json
@@ -88,7 +85,6 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-matchup-odds-explainer`
 * **Purpose:** Explains market odds movements, line shifts, and implied probability variances.
-* **Tier:** `advise`
 * **Trigger:** **Event** — Line movement detected
 * **Inputs Schema:**
   ```json
@@ -107,7 +103,6 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-bankroll-co-pilot`
 * **Purpose:** Calculates optimal bet sizing based on fractional Kelly Criterion and current bankroll rules.
-* **Tier:** `aid`
 * **Trigger:** **Schedule** — Daily check
 * **Inputs Schema:**
   ```json
@@ -126,7 +121,6 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-line-alert-dispatcher`
 * **Purpose:** Dispatches push notifications when line movements cross favorable target thresholds.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Threshold line shift
 * **Inputs Schema:**
   ```json
@@ -145,7 +139,6 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-predictor-ad-hoc`
 * **Purpose:** Runs real-time game simulations and win probability modeling upon user request.
-* **Tier:** `advise`
 * **Trigger:** **User** — Match modeling requested
 * **Inputs Schema:**
   ```json
@@ -165,7 +158,6 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-ingame-predictive-modeling-scheduled`
 * **Purpose:** Periodically updates win probabilities across active live sports matches.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — 5-minute interval
 * **Inputs Schema:**
   ```json

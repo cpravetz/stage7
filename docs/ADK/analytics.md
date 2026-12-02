@@ -25,7 +25,6 @@ The Analytics Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.1 `analytics-adhoc-query-evaluator`
 * **Purpose:** Translates natural language business questions into grounded, optimized read-only SQL queries, executes them against configured data warehouses, and formats data into visual chart specifications.
-* **Tier:** `advise`
 * **Trigger:** **User** — Ad-hoc question asked
 * **Inputs Schema:**
   ```json
@@ -56,7 +55,6 @@ The Analytics Assistant loads static domain knowledge from its `knowledge/` dire
 
 ### 3.2 `analytics-scheduled-trend-monitor`
 * **Purpose:** Periodically executes scheduled metric SQL queries to monitor dataset trends, compute period-over-period delta variance, and alert on statistically significant metric anomalies.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Periodic trend check
 * **Inputs Schema:**
   ```json

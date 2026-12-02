@@ -25,7 +25,6 @@ The Content Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.1 `content-strategy-seo-evaluator`
 * **Purpose:** Conducts content gap analysis and evaluates search performance telemetry against competitors.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly SEO audit
 * **Inputs Schema:**
   ```json
@@ -44,7 +43,6 @@ The Content Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.2 `editorial-calendar-article-copilot`
 * **Purpose:** Drafts long-form articles, structures content outlines, and schedules items into editorial calendars.
-* **Tier:** `aid`
 * **Trigger:** **Event** — Keyword gap identified
 * **Inputs Schema:**
   ```json
@@ -62,7 +60,6 @@ The Content Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.3 `governed-publishing-cms-dispatcher`
 * **Purpose:** Publishes approved content directly to target CMS platforms (WordPress, Ghost, Webflow) with appropriate metadata and tags.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Draft approved
 * **Inputs Schema:**
   ```json

@@ -26,7 +26,6 @@ The Songwriter Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.1 `songwriter_genre_trend_evaluator`
 * **Purpose:** Monitors external music industry trends, chord frequency statistics, and production styles across genres.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Weekly trend scan
 * **Inputs Schema:**
   ```json
@@ -54,7 +53,6 @@ The Songwriter Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.2 `songwriting_lead_sheet_demo_dispatcher`
 * **Purpose:** Generates formatted lead sheets, chord charts, and MusicXML / PDF score sheets for song compositions.
-* **Tier:** `aid`
 * **Trigger:** **User** — Chart request
 * **Inputs Schema:**
   ```json
@@ -74,7 +72,6 @@ The Songwriter Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.3 `songwriting_musical_lyric_cocreation`
 * **Purpose:** Co-creates lyric stanzas, melodic rhythms, and harmonic progressions based on theme and song structure.
-* **Tier:** `aid`
 * **Trigger:** **User** — Co-creation request
 * **Inputs Schema:**
   ```json
@@ -94,7 +91,6 @@ The Songwriter Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.4 `songwriting_lyric_prosody_evaluator`
 * **Purpose:** Evaluates syllable stress patterns, meter rhythm alignment, and rhyme scheme consistency in lyrics.
-* **Tier:** `advise`
 * **Trigger:** **User** — Prosody review
 * **Inputs Schema:**
   ```json

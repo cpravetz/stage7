@@ -25,7 +25,6 @@ The Product Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.1 `create-roadmap`
 * **Purpose:** Evaluates product initiatives and constructs RICE/WSJF prioritized product roadmaps.
-* **Tier:** `advise`
 * **Trigger:** **User** — Roadmap request
 * **Inputs Schema:**
   ```json
@@ -44,7 +43,6 @@ The Product Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.2 `write-prd`
 * **Purpose:** Drafts complete Product Requirement Documents (PRDs) with acceptance criteria and technical constraints.
-* **Tier:** `aid`
 * **Trigger:** **User** — PRD request
 * **Inputs Schema:**
   ```json
@@ -63,7 +61,6 @@ The Product Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.3 `product-data-analysis-user`
 * **Purpose:** Queries Mixpanel and Amplitude product analytics to answer feature adoption and user retention questions.
-* **Tier:** `advise`
 * **Trigger:** **User** — Metric query
 * **Inputs Schema:**
   ```json
@@ -91,7 +88,6 @@ The Product Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.4 `product-insights-scheduled`
 * **Purpose:** Periodically monitors product telemetry for funnel drop-offs, churn spikes, or usage anomalies.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Hourly sweep
 * **Inputs Schema:**
   ```json
@@ -117,7 +113,6 @@ The Product Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.5 `product-delivery-sync-orchestrator`
 * **Purpose:** Coordinates multi-system delivery syncs across Jira, Confluence, Slack, and Google Calendar.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Event** — Feature status updated
 * **Inputs Schema:**
   ```json
@@ -139,26 +134,21 @@ The Product Assistant loads static domain knowledge from its `knowledge/` direct
 ## 4. Assistant Scoped Tools (`isSkill: false`)
 
 1. **`product-jira`**:
-   * **Tier:** `represent`
    * **Inputs:** `issueKey` (string), `status` (string)
    * **Config / Secrets:** `jiraToken` (secret)
    * **Purpose:** Updates Atlassian Jira issue status, assignees, and sprint targets.
 2. **`product-confluence`**:
-   * **Tier:** `represent`
    * **Inputs:** `pageId` (string), `body` (string)
    * **Config / Secrets:** `confluenceToken` (secret)
    * **Purpose:** Updates Atlassian Confluence PRD pages and documentation spaces.
 3. **`product-slack`**:
-   * **Tier:** `represent`
    * **Inputs:** `channel` (string), `message` (string)
    * **Config / Secrets:** `slackBotToken` (secret)
    * **Purpose:** Posts release updates and delivery alerts to Slack channels.
 4. **`product-calendar`**:
-   * **Tier:** `represent`
    * **Inputs:** `eventId` (string), `details` (object)
    * **Purpose:** Schedules release windows and sprint review meetings.
 5. **`product-markdown-parsing`**:
-   * **Tier:** `aid`
    * **Inputs:** `markdown` (string)
    * **Purpose:** Converts Markdown documentation into Jira ADF (Atlassian Document Format) or HTML.
 

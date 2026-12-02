@@ -25,7 +25,6 @@ The Finance Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.1 `finance-modeling-analysis`
 * **Purpose:** Constructs dynamic three-statement financial models and scenario forecasts.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Monthly refresh
 * **Inputs Schema:**
   ```json
@@ -44,7 +43,6 @@ The Finance Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.2 `risk-regulatory-advisory`
 * **Purpose:** Evaluates accounting risks, compliance disclosures, and regulatory GAAP/IFRS updates.
-* **Tier:** `advise`
 * **Trigger:** **Schedule** — Monthly audit
 * **Inputs Schema:**
   ```json
@@ -63,7 +61,6 @@ The Finance Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.3 `budget-tracking`
 * **Purpose:** Monitors actual spend against department budgets and generates variance alerts.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Schedule** — Weekly BVA check
 * **Inputs Schema:**
   ```json
@@ -82,7 +79,6 @@ The Finance Assistant loads static domain knowledge from its `knowledge/` direct
 
 ### 3.4 `reporting-data-ops`
 * **Purpose:** Generates executive financial statements and dispatches periodic closing reports.
-* **Tier:** `represent` (Requires mandatory `confirmBeforeSend` gate)
 * **Trigger:** **Schedule** — Period close
 * **Inputs Schema:**
   ```json

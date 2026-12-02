@@ -13,7 +13,7 @@ This v9 specification updates all Assistant blueprints to align directly with th
 
 
 3. **Enum Elimination:** Routing enums (`operation`, `mode`, `action`) are removed from input and config schemas. Distinct operations are implemented as single-purpose lower-order tools behind one higher-order Skill, which selects among them from the user's request. Skills are not split to avoid an enum.
-4. **Risk-Driven Approval:** Every Skill declares exactly one tier (`advise`, `aid`, `represent`), and the tier alone drives approval. The runtime applies the mandatory `confirmBeforeSend` gate to every `represent` Skill regardless of trigger (user, schedule, or event). The gate is not declared per Skill or in the manifest and cannot be disabled. Lower-order tools carry no gate of their own: a `represent`-tier tool is reachable only through a gated `represent` higher-order Skill.
+4. **Risk-Driven Approval:** The runtime applies the mandatory `confirmBeforeSend` gate to Skills that act on the user's behalf against external systems, regardless of trigger (user, schedule, or event). The gate is not declared per Skill or in the manifest and cannot be disabled. Lower-order tools carry no gate of their own: a gated tool is reachable only through a gated higher-order Skill.
 
 
 5. **Exact Skill vs. Tool Classification:** User-facing canonical entries (`isSkill: true`) are separated from internal deterministic execution steps (`isSkill: false`).
@@ -83,67 +83,21 @@ src/assistants/career/
 * **Pipeline Tracking & Upskilling Cluster:** `career-pipeline-outcome-tracker`, `career-upskill-role-targeted-learning-planner`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `career-job-market-positioning-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly market audit
-
- | `resume`, `market` | empty | `career_job_discovery`, `career_rank`<br> | positioning recommendations & salary targets
-
- |
-| `career-job-discovery-fit-ranking` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — daily sweep
-
- | `jobTitles` (array), `locations` (array), `minSalary` | `premiumJobBoards` (array), `freeJobBoards` (array)
-
- | `career_job_discovery`<br> | ranked job opportunities
-
- |
-| `career-resume-template-manager` | Skill (`isSkill: true`) | `aid`<br> | **User** — template request
-
- | `templateId`, `content`, `tags` (array) | empty | local store | rendered template metadata
-
- |
-| `career-interview-compensation-battlecard-creator` | Skill (`isSkill: true`) | `aid`<br> | **Event** — interview scheduled
-
- | `company`, `role`, `context` | empty | `career_interview_prep`<br> | interview briefing & negotiation script
-
- |
-| `career-interview-practice-mock-interviewer` | Skill (`isSkill: true`) | `aid`<br> | **User** — practice requested
-
- | `role`, `company`, `battlecard` | empty | `career_interview_prep`<br> | interview transcript & coaching notes
-
- |
-| `career-governed-application-outreach-manager` | Skill (`isSkill: true`) | `represent`<br> | **User** — outreach initiated
-
- | `applicationData`, `outreachData` | empty | `career_apply_execute`<br> | submission confirmations & audit log
-
- |
-| `career-application-execution-orchestrator` | Skill (`isSkill: true`) | `represent`<br> | **User** — multi-apply submitted
-
- | `targetRoles` (array), `listings` (array) | empty | `career_apply_execute`<br> | portal application submissions
-
- |
-| `career-portal-recruiter-workflow` | Skill (`isSkill: true`) | `represent`<br> | **Event** — recruiter message received
-
- | `targetCompany`, `targetPerson`, `relationshipStage` | empty | `career_networking_outreach`<br> | recruiter response dispatches
-
- |
-| `career-pipeline-outcome-tracker` | Skill (`isSkill: true`) | `aid`<br> | **Event** — application status changed
-
- | `targetRole`, `company`, `status`, `offerDetails` | empty | `career_outcome`<br> | pipeline metrics & outcome logs
-
- |
-| `career-upskill-role-targeted-learning-planner` | Skill (`isSkill: true`) | `advise`<br> | **Event** — skill gap identified
-
- | `gaps` (array), `targetRole` | empty | internal learning KB | targeted upskilling roadmap
-
- |
-| `career_profile_intake` | Tool (`isSkill: false`) | `advise`<br> | **Internal Call** | `rawResumeText` | empty | internal parser | structured `resume.json` payload |
-| `career_job_discovery` | Tool (`isSkill: false`) | `advise`<br> | **Internal Call** | `searchQuery` | `jobBoardApiKey` (secret) | job board APIs
-
- | raw job posting objects |
-| `career_apply_execute` | Tool (`isSkill: false`) | `represent`<br> | **Internal Call** | `payload`, `credentials` | `portalEndpoint` (secret) | ATS APIs
-
- | raw HTTP submission response |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `career-job-market-positioning-evaluator` | Skill (`isSkill: true`) | **Schedule** — weekly market audit | `resume`, `market` | empty | `career_job_discovery`, `career_rank`<br> | positioning recommendations & salary targets |
+| `career-job-discovery-fit-ranking` | Skill (`isSkill: true`) | **Schedule** — daily sweep | `jobTitles` (array), `locations` (array), `minSalary` | `premiumJobBoards` (array), `freeJobBoards` (array) | `career_job_discovery`<br> | ranked job opportunities |
+| `career-resume-template-manager` | Skill (`isSkill: true`) | **User** — template request | `templateId`, `content`, `tags` (array) | empty | local store | rendered template metadata |
+| `career-interview-compensation-battlecard-creator` | Skill (`isSkill: true`) | **Event** — interview scheduled | `company`, `role`, `context` | empty | `career_interview_prep`<br> | interview briefing & negotiation script |
+| `career-interview-practice-mock-interviewer` | Skill (`isSkill: true`) | **User** — practice requested | `role`, `company`, `battlecard` | empty | `career_interview_prep`<br> | interview transcript & coaching notes |
+| `career-governed-application-outreach-manager` | Skill (`isSkill: true`) | **User** — outreach initiated | `applicationData`, `outreachData` | empty | `career_apply_execute`<br> | submission confirmations & audit log |
+| `career-application-execution-orchestrator` | Skill (`isSkill: true`) | **User** — multi-apply submitted | `targetRoles` (array), `listings` (array) | empty | `career_apply_execute`<br> | portal application submissions |
+| `career-portal-recruiter-workflow` | Skill (`isSkill: true`) | **Event** — recruiter message received | `targetCompany`, `targetPerson`, `relationshipStage` | empty | `career_networking_outreach`<br> | recruiter response dispatches |
+| `career-pipeline-outcome-tracker` | Skill (`isSkill: true`) | **Event** — application status changed | `targetRole`, `company`, `status`, `offerDetails` | empty | `career_outcome`<br> | pipeline metrics & outcome logs |
+| `career-upskill-role-targeted-learning-planner` | Skill (`isSkill: true`) | **Event** — skill gap identified | `gaps` (array), `targetRole` | empty | internal learning KB | targeted upskilling roadmap |
+| `career_profile_intake` | Tool (`isSkill: false`) | **Internal Call** | `rawResumeText` | empty | internal parser | structured `resume.json` payload |
+| `career_job_discovery` | Tool (`isSkill: false`) | **Internal Call** | `searchQuery` | `jobBoardApiKey` (secret) | job board APIs | raw job posting objects |
+| `career_apply_execute` | Tool (`isSkill: false`) | **Internal Call** | `payload`, `credentials` | `portalEndpoint` (secret) | ATS APIs | raw HTTP submission response |
 
 ---
 
@@ -201,30 +155,14 @@ src/assistants/executive/
 * **Speech & Communication Cluster:** `executive-speech-communication-copilot`
 * **Strategic Focus Cluster:** `executive-strategic-time-proxy`
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `executive-leadership-advisory` | Skill (`isSkill: true`) | `advise`<br> | **User** — leadership guidance requested
-
- | `strategicContext`, `stakeholderData` | empty | internal reasoning | C-suite guidance & resolution options
-
- |
-| `executive-dev-career` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — monthly review
-
- | `developmentGoals` (array), `careerStage` | empty | internal reasoning | skill-gap analysis & executive roadmap
-
- |
-| `executive-feedback` | Skill (`isSkill: true`) | `advise`<br> | **Event** — 360 feedback ingested
-
- | `feedbackData` (array), `stakeholderList` (array) | empty | internal reasoning | 360 feedback synthesis & action themes
-
- |
-| `executive-risk-scenario` | Skill (`isSkill: true`) | `advise`<br> | **User** — scenario modeling requested
-
- | `scenarioParams`, `riskTolerance` | empty | internal reasoning | multi-scenario decision risk matrix
-
- |
-| `executive-speech-communication-copilot` | Skill (`isSkill: true`) | `aid`<br> | **User** — executive speech draft requested | `audience`, `coreMessage`, `keynoteTheme` | empty | internal reasoning | executive speech script & pitch framework |
-| `executive-strategic-time-proxy` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly calendar audit | `calendarExport`, `priorityMatrix` | empty | internal reasoning | strategic focus score & time reallocation recs |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `executive-leadership-advisory` | Skill (`isSkill: true`) | **User** — leadership guidance requested | `strategicContext`, `stakeholderData` | empty | internal reasoning | C-suite guidance & resolution options |
+| `executive-dev-career` | Skill (`isSkill: true`) | **Schedule** — monthly review | `developmentGoals` (array), `careerStage` | empty | internal reasoning | skill-gap analysis & executive roadmap |
+| `executive-feedback` | Skill (`isSkill: true`) | **Event** — 360 feedback ingested | `feedbackData` (array), `stakeholderList` (array) | empty | internal reasoning | 360 feedback synthesis & action themes |
+| `executive-risk-scenario` | Skill (`isSkill: true`) | **User** — scenario modeling requested | `scenarioParams`, `riskTolerance` | empty | internal reasoning | multi-scenario decision risk matrix |
+| `executive-speech-communication-copilot` | Skill (`isSkill: true`) | **User** — executive speech draft requested | `audience`, `coreMessage`, `keynoteTheme` | empty | internal reasoning | executive speech script & pitch framework |
+| `executive-strategic-time-proxy` | Skill (`isSkill: true`) | **Schedule** — weekly calendar audit | `calendarExport`, `priorityMatrix` | empty | internal reasoning | strategic focus score & time reallocation recs |
 
 ---
 
@@ -278,27 +216,13 @@ src/assistants/sales/
 * **Pipeline Ops Cluster:** `pipeline-ops`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `lead-deal-advisory` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — daily deal audit
-
- | `prospectData`, `criteria` | empty | `sales_crm_sync` | deal health score & stuck deal warnings
-
- |
-| `outreach-drafting` | Skill (`isSkill: true`) | `aid`<br> | **User** — outreach request
-
- | `prospectInfo`, `messageType` | empty | internal sales KB | personalized email/LinkedIn outreach draft
-
- |
-| `sales-account-brief-generator` | Skill (`isSkill: true`) | `aid`<br> | **User** — dossier request | `companyDomain`, `targetPersonas` (array) | empty | internal sales KB | full account brief & MEDDPICC dossier |
-| `pipeline-ops` | Skill (`isSkill: true`) | `represent`<br> | **Event** — stage update triggered
-
- | `dealId`, `targetStage`, `notes` | empty | `sales_crm_sync` | updated CRM deal record & forecast adjustment
-
- |
-| `sales_crm_sync` | Tool (`isSkill: false`) | `represent`<br> | **Internal Call** | `dealData`, `action` | `crmApiKey` (secret) | Salesforce/HubSpot API
-
- | raw CRM state payload |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `lead-deal-advisory` | Skill (`isSkill: true`) | **Schedule** — daily deal audit | `prospectData`, `criteria` | empty | `sales_crm_sync` | deal health score & stuck deal warnings |
+| `outreach-drafting` | Skill (`isSkill: true`) | **User** — outreach request | `prospectInfo`, `messageType` | empty | internal sales KB | personalized email/LinkedIn outreach draft |
+| `sales-account-brief-generator` | Skill (`isSkill: true`) | **User** — dossier request | `companyDomain`, `targetPersonas` (array) | empty | internal sales KB | full account brief & MEDDPICC dossier |
+| `pipeline-ops` | Skill (`isSkill: true`) | **Event** — stage update triggered | `dealId`, `targetStage`, `notes` | empty | `sales_crm_sync` | updated CRM deal record & forecast adjustment |
+| `sales_crm_sync` | Tool (`isSkill: false`) | **Internal Call** | `dealData`, `action` | `crmApiKey` (secret) | Salesforce/HubSpot API | raw CRM state payload |
 
 ---
 
@@ -351,23 +275,13 @@ src/assistants/event/
 * **Day-of Operations Cluster:** `event-checkin-guest`, `event-update-seating`, `event-log-incident`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `event-planning-budgeting` | Skill (`isSkill: true`) | `advise`<br> | **User** — plan initiated
-
- | `venueSpecs`, `budgetData`, `guestCount` | empty | internal event rules | event budget breakdown & venue evaluation
-
- |
-| `event-vendor-contract-management` | Skill (`isSkill: true`) | `represent`<br> | **Event** — vendor milestone reached
-
- | `vendorData`, `contractTerms` | empty | vendor portal APIs | vendor quotes, contracts & dispatched comms
-
- |
-| `event-checkin-guest` | Skill (`isSkill: true`) | `represent`<br> | **Event** — QR scan / guest arrival | `guestId`, `ticketType` | empty | ticketing API
-
- | guest check-in confirmation & badge print command |
-| `event-update-seating` | Skill (`isSkill: true`) | `represent`<br> | **User** — seating change requested | `guestId`, `targetTable` | empty | floorplan API | updated seating chart & table assignment |
-| `event-log-incident` | Skill (`isSkill: true`) | `represent`<br> | **User** — incident reported | `incidentDetails`, `severity`, `location` | empty | ops log API | recorded day-of ops incident entry |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `event-planning-budgeting` | Skill (`isSkill: true`) | **User** — plan initiated | `venueSpecs`, `budgetData`, `guestCount` | empty | internal event rules | event budget breakdown & venue evaluation |
+| `event-vendor-contract-management` | Skill (`isSkill: true`) | **Event** — vendor milestone reached | `vendorData`, `contractTerms` | empty | vendor portal APIs | vendor quotes, contracts & dispatched comms |
+| `event-checkin-guest` | Skill (`isSkill: true`) | **Event** — QR scan / guest arrival | `guestId`, `ticketType` | empty | ticketing API | guest check-in confirmation & badge print command |
+| `event-update-seating` | Skill (`isSkill: true`) | **User** — seating change requested | `guestId`, `targetTable` | empty | floorplan API | updated seating chart & table assignment |
+| `event-log-incident` | Skill (`isSkill: true`) | **User** — incident reported | `incidentDetails`, `severity`, `location` | empty | ops log API | recorded day-of ops incident entry |
 
 ---
 
@@ -425,36 +339,14 @@ src/assistants/restaurant/
 * **Financial Forecast Cluster:** `restaurant-financial-forecast-evaluator`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `restaurant-menu-engineering-cost-strategist` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly menu review
-
- | `menuId`, `items` (array) | empty | internal cost engine | menu profitability matrix & pricing recs
-
- |
-| `restaurant-shift-prep-list-copilot` | Skill (`isSkill: true`) | `aid`<br> | **Schedule** — daily prep run
-
- | `dateRange`, `station`, `forecastData` | empty | POS sales data | station prep checklists & shift assignments
-
- |
-| `restaurant-manage-reservation` | Skill (`isSkill: true`) | `represent`<br> | **Event** — booking request received
-
- | `partySize`, `guestName`, `time` | empty | reservation API
-
- | confirmed reservation record
-
- |
-| `restaurant-update-guest-profile` | Skill (`isSkill: true`) | `aid`<br> | **User** — profile edit requested | `guestId`, `dietaryPreferences`, `vipStatus` | empty | guest CRM | updated guest profile card |
-| `restaurant-supply-chain-inventory-reorder-manager` | Skill (`isSkill: true`) | `represent`<br> | **Event** — low inventory threshold
-
- | `item`, `quantity`, `supplier` | empty | inventory API | purchase order draft & vendor dispatch
-
- |
-| `restaurant-financial-forecast-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — monthly financial run
-
- | `dateRange`, `department` | empty | financial models | P&L performance analysis & forecasts
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `restaurant-menu-engineering-cost-strategist` | Skill (`isSkill: true`) | **Schedule** — weekly menu review | `menuId`, `items` (array) | empty | internal cost engine | menu profitability matrix & pricing recs |
+| `restaurant-shift-prep-list-copilot` | Skill (`isSkill: true`) | **Schedule** — daily prep run | `dateRange`, `station`, `forecastData` | empty | POS sales data | station prep checklists & shift assignments |
+| `restaurant-manage-reservation` | Skill (`isSkill: true`) | **Event** — booking request received | `partySize`, `guestName`, `time` | empty | reservation API | confirmed reservation record |
+| `restaurant-update-guest-profile` | Skill (`isSkill: true`) | **User** — profile edit requested | `guestId`, `dietaryPreferences`, `vipStatus` | empty | guest CRM | updated guest profile card |
+| `restaurant-supply-chain-inventory-reorder-manager` | Skill (`isSkill: true`) | **Event** — low inventory threshold | `item`, `quantity`, `supplier` | empty | inventory API | purchase order draft & vendor dispatch |
+| `restaurant-financial-forecast-evaluator` | Skill (`isSkill: true`) | **Schedule** — monthly financial run | `dateRange`, `department` | empty | financial models | P&L performance analysis & forecasts |
 
 ---
 
@@ -499,27 +391,11 @@ src/assistants/content/
 * **Content Production Cluster:** `content-strategy-seo-evaluator` → `editorial-calendar-article-copilot` → `governed-publishing-cms-dispatcher`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `content-strategy-seo-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly SEO audit
-
- | `contentItems` (array), `metrics` | empty | SEO telemetry | content strategy recommendations & keyword gap list
-
- |
-| `editorial-calendar-article-copilot` | Skill (`isSkill: true`) | `aid`<br> | **Event** — keyword gap identified
-
- | `topics` (array) | empty | internal style guide | article draft & editorial calendar entry
-
- |
-| `governed-publishing-cms-dispatcher` | Skill (`isSkill: true`) | `represent`<br> | **Event** — draft approved
-
- | `channel`, `contentId`, `title` | `endpointUrl` (secret), `token` (secret)
-
- | CMS API (WordPress/Ghost)
-
- | published post payload & live URL dispatch
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `content-strategy-seo-evaluator` | Skill (`isSkill: true`) | **Schedule** — weekly SEO audit | `contentItems` (array), `metrics` | empty | SEO telemetry | content strategy recommendations & keyword gap list |
+| `editorial-calendar-article-copilot` | Skill (`isSkill: true`) | **Event** — keyword gap identified | `topics` (array) | empty | internal style guide | article draft & editorial calendar entry |
+| `governed-publishing-cms-dispatcher` | Skill (`isSkill: true`) | **Event** — draft approved | `channel`, `contentId`, `title` | `endpointUrl` (secret), `token` (secret) | CMS API (WordPress/Ghost) | published post payload & live URL dispatch |
 
 ---
 
@@ -571,30 +447,12 @@ src/assistants/songwriter/
 * **Prosody Evaluation Cluster:** `songwriting_lyric_prosody_evaluator`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `songwriter_genre_trend_evaluator` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly trend scan
-
- | `genre`, `market` | `endpointUrl` (secret), `apiKey` (secret)
-
- | external music intel | genre trend report & production Insights
-
- |
-| `songwriting_lead_sheet_demo_dispatcher` | Skill (`isSkill: true`) | `aid`<br> | **User** — chart request
-
- | `format`, `genre`, `mood` | empty | rendering engine | formatted PDF lead sheet & chord chart
-
- |
-| `songwriting_musical_lyric_cocreation` | Skill (`isSkill: true`) | `aid`<br> | **User** — co-creation request
-
- | `theme`, `structure`, `topic` | empty | music theory KB | lyric stanzas, chord progressions & beat sheet
-
- |
-| `songwriting_lyric_prosody_evaluator` | Skill (`isSkill: true`) | `advise`<br> | **User** — prosody review
-
- | `lyrics`, `meter`, `rhyme` | empty | prosody rules | stress/meter analysis & structural edits
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `songwriter_genre_trend_evaluator` | Skill (`isSkill: true`) | **Schedule** — weekly trend scan | `genre`, `market` | `endpointUrl` (secret), `apiKey` (secret) | external music intel | genre trend report & production Insights |
+| `songwriting_lead_sheet_demo_dispatcher` | Skill (`isSkill: true`) | **User** — chart request | `format`, `genre`, `mood` | empty | rendering engine | formatted PDF lead sheet & chord chart |
+| `songwriting_musical_lyric_cocreation` | Skill (`isSkill: true`) | **User** — co-creation request | `theme`, `structure`, `topic` | empty | music theory KB | lyric stanzas, chord progressions & beat sheet |
+| `songwriting_lyric_prosody_evaluator` | Skill (`isSkill: true`) | **User** — prosody review | `lyrics`, `meter`, `rhyme` | empty | prosody rules | stress/meter analysis & structural edits |
 
 ---
 
@@ -643,37 +501,13 @@ src/assistants/scriptwriter/
 * **Script Production Cluster:** `scriptwriting-genre-market-evaluator-user` / `scriptwriting-market-report-scheduled` → `scriptwriting-scene-beat-dialogue-copilot` → `scriptwriting-narrative-arc-pacing-evaluator` → `scriptwriting-script-formatting-submission-manager`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `scriptwriting-genre-market-evaluator-user` | Skill (`isSkill: true`) | `advise`<br> | **User** — market fit review
-
- | `genre`, `scriptText`, `targetFormat` | `endpointUrl` (secret), `apiKey` (secret)
-
- | film intel APIs | genre fit & market readiness score
-
- |
-| `scriptwriting-market-report-scheduled` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — monthly report
-
- | `runReason` | `genres` (req, array)
-
- | local project store | per-genre market demand tally report
-
- |
-| `scriptwriting-scene-beat-dialogue-copilot` | Skill (`isSkill: true`) | `aid`<br> | **User** — scene drafting
-
- | `sceneData`, `characters` (array) | empty | screenwriting KB | scene beat outline & dialogue draft
-
- |
-| `scriptwriting-narrative-arc-pacing-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **User** — pacing review
-
- | `scriptText`, `structure` | empty | narrative rules | act pacing scorecard & rewrite advice
-
- |
-| `scriptwriting-script-formatting-submission-manager` | Skill (`isSkill: true`) | `represent`<br> | **Event** — script finalized
-
- | `content`, `submissionTarget` | empty | formatting tools | formatted Fountain script & submission dispatch
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `scriptwriting-genre-market-evaluator-user` | Skill (`isSkill: true`) | **User** — market fit review | `genre`, `scriptText`, `targetFormat` | `endpointUrl` (secret), `apiKey` (secret) | film intel APIs | genre fit & market readiness score |
+| `scriptwriting-market-report-scheduled` | Skill (`isSkill: true`) | **Schedule** — monthly report | `runReason` | `genres` (req, array) | local project store | per-genre market demand tally report |
+| `scriptwriting-scene-beat-dialogue-copilot` | Skill (`isSkill: true`) | **User** — scene drafting | `sceneData`, `characters` (array) | empty | screenwriting KB | scene beat outline & dialogue draft |
+| `scriptwriting-narrative-arc-pacing-evaluator` | Skill (`isSkill: true`) | **User** — pacing review | `scriptText`, `structure` | empty | narrative rules | act pacing scorecard & rewrite advice |
+| `scriptwriting-script-formatting-submission-manager` | Skill (`isSkill: true`) | **Event** — script finalized | `content`, `submissionTarget` | empty | formatting tools | formatted Fountain script & submission dispatch |
 
 ---
 
@@ -729,62 +563,24 @@ src/assistants/sports/
 * **Performance Cluster:** `sports-tactical-roster-evaluator`, `sports-battlecard-creator`, `sports-scouting-alert-dispatcher`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `sports-tactical-roster-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **Event** — pre-match window
-
- | `playerMetrics`, `opponentData` | empty | sports telemetry
-
- | tactical lineup adjustments
-
- |
-| `sports-battlecard-creator` | Skill (`isSkill: true`) | `aid`<br> | **Event** — pre-match window
-
- | `opponentData`, `matchupInfo` | empty | scouting database | opponent scout report battlecard
-
- |
-| `sports-scouting-alert-dispatcher` | Skill (`isSkill: true`) | `represent`<br> | **Event** — player health change
-
- | `playerData`, `alertSpecs` | empty | internal messaging | tactical scouting alert dispatches
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sports-tactical-roster-evaluator` | Skill (`isSkill: true`) | **Event** — pre-match window | `playerMetrics`, `opponentData` | empty | sports telemetry | tactical lineup adjustments |
+| `sports-battlecard-creator` | Skill (`isSkill: true`) | **Event** — pre-match window | `opponentData`, `matchupInfo` | empty | scouting database | opponent scout report battlecard |
+| `sports-scouting-alert-dispatcher` | Skill (`isSkill: true`) | **Event** — player health change | `playerData`, `alertSpecs` | empty | internal messaging | tactical scouting alert dispatches |
 
 #### Wagering Group (Group B - Isolated)
 
 * **Wagering Cluster:** `sports-matchup-odds-explainer`, `sports-bankroll-co-pilot`, `sports-line-alert-dispatcher`, `sports-predictor-ad-hoc`, `sports-ingame-predictive-modeling-scheduled`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `sports-matchup-odds-explainer` | Skill (`isSkill: true`) | `advise`<br> | **Event** — line movement detected
-
- | `oddsData`, `marketData` | empty | odds feed APIs
-
- | market odds movement explanation
-
- |
-| `sports-bankroll-co-pilot` | Skill (`isSkill: true`) | `aid`<br> | **Schedule** — daily check
-
- | `bankrollRules`, `unitLimits` | empty | bankroll rules | Kelly criterion sizing analysis
-
- |
-| `sports-line-alert-dispatcher` | Skill (`isSkill: true`) | `represent`<br> | **Event** — threshold line shift
-
- | `lineData`, `bankrollState` | empty | push notifications | contextualized line shift alerts
-
- |
-| `sports-predictor-ad-hoc` | Skill (`isSkill: true`) | `advise`<br> | **User** — match modeling requested
-
- | `event`, `sport`, `gameStatus` | empty | simulation engine | live win probability estimate
-
- |
-| `sports-ingame-predictive-modeling-scheduled` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — 5 min interval
-
- | `runReason` | `matchIds` (req, array)
-
- | live games store | win probability movement delta report
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sports-matchup-odds-explainer` | Skill (`isSkill: true`) | **Event** — line movement detected | `oddsData`, `marketData` | empty | odds feed APIs | market odds movement explanation |
+| `sports-bankroll-co-pilot` | Skill (`isSkill: true`) | **Schedule** — daily check | `bankrollRules`, `unitLimits` | empty | bankroll rules | Kelly criterion sizing analysis |
+| `sports-line-alert-dispatcher` | Skill (`isSkill: true`) | **Event** — threshold line shift | `lineData`, `bankrollState` | empty | push notifications | contextualized line shift alerts |
+| `sports-predictor-ad-hoc` | Skill (`isSkill: true`) | **User** — match modeling requested | `event`, `sport`, `gameStatus` | empty | simulation engine | live win probability estimate |
+| `sports-ingame-predictive-modeling-scheduled` | Skill (`isSkill: true`) | **Schedule** — 5 min interval | `runReason` | `matchIds` (req, array) | live games store | win probability movement delta report |
 
 ---
 
@@ -836,28 +632,12 @@ src/assistants/finance/
 * **Reporting & Data Ops Cluster:** `reporting-data-ops`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `finance-modeling-analysis` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — monthly refresh
-
- | `modelType`, `scenarioParams` | empty | financial models | dynamic financial forecast model
-
- |
-| `risk-regulatory-advisory` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — monthly audit
-
- | `riskParams`, `regulatoryUpdates` | empty | regulatory rules | financial risk & compliance summary
-
- |
-| `budget-tracking` | Skill (`isSkill: true`) | `represent`<br> | **Schedule** — weekly BVA check
-
- | `budgetData`, `actuals` | empty | ERP ledger | variance alerts & BVA summary payload
-
- |
-| `reporting-data-ops` | Skill (`isSkill: true`) | `represent`<br> | **Schedule** — period close
-
- | `reportType`, `dataRange` | empty | accounting ERP | generated financial statements & report dispatches
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `finance-modeling-analysis` | Skill (`isSkill: true`) | **Schedule** — monthly refresh | `modelType`, `scenarioParams` | empty | financial models | dynamic financial forecast model |
+| `risk-regulatory-advisory` | Skill (`isSkill: true`) | **Schedule** — monthly audit | `riskParams`, `regulatoryUpdates` | empty | regulatory rules | financial risk & compliance summary |
+| `budget-tracking` | Skill (`isSkill: true`) | **Schedule** — weekly BVA check | `budgetData`, `actuals` | empty | ERP ledger | variance alerts & BVA summary payload |
+| `reporting-data-ops` | Skill (`isSkill: true`) | **Schedule** — period close | `reportType`, `dataRange` | empty | accounting ERP | generated financial statements & report dispatches |
 
 ---
 
@@ -905,30 +685,12 @@ src/assistants/wealth/
 * **Portfolio Management Cluster:** `portfolio-risk-advisory`, `bill-pay-rebalancing`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `investment-market-data` | Skill (`isSkill: true`) | `represent`<br> | **Schedule** — 15 min refresh
-
- | `securities` (array) | `endpointUrl` (secret)
-
- | brokerage feed | updated portfolio market pricing payload
-
- |
-| `portfolio-risk-advisory` | Skill (`isSkill: true`) | `advise`<br> | **Event** — market data updated
-
- | `portfolioData`, `riskTolerance` | empty | portfolio rules | asset allocation drift & rebalance advice
-
- |
-| `bill-pay-rebalancing` | Skill (`isSkill: true`) | `represent`<br> | **Schedule** — monthly cycle
-
- | `obligations` (array), `amounts` | empty | banking/brokerage API | executed payment & trade rebalance log
-
- |
-| `research-planning` | Skill (`isSkill: true`) | `aid`<br> | **User** — research requested
-
- | `portfolioData`, `targetAsset` | empty | market research feeds | investment thesis & asset research report
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `investment-market-data` | Skill (`isSkill: true`) | **Schedule** — 15 min refresh | `securities` (array) | `endpointUrl` (secret) | brokerage feed | updated portfolio market pricing payload |
+| `portfolio-risk-advisory` | Skill (`isSkill: true`) | **Event** — market data updated | `portfolioData`, `riskTolerance` | empty | portfolio rules | asset allocation drift & rebalance advice |
+| `bill-pay-rebalancing` | Skill (`isSkill: true`) | **Schedule** — monthly cycle | `obligations` (array), `amounts` | empty | banking/brokerage API | executed payment & trade rebalance log |
+| `research-planning` | Skill (`isSkill: true`) | **User** — research requested | `portfolioData`, `targetAsset` | empty | market research feeds | investment thesis & asset research report |
 
 ---
 
@@ -984,33 +746,13 @@ src/assistants/healthcare/
 * **Referral Coordination Cluster:** `care-resource-referral-coordinator`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `healthcare-clinical-practice-workflow-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly workflow scan
-
- | `practiceData`, `metrics` | empty | practice telemetry | clinic efficiency & throughput evaluation
-
- |
-| `healthcare-clinical-decision-support-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **User** — case analysis requested
-
- | `patientData`, `symptoms` (array) | empty | clinical KB | differential diagnosis briefing & guidelines
-
- |
-| `healthcare-patient-care-plan-educational-briefing-copilot` | Skill (`isSkill: true`) | `aid`<br> | **User** — care plan requested
-
- | `patientProfile`, `objectives` | empty | medical literature | patient education briefing & care plan draft
-
- |
-| `healthcare-appointment-patient-intake-dispatcher` | Skill (`isSkill: true`) | `represent`<br> | **Event** — intake submitted
-
- | `appointmentData`, `intakeForm` | empty | EHR API (Epic/Athena) | processed intake record & patient SMS reminder
-
- |
-| `care-resource-referral-coordinator` | Skill (`isSkill: true`) | `represent`<br> | **User** — referral requested
-
- | `resourceType`, `patientNeed` | empty | referral gateway | specialist referral booking & documentation
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `healthcare-clinical-practice-workflow-evaluator` | Skill (`isSkill: true`) | **Schedule** — weekly workflow scan | `practiceData`, `metrics` | empty | practice telemetry | clinic efficiency & throughput evaluation |
+| `healthcare-clinical-decision-support-evaluator` | Skill (`isSkill: true`) | **User** — case analysis requested | `patientData`, `symptoms` (array) | empty | clinical KB | differential diagnosis briefing & guidelines |
+| `healthcare-patient-care-plan-educational-briefing-copilot` | Skill (`isSkill: true`) | **User** — care plan requested | `patientProfile`, `objectives` | empty | medical literature | patient education briefing & care plan draft |
+| `healthcare-appointment-patient-intake-dispatcher` | Skill (`isSkill: true`) | **Event** — intake submitted | `appointmentData`, `intakeForm` | empty | EHR API (Epic/Athena) | processed intake record & patient SMS reminder |
+| `care-resource-referral-coordinator` | Skill (`isSkill: true`) | **User** — referral requested | `resourceType`, `patientNeed` | empty | referral gateway | specialist referral booking & documentation |
 
 ---
 
@@ -1066,44 +808,16 @@ src/assistants/hotel/
 * **Property Operations Cluster:** `hotel-reservations-manager`, `hotel-maintenance-dispatcher`, `hotel-room-status-manager`, `hotel-housekeeping-manager`, `hotel-inventory-manager`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `hotel-revenue-performance-advisory` | Skill (`isSkill: true`) | `advise`<br> | **User** — revenue review requested
-
- | `propertyId`, `adr`, `revpar`, `occupancy` | empty | yield engine | ADR rightsizing & pricing strategy recs
-
- |
-| `hotel-guest-experience` | Skill (`isSkill: true`) | `aid`<br> | **Event** — guest service message
-
- | `guestProfile`, `serviceRequests` | empty | concierge KB | personalized guest response & recommendation
-
- |
-| `hotel-reservations-manager` | Skill (`isSkill: true`) | `represent`<br> | **Event** — room booking request
-
- | `partySize`, `guestName`, `dates` | empty | PMS API (Opera) | confirmed PMS room reservation
-
- |
-| `hotel-guest-profile-manager` | Skill (`isSkill: true`) | `aid`<br> | **User** — loyalty update | `guestId`, `loyaltyTier`, `preferences` | empty | guest CRM | updated guest profile card |
-| `hotel-maintenance-dispatcher` | Skill (`isSkill: true`) | `represent`<br> | **User** — fault reported
-
- | `roomId`, `issue`, `priority` | empty | maintenance API | dispatched work order payload
-
- |
-| `hotel-room-status-manager` | Skill (`isSkill: true`) | `represent`<br> | **User** — status update
-
- | `roomId`, `status` | empty | PMS API | updated PMS occupancy status
-
- |
-| `hotel-housekeeping-manager` | Skill (`isSkill: true`) | `represent`<br> | **User** — housekeeping dispatch
-
- | `roomId`, `assignee` | empty | PMS API | housekeeping assignment payload
-
- |
-| `hotel-inventory-manager` | Skill (`isSkill: true`) | `represent`<br> | **User** — stock adjustment
-
- | `item`, `quantity` | empty | inventory API | amenity stock ledger update
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `hotel-revenue-performance-advisory` | Skill (`isSkill: true`) | **User** — revenue review requested | `propertyId`, `adr`, `revpar`, `occupancy` | empty | yield engine | ADR rightsizing & pricing strategy recs |
+| `hotel-guest-experience` | Skill (`isSkill: true`) | **Event** — guest service message | `guestProfile`, `serviceRequests` | empty | concierge KB | personalized guest response & recommendation |
+| `hotel-reservations-manager` | Skill (`isSkill: true`) | **Event** — room booking request | `partySize`, `guestName`, `dates` | empty | PMS API (Opera) | confirmed PMS room reservation |
+| `hotel-guest-profile-manager` | Skill (`isSkill: true`) | **User** — loyalty update | `guestId`, `loyaltyTier`, `preferences` | empty | guest CRM | updated guest profile card |
+| `hotel-maintenance-dispatcher` | Skill (`isSkill: true`) | **User** — fault reported | `roomId`, `issue`, `priority` | empty | maintenance API | dispatched work order payload |
+| `hotel-room-status-manager` | Skill (`isSkill: true`) | **User** — status update | `roomId`, `status` | empty | PMS API | updated PMS occupancy status |
+| `hotel-housekeeping-manager` | Skill (`isSkill: true`) | **User** — housekeeping dispatch | `roomId`, `assignee` | empty | PMS API | housekeeping assignment payload |
+| `hotel-inventory-manager` | Skill (`isSkill: true`) | **User** — stock adjustment | `item`, `quantity` | empty | inventory API | amenity stock ledger update |
 
 ---
 
@@ -1154,39 +868,13 @@ src/assistants/education/
 * **Resource Library Cluster:** `education-resource-library`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `education-learner-insight` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly scan
-
- | `learnerData` | `endpointUrl` (secret), `apiKey` (secret)
-
- | LMS API (Canvas/Moodle)
-
- | student competency profile & gap analysis
-
- |
-| `education-adaptive-personalization` | Skill (`isSkill: true`) | `advise`<br> | **User** — path request
-
- | `learnerId`, `courseContext` | empty | `education-learner-insight`<br> | personalized lesson study sequence
-
- |
-| `education-lesson-assessment-drafting-user` | Skill (`isSkill: true`) | `represent`<br> | **User** — assessment request
-
- | `subject`, `topic`, `gradeLevel` | empty | spaced repetition store | drafted quiz/assessment unit payload
-
- |
-| `education-lesson-assessment-drafting-scheduled` | Skill (`isSkill: true`) | `represent`<br> | **Schedule** — weekly audit
-
- | `runReason` | `courseId` (req)
-
- | local course store | automated assessment gap sweep payload
-
- |
-| `education-resource-library` | Skill (`isSkill: true`) | `aid`<br> | **User** — library search
-
- | `subject`, `level`, `accessibility` | empty | resource KB | curated educational materials list
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `education-learner-insight` | Skill (`isSkill: true`) | **Schedule** — weekly scan | `learnerData` | `endpointUrl` (secret), `apiKey` (secret) | LMS API (Canvas/Moodle) | student competency profile & gap analysis |
+| `education-adaptive-personalization` | Skill (`isSkill: true`) | **User** — path request | `learnerId`, `courseContext` | empty | `education-learner-insight`<br> | personalized lesson study sequence |
+| `education-lesson-assessment-drafting-user` | Skill (`isSkill: true`) | **User** — assessment request | `subject`, `topic`, `gradeLevel` | empty | spaced repetition store | drafted quiz/assessment unit payload |
+| `education-lesson-assessment-drafting-scheduled` | Skill (`isSkill: true`) | **Schedule** — weekly audit | `runReason` | `courseId` (req) | local course store | automated assessment gap sweep payload |
+| `education-resource-library` | Skill (`isSkill: true`) | **User** — library search | `subject`, `level`, `accessibility` | empty | resource KB | curated educational materials list |
 
 ---
 
@@ -1237,47 +925,15 @@ src/assistants/hr/
 * **Analytics & Compliance Cluster:** `hr-compliance-check`, `hr-hiring-analytics`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `hr-screen-resume` | Skill (`isSkill: true`) | `advise`<br> | **User** — resume submitted
-
- | `resumeText`, `jobRequirements` | empty | screening endpoint
-
- | candidate role fit score
-
- |
-| `hr-assess-candidate` | Skill (`isSkill: true`) | `represent`<br> | **User** — score candidate
-
- | `candidateName`, `assessmentData` | empty | ATS API | applicant evaluation scorecard payload
-
- |
-| `hr-draft-jd-interview-kit` | Skill (`isSkill: true`) | `aid`<br> | **User** — JD requested
-
- | `role`, `level`, `competencies` | empty | HR rubrics | draft JD & structured interview scorecard
-
- |
-| `hr-interview-scheduling-user` | Skill (`isSkill: true`) | `aid`<br> | **User** — manual booking
-
- | `candidateName`, `timeSlot` | empty | calendar API | interview calendar booking draft
-
- |
-| `hr-interview-scheduling-automated` | Skill (`isSkill: true`) | `aid`<br> | **Event** — screening passed
-
- | `candidatePayload` | `calendarId` (req)
-
- | calendar API | automated interview dispatch record
-
- |
-| `hr-compliance-check` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — monthly audit
-
- | `dateRange`, `filters` | empty | internal compliance rules | hiring diversity & EEOC audit report
-
- |
-| `hr-hiring-analytics` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly report
-
- | `dateRange` | empty | ATS telemetry | pipeline conversion & velocity report
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `hr-screen-resume` | Skill (`isSkill: true`) | **User** — resume submitted | `resumeText`, `jobRequirements` | empty | screening endpoint | candidate role fit score |
+| `hr-assess-candidate` | Skill (`isSkill: true`) | **User** — score candidate | `candidateName`, `assessmentData` | empty | ATS API | applicant evaluation scorecard payload |
+| `hr-draft-jd-interview-kit` | Skill (`isSkill: true`) | **User** — JD requested | `role`, `level`, `competencies` | empty | HR rubrics | draft JD & structured interview scorecard |
+| `hr-interview-scheduling-user` | Skill (`isSkill: true`) | **User** — manual booking | `candidateName`, `timeSlot` | empty | calendar API | interview calendar booking draft |
+| `hr-interview-scheduling-automated` | Skill (`isSkill: true`) | **Event** — screening passed | `candidatePayload` | `calendarId` (req) | calendar API | automated interview dispatch record |
+| `hr-compliance-check` | Skill (`isSkill: true`) | **Schedule** — monthly audit | `dateRange`, `filters` | empty | internal compliance rules | hiring diversity & EEOC audit report |
+| `hr-hiring-analytics` | Skill (`isSkill: true`) | **Schedule** — weekly report | `dateRange` | empty | ATS telemetry | pipeline conversion & velocity report |
 
 ---
 
@@ -1334,48 +990,16 @@ src/assistants/product/
 * **Delivery Sync Cluster:** `product-delivery-sync-orchestrator` → `product-jira` / `product-confluence` / `product-slack` / `product-calendar` / `product-markdown-parsing`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `create-roadmap` | Skill (`isSkill: true`) | `advise`<br> | **User** — roadmap request
-
- | `initiatives` (array), `strategyDocs` | empty | prioritization KB | RICE-prioritized product roadmap
-
- |
-| `write-prd` | Skill (`isSkill: true`) | `aid`<br> | **User** — PRD request
-
- | `requirements`, `userStories` (array) | empty | PRD template | complete PRD & user story specs
-
- |
-| `product-data-analysis-user` | Skill (`isSkill: true`) | `advise`<br> | **User** — metric query
-
- | `metric`, `dimensions` (array) | `baseUrl` (secret), `apiToken` (secret)
-
- | Mixpanel/Amplitude API
-
- | product telemetry analysis
-
- |
-| `product-insights-scheduled` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — hourly sweep
-
- | `runReason` | `metrics` (req, array)
-
- | Mixpanel/Amplitude API
-
- | product metric anomaly report
-
- |
-| `product-delivery-sync-orchestrator` | Skill (`isSkill: true`) | `represent`<br> | **Event** — feature status updated | `featureId`, `targetState` | empty | internal delivery tools | sync payload across Jira/Confluence/Slack
-
- |
-| `product-jira` | Tool (`isSkill: false`) | `represent`<br> | **Internal Call** | `issueKey`, `status` | `jiraToken` (secret) | Jira API
-
- | Jira status payload |
-| `product-confluence` | Tool (`isSkill: false`) | `represent`<br> | **Internal Call** | `pageId`, `body` | `confluenceToken` (secret) | Confluence API
-
- | Confluence page payload |
-| `product-slack` | Tool (`isSkill: false`) | `represent`<br> | **Internal Call** | `channel`, `message` | `slackBotToken` (secret) | Slack API
-
- | Slack message payload |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `create-roadmap` | Skill (`isSkill: true`) | **User** — roadmap request | `initiatives` (array), `strategyDocs` | empty | prioritization KB | RICE-prioritized product roadmap |
+| `write-prd` | Skill (`isSkill: true`) | **User** — PRD request | `requirements`, `userStories` (array) | empty | PRD template | complete PRD & user story specs |
+| `product-data-analysis-user` | Skill (`isSkill: true`) | **User** — metric query | `metric`, `dimensions` (array) | `baseUrl` (secret), `apiToken` (secret) | Mixpanel/Amplitude API | product telemetry analysis |
+| `product-insights-scheduled` | Skill (`isSkill: true`) | **Schedule** — hourly sweep | `runReason` | `metrics` (req, array) | Mixpanel/Amplitude API | product metric anomaly report |
+| `product-delivery-sync-orchestrator` | Skill (`isSkill: true`) | **Event** — feature status updated | `featureId`, `targetState` | empty | internal delivery tools | sync payload across Jira/Confluence/Slack |
+| `product-jira` | Tool (`isSkill: false`) | **Internal Call** | `issueKey`, `status` | `jiraToken` (secret) | Jira API | Jira status payload |
+| `product-confluence` | Tool (`isSkill: false`) | **Internal Call** | `pageId`, `body` | `confluenceToken` (secret) | Confluence API | Confluence page payload |
+| `product-slack` | Tool (`isSkill: false`) | **Internal Call** | `channel`, `message` | `slackBotToken` (secret) | Slack API | Slack message payload |
 
 ---
 
@@ -1432,52 +1056,18 @@ src/assistants/marketing/
 * **Execution Cluster:** `marketing-campaign-execution-orchestrator` → `marketing-content-generation` / `marketing-social-media` / `marketing-email`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `plan-campaign` | Skill (`isSkill: true`) | `advise`<br> | **User** — campaign plan request
-
- | `campaignName`, `budget`, `channels` (array) | empty | growth framework | campaign allocation plan & channel strategy
-
- |
-| `analyze-performance` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly performance scan
-
- | `metrics`, `channel` | empty | marketing telemetry | campaign attribution & ROAS performance report
-
- |
-| `marketing-campaign-execution-orchestrator` | Skill (`isSkill: true`) | `represent`<br> | **User** — execute campaign
-
- | `targetChannel`, `campaignData` | empty | internal marketing tools | dispatched campaign payloads
-
- |
-| `marketing-reports-scheduled` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly report
-
- | `runReason` | `campaignIds` (req, array)
-
- | campaign data | per-campaign metric summary report
-
- |
-| `marketing-seo` | Skill (`isSkill: true`) | `aid`<br> | **Schedule** — monthly audit
-
- | `url`, `keywords` (array) | empty | SEO API | technical SEO audit report
-
- |
-| `marketing-market-research` | Skill (`isSkill: true`) | `aid`<br> | **User** — research query
-
- | `researchQuery`, `scope` | empty | market research APIs | competitive intelligence summary
-
- |
-| `marketing-audience-insights` | Skill (`isSkill: true`) | `aid`<br> | **Schedule** — ongoing monitoring
-
- | `audienceParams` | empty | analytics API | segmented audience personas
-
- |
-| `marketing-content-generation` | Tool (`isSkill: false`) | `aid`<br> | **Internal Call** | `contentType`, `brief` | empty | copy engine | generated ad copy & email sequence |
-| `marketing-social-media` | Tool (`isSkill: false`) | `represent`<br> | **Internal Call** | `platform`, `message` | `socialToken` (secret) | Social APIs
-
- | social post schedule payload |
-| `marketing-email` | Tool (`isSkill: false`) | `represent`<br> | **Internal Call** | `campaignData`, `recipients` | `sendgridApiKey` (secret) | Email API
-
- | email broadcast dispatch payload |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `plan-campaign` | Skill (`isSkill: true`) | **User** — campaign plan request | `campaignName`, `budget`, `channels` (array) | empty | growth framework | campaign allocation plan & channel strategy |
+| `analyze-performance` | Skill (`isSkill: true`) | **Schedule** — weekly performance scan | `metrics`, `channel` | empty | marketing telemetry | campaign attribution & ROAS performance report |
+| `marketing-campaign-execution-orchestrator` | Skill (`isSkill: true`) | **User** — execute campaign | `targetChannel`, `campaignData` | empty | internal marketing tools | dispatched campaign payloads |
+| `marketing-reports-scheduled` | Skill (`isSkill: true`) | **Schedule** — weekly report | `runReason` | `campaignIds` (req, array) | campaign data | per-campaign metric summary report |
+| `marketing-seo` | Skill (`isSkill: true`) | **Schedule** — monthly audit | `url`, `keywords` (array) | empty | SEO API | technical SEO audit report |
+| `marketing-market-research` | Skill (`isSkill: true`) | **User** — research query | `researchQuery`, `scope` | empty | market research APIs | competitive intelligence summary |
+| `marketing-audience-insights` | Skill (`isSkill: true`) | **Schedule** — ongoing monitoring | `audienceParams` | empty | analytics API | segmented audience personas |
+| `marketing-content-generation` | Tool (`isSkill: false`) | **Internal Call** | `contentType`, `brief` | empty | copy engine | generated ad copy & email sequence |
+| `marketing-social-media` | Tool (`isSkill: false`) | **Internal Call** | `platform`, `message` | `socialToken` (secret) | Social APIs | social post schedule payload |
+| `marketing-email` | Tool (`isSkill: false`) | **Internal Call** | `campaignData`, `recipients` | `sendgridApiKey` (secret) | Email API | email broadcast dispatch payload |
 
 ---
 
@@ -1521,22 +1111,10 @@ src/assistants/analytics/
 * **Business Insight Reporting Cluster:** `analytics-adhoc-query-evaluator`, `analytics-scheduled-trend-monitor`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `analytics-adhoc-query-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **User** — ad-hoc question asked
-
- | `question`, `metric`, `filters` | `endpointUrl` (secret), `apiKey` (secret), `provider`<br> | SQL Data Warehouse
-
- | grounded data response & visual charts
-
- |
-| `analytics-scheduled-trend-monitor` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — periodic trend check
-
- | `metric`, `dataset`, `period` | `endpointUrl` (secret), `apiKey` (secret), `provider`<br> | SQL Data Warehouse
-
- | automated metric trend analysis report
-
- |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `analytics-adhoc-query-evaluator` | Skill (`isSkill: true`) | **User** — ad-hoc question asked | `question`, `metric`, `filters` | `endpointUrl` (secret), `apiKey` (secret), `provider`<br> | SQL Data Warehouse | grounded data response & visual charts |
+| `analytics-scheduled-trend-monitor` | Skill (`isSkill: true`) | **Schedule** — periodic trend check | `metric`, `dataset`, `period` | `endpointUrl` (secret), `apiKey` (secret), `provider`<br> | SQL Data Warehouse | automated metric trend analysis report |
 ## 19. Customer Support Assistant (`support`)
 
 ### 19.1 File System Structure
@@ -1586,30 +1164,16 @@ src/assistants/support/
 * **Analytics & Planning Cluster:** `analytics-planning`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `support-resolve-ticket` | Skill (`isSkill: true`) | `advise`<br> | **User** — ticket submitted for resolution
-
- | `ticketId`, `issue` | empty | lower-order tools | resolution summary & cards |
-| `response-drafting-user` | Skill (`isSkill: true`) | `aid`<br> | **User** — request reply draft
-
- | `customerMessage`, `ticketId`, `tone` | empty | `support-search-kb` | response draft |
-| `response-drafting-notifier` | Skill (`isSkill: true`) | `aid`<br> | **Schedule** — every 15 min
-
- | `runReason` | `eventTypes` (req), `targetChannels` | local queue | drafted replies & notifications |
-| `ticket-ops` | Skill (`isSkill: true`) | `represent`<br> | **Event** — ticket state changed
-
- | `ticketId`, `status`, `routingTarget` | empty | external helpdesk | updated helpdesk status
-
- |
-| `analytics-planning` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly review
-
- | `timeRange` | `csatTarget` | local metrics | CSAT & performance report
-
- |
-| `support-sentiment-analysis` | Tool (`isSkill: false`) | `advise`<br> | **Internal Call** | `text` | empty | internal logic | sentiment score & confidence |
-| `support-issue-analysis` | Tool (`isSkill: false`) | `advise`<br> | **Internal Call** | `issueText` | empty | internal logic | category & urgency classification |
-| `support-search-kb` | Tool (`isSkill: false`) | `advise`<br> | **Internal Call** | `query` | `kbEndpoint` | knowledge store | matched KB articles |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `support-resolve-ticket` | Skill (`isSkill: true`) | **User** — ticket submitted for resolution | `ticketId`, `issue` | empty | lower-order tools | resolution summary & cards |
+| `response-drafting-user` | Skill (`isSkill: true`) | **User** — request reply draft | `customerMessage`, `ticketId`, `tone` | empty | `support-search-kb` | response draft |
+| `response-drafting-notifier` | Skill (`isSkill: true`) | **Schedule** — every 15 min | `runReason` | `eventTypes` (req), `targetChannels` | local queue | drafted replies & notifications |
+| `ticket-ops` | Skill (`isSkill: true`) | **Event** — ticket state changed | `ticketId`, `status`, `routingTarget` | empty | external helpdesk | updated helpdesk status |
+| `analytics-planning` | Skill (`isSkill: true`) | **Schedule** — weekly review | `timeRange` | `csatTarget` | local metrics | CSAT & performance report |
+| `support-sentiment-analysis` | Tool (`isSkill: false`) | **Internal Call** | `text` | empty | internal logic | sentiment score & confidence |
+| `support-issue-analysis` | Tool (`isSkill: false`) | **Internal Call** | `issueText` | empty | internal logic | category & urgency classification |
+| `support-search-kb` | Tool (`isSkill: false`) | **Internal Call** | `query` | `kbEndpoint` | knowledge store | matched KB articles |
 
 ---
 
@@ -1668,48 +1232,16 @@ src/assistants/cto/
 * **Infrastructure Remediation Cluster (Action Layer):** `cto-engineering-action-iac-drift-remediation`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `cto-architecture-tech-debt-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **User** — modernization requested
-
- | `systems` (array), `requirements` | empty | `cto-infrastructure-query`<br> | prioritized tech debt roadmap
-
- |
-| `cto-cloud-spend-infrastructure-optimizer` | Skill (`isSkill: true`) | `advise`<br> | **User** — spend review requested
-
- | `billingRows` (array) | empty | `cto-infrastructure-query`<br> | rightsizing recommendations
-
- |
-| `cto-incident-war-room-synthesizer` | Skill (`isSkill: true`) | `advise`<br> | **User** — correlation requested
-
- | `signals` (array) | empty | `cto-infrastructure-query`<br> | root-cause hypotheses & mitigations
-
- |
-| `cto-team-delivery-health-evaluator` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly
-
- | `systems`, `period` | `leadTimeDays`, `mttrHours`<br> | `calculate-dora-metrics`<br> | DORA assessment & velocity report
-
- |
-| `cto-disaster-recovery-planner` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — monthly
-
- | `systems` | `rtoTargetMinutes`, `rpoTargetMinutes`<br> | internal DR rules | RTO/RPO readiness report
-
- |
-| `cto-engineering-action-iac-drift-remediation` | Skill (`isSkill: true`) | `represent`<br> | **Event** — drift detected
-
- | `payload`, `dryRun` | `endpointUrl` (secret), `token` (secret)
-
- | IaC API
-
- | remediation status log
-
- |
-| `cto-infrastructure-query` | Tool (`isSkill: false`) | `advise`<br> | **Internal Call** | `target`, `filter` | `cloudCredentials` (secret) | AWS/GCP/Datadog APIs
-
- | telemetry & billing records |
-| `calculate-dora-metrics` | Tool (`isSkill: false`) | `advise`<br> | **Internal Call** | `repoId`, `timeframe` | `gitHubToken` (secret) | GitHub/Jira APIs
-
- | raw DORA calculation metrics |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cto-architecture-tech-debt-evaluator` | Skill (`isSkill: true`) | **User** — modernization requested | `systems` (array), `requirements` | empty | `cto-infrastructure-query`<br> | prioritized tech debt roadmap |
+| `cto-cloud-spend-infrastructure-optimizer` | Skill (`isSkill: true`) | **User** — spend review requested | `billingRows` (array) | empty | `cto-infrastructure-query`<br> | rightsizing recommendations |
+| `cto-incident-war-room-synthesizer` | Skill (`isSkill: true`) | **User** — correlation requested | `signals` (array) | empty | `cto-infrastructure-query`<br> | root-cause hypotheses & mitigations |
+| `cto-team-delivery-health-evaluator` | Skill (`isSkill: true`) | **Schedule** — weekly | `systems`, `period` | `leadTimeDays`, `mttrHours`<br> | `calculate-dora-metrics`<br> | DORA assessment & velocity report |
+| `cto-disaster-recovery-planner` | Skill (`isSkill: true`) | **Schedule** — monthly | `systems` | `rtoTargetMinutes`, `rpoTargetMinutes`<br> | internal DR rules | RTO/RPO readiness report |
+| `cto-engineering-action-iac-drift-remediation` | Skill (`isSkill: true`) | **Event** — drift detected | `payload`, `dryRun` | `endpointUrl` (secret), `token` (secret) | IaC API | remediation status log |
+| `cto-infrastructure-query` | Tool (`isSkill: false`) | **Internal Call** | `target`, `filter` | `cloudCredentials` (secret) | AWS/GCP/Datadog APIs | telemetry & billing records |
+| `calculate-dora-metrics` | Tool (`isSkill: false`) | **Internal Call** | `repoId`, `timeframe` | `gitHubToken` (secret) | GitHub/Jira APIs | raw DORA calculation metrics |
 
 ---
 
@@ -1719,7 +1251,7 @@ src/assistants/cto/
 
 In v8, `matter-document-ops` required an `operation(draft/redline/clause/finalize)` enum field. In v9 it stays **one higher-order Skill** with one Overview panel (`legal-document-ops`). The enum is removed from the input schema: the user states the goal in `instruction`, and the Skill's LLM workflow selects among four single-purpose lower-order tools (`legal_draft`, `legal_redline`, `legal_analyze_clauses`, `legal_finalize`). The split happens at the tool level only.
 
-The Skill is `aid` because its highest-risk outcome is a work product for the user to review and send. None of the tools delivers externally.
+Its highest-risk outcome is a work product for the user to review and send. None of the Skill or its tools delivers externally.
 
 ```text
 src/assistants/legal/
@@ -1769,41 +1301,17 @@ src/assistants/legal/
 * **Compliance Tracking Cluster:** `compliance-tracking-user`, `compliance-tracking-scheduled`
 
 
-| ID | Type | Tier | Trigger | Inputs | Config | Consumes | Produces |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `contract-document-advisory-user` | Skill (`isSkill: true`) | `advise`<br> | **User** — contract review requested
-
- | `contractText`, `contractType`<br> | empty | clause rules | clause risk assessment & issue list
-
- |
-| `contract-document-advisory-scheduled` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — weekly sweep
-
- | `runReason` | `contractSources` (req)
-
- | contract store | sweep risk report
-
- |
-| `legal-document-ops` | Skill (`isSkill: true`) | `aid` | **User** — document work requested | `instruction`, `documentType`, `partyDetails`, `terms`, `originalText`, `proposedText`, `clauseText`, `targetStandard` | empty | clause library, playbook rules, `legal_draft`, `legal_redline`, `legal_analyze_clauses`, `legal_finalize` | draft document, redline markup & risk variance, clause comparison & risk score, or finalized document, per the request |
-| `legal-research` | Skill (`isSkill: true`) | `advise`<br> | **User** — research question asked
-
- | `statuteQuery`, `jurisdiction`<br> | empty | research APIs | precedent analysis & synthesis
-
- |
-| `compliance-tracking-user` | Skill (`isSkill: true`) | `advise`<br> | **User** — compliance check requested
-
- | `regulation`, `jurisdiction`<br> | empty | compliance rules | regulation risk scorecard
-
- |
-| `compliance-tracking-scheduled` | Skill (`isSkill: true`) | `advise`<br> | **Schedule** — monthly audit
-
- | `runReason` | `sources` (req)
-
- | compliance store | control audit report
-
- |
-| `legal_draft` | Tool (`isSkill: false`) | `aid` | **Internal Call** | `documentType`, `partyDetails`, `terms` | empty | clause library | draft legal document |
-| `legal_redline` | Tool (`isSkill: false`) | `aid` | **Internal Call** | `originalText`, `proposedText` | empty | playbook rules | redline markup & risk variance |
-| `legal_analyze_clauses` | Tool (`isSkill: false`) | `advise` | **Internal Call** | `clauseText`, `targetStandard` | empty | playbook rules | clause comparison & risk score |
-| `legal_finalize` | Tool (`isSkill: false`) | `aid` | **Internal Call** | `documentText` | empty | playbook rules | clean final version for user review and delivery |
+| ID | Type | Trigger | Inputs | Config | Consumes | Produces |
+| --- | --- | --- | --- | --- | --- | --- |
+| `contract-document-advisory-user` | Skill (`isSkill: true`) | **User** — contract review requested | `contractText`, `contractType`<br> | empty | clause rules | clause risk assessment & issue list |
+| `contract-document-advisory-scheduled` | Skill (`isSkill: true`) | **Schedule** — weekly sweep | `runReason` | `contractSources` (req) | contract store | sweep risk report |
+| `legal-document-ops` | Skill (`isSkill: true`) | **User** — document work requested | `instruction`, `documentType`, `partyDetails`, `terms`, `originalText`, `proposedText`, `clauseText`, `targetStandard` | empty | clause library, playbook rules, `legal_draft`, `legal_redline`, `legal_analyze_clauses`, `legal_finalize` | draft document, redline markup & risk variance, clause comparison & risk score, or finalized document, per the request |
+| `legal-research` | Skill (`isSkill: true`) | **User** — research question asked | `statuteQuery`, `jurisdiction`<br> | empty | research APIs | precedent analysis & synthesis |
+| `compliance-tracking-user` | Skill (`isSkill: true`) | **User** — compliance check requested | `regulation`, `jurisdiction`<br> | empty | compliance rules | regulation risk scorecard |
+| `compliance-tracking-scheduled` | Skill (`isSkill: true`) | **Schedule** — monthly audit | `runReason` | `sources` (req) | compliance store | control audit report |
+| `legal_draft` | Tool (`isSkill: false`) | **Internal Call** | `documentType`, `partyDetails`, `terms` | empty | clause library | draft legal document |
+| `legal_redline` | Tool (`isSkill: false`) | **Internal Call** | `originalText`, `proposedText` | empty | playbook rules | redline markup & risk variance |
+| `legal_analyze_clauses` | Tool (`isSkill: false`) | **Internal Call** | `clauseText`, `targetStandard` | empty | playbook rules | clause comparison & risk score |
+| `legal_finalize` | Tool (`isSkill: false`) | **Internal Call** | `documentText` | empty | playbook rules | clean final version for user review and delivery |
 
 ---
