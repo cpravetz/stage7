@@ -2,14 +2,15 @@ import { NextFunction, Request, Response } from 'express';
 import { Stage7Error } from '../src/errors';
 import { asyncHandler } from '../src/middleware/asyncHandler';
 
-function request(overrides: Partial<Request> = {}): Request {
+function request(overrides: Record<string, unknown> = {}): Request {
   return {
     method: 'GET',
     originalUrl: '/api/artifacts/missions/mission-1/plan',
     url: '/api/artifacts/missions/mission-1/plan',
     params: { missionId: 'mission-1' },
+    headers: {},
     ...overrides,
-  } as Request;
+  } as unknown as Request;
 }
 
 function response() {
@@ -29,7 +30,15 @@ function response() {
   return res as unknown as Response & { statusCode: number; body: unknown };
 }
 
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
 describe('asyncHandler', () => {
+  const previousEnv = process.env.NODE_ENV;
+
+  afterEach(() => {
+    process.env.NODE_ENV = previousEnv;
+  });
+
   it('reports a known Stage7Error with its own status code', async () => {
     const res = response();
     const handler = asyncHandler(async () => {
@@ -37,23 +46,10 @@ describe('asyncHandler', () => {
     });
 
     handler(request(), res, jest.fn() as NextFunction);
-    await new Promise((resolve) => setImmediate(resolve));
+    await flush();
 
     expect(res.statusCode).toBe(404);
     expect(res.body).toMatchObject({ success: false, error: 'Mission not found', statusCode: 404 });
-  });
-
-  it('keeps the real failure message instead of masking it as an opaque 500', async () => {
-    const res = response();
-    const handler = asyncHandler(async () => {
-      throw new TypeError("Cannot read properties of undefined (reading 'id')");
-    });
-
-    handler(request(), res, jest.fn() as NextFunction);
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect(res.statusCode).toBe(500);
-    expect((res.body as { error: string }).error).toContain("reading 'id'");
   });
 
   it('honours an HTTP status carried by a non-Stage7Error', async () => {
@@ -63,7 +59,7 @@ describe('asyncHandler', () => {
     });
 
     handler(request(), res, jest.fn() as NextFunction);
-    await new Promise((resolve) => setImmediate(resolve));
+    await flush();
 
     expect(res.statusCode).toBe(502);
     expect(res.body).toMatchObject({ success: false, error: 'Upstream service error', statusCode: 502 });
@@ -79,9 +75,55 @@ describe('asyncHandler', () => {
     });
 
     handler(request(), res, next);
-    await new Promise((resolve) => setImmediate(resolve));
+    await flush();
 
     expect(next).toHaveBeenCalledWith(failure);
     expect(res.statusCode).toBe(0);
+  });
+
+  it('answers untyped failures with the production-safe envelope (OD-19 D2)', async () => {
+    process.env.NODE_ENV = 'production';
+    const req = request({ id: 'req-123', route: { path: '/missions/:missionId/plan' }, baseUrl: '' });
+    const res = response();
+    const handler = asyncHandler(async () => {
+      throw new TypeError("Cannot read properties of undefined (reading 'id')");
+    });
+
+    handler(req, res, jest.fn() as NextFunction);
+    await flush();
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toMatchObject({
+      success: false,
+      error: 'Internal server error',
+      statusCode: 500,
+      operation: 'stage7 GET /missions/:missionId/plan',
+      requestId: 'req-123',
+    });
+    const body = JSON.stringify(res.body);
+    expect(body).not.toContain("reading 'id'");
+    expect(body).not.toContain('Middleware Internal server error');
+  });
+
+  it('adds the real message only as dev-only details, never replacing the envelope', async () => {
+    process.env.NODE_ENV = 'development';
+    const req = request({ id: 'req-124', route: { path: '/missions/:missionId/plan' }, baseUrl: '' });
+    const res = response();
+    const handler = asyncHandler(async () => {
+      throw new TypeError("Cannot read properties of undefined (reading 'id')");
+    });
+
+    handler(req, res, jest.fn() as NextFunction);
+    await flush();
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toMatchObject({
+      success: false,
+      error: 'Internal server error',
+      statusCode: 500,
+      operation: 'stage7 GET /missions/:missionId/plan',
+      requestId: 'req-124',
+    });
+    expect((res.body as { details?: { message?: string } }).details?.message).toContain("reading 'id'");
   });
 });
