@@ -146,7 +146,7 @@ describe('MissionClient mission start', () => {
     }
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions') && (init?.method ?? 'GET') === 'GET') {
         return {
           ok: true,
           status: 200,
@@ -261,7 +261,7 @@ describe('MissionClient mission start', () => {
     let leaseOwner: string | undefined
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions') && (init?.method ?? 'GET') === 'GET') {
         return {
           ok: true,
           status: 200,
@@ -318,7 +318,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -371,7 +371,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -453,7 +453,7 @@ describe('MissionClient mission start', () => {
         method: init?.method,
         body: init?.body ? String(init.body) : undefined,
       })
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -531,7 +531,7 @@ describe('MissionClient mission start', () => {
     const events: Array<Record<string, unknown>> = []
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true, status: 200,
           json: async () => ({ missionId: input.missionId, status: 'running', controlState: 'running', input,
@@ -569,6 +569,7 @@ describe('MissionClient mission start', () => {
     ['successful', { updated: true }, undefined, 'success', false],
     ['failed', { output: '{"success":false,"error":"provider rejected request"}' }, undefined, 'failure', true],
     ['unknown', { updated: true }, false, 'failure', true],
+    ['missing record', { error: 'The original execution record is unavailable; the action outcome is unknown.' }, false, 'failure', true],
   ])('resumes with %s tool outcome after credentials are provided', async (_label, output, outcomeKnown, outcome, isError) => {
     delete process.env.TEMPORAL_ADDRESS
     process.env.ARTIFACTS_URL = 'http://artifacts'
@@ -599,7 +600,7 @@ describe('MissionClient mission start', () => {
       agentRole: 'worker',
       question: 'Provide the SMTP host and username.',
       credentialRequest: {
-        executionId: 'exec-pending-credential',
+        executionId: _label === 'missing record' ? `mission:agent:${actionKey}` : 'exec-pending-credential',
         toolId: 'protected-api',
         toolName: 'Protected API',
         missingCredentials: [
@@ -612,7 +613,7 @@ describe('MissionClient mission start', () => {
         isError: true,
         content: '__ASK_USER__:credential request',
         outcome: 'question_asked' as const,
-        actionKey,
+        ...(_label === 'missing record' ? {} : { actionKey }),
       }],
       resumeCount: 0,
     }
@@ -626,7 +627,7 @@ describe('MissionClient mission start', () => {
         body: init?.body ? String(init.body) : undefined,
       })
 
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -653,7 +654,13 @@ describe('MissionClient mission start', () => {
           json: async () => ({ id: secretName.endsWith('smtp_host') ? 'secret-host' : 'secret-user' }),
         } as Response
       }
-      if (requestUrl.endsWith('/api/tool-executor/executions/exec-pending-credential/credentials')) {
+      if (requestUrl.includes('/api/tool-executor/executions/') && requestUrl.endsWith('/credentials')) {
+        if (_label === 'missing record') {
+          return {
+            ok: false, status: 409,
+            text: async () => JSON.stringify({ details: { code: 'EXECUTION_RECORD_UNAVAILABLE' } }),
+          } as Response
+        }
         return {
           ok: true,
           status: 200,
@@ -684,6 +691,10 @@ describe('MissionClient mission start', () => {
       { pendingInteraction?: { actionReceipts?: Array<Record<string, unknown>> } },
     ]
     expect(resumed[0].interactionResponse).not.toContain('vault://')
+    if (_label === 'missing record') {
+      expect(resumed[0].interactionResponse).toContain('outcome of "Protected API" is unknown')
+      expect(resumed[0].interactionResponse).toContain('Do not repeat')
+    }
     expect(resumed[1].pendingInteraction?.actionReceipts).toEqual([
       expect.objectContaining({
         toolId: 'protected-api',
@@ -691,8 +702,44 @@ describe('MissionClient mission start', () => {
         outcome,
         actionKey,
         content: JSON.stringify(output),
+        ...(outcomeKnown === false ? { outcomeKnown: false } : {}),
       }),
     ])
+  })
+
+  it.each([
+    ['missing values', `mission:agent:${'a'.repeat(64)}`, false, 409, 'EXECUTION_RECORD_UNAVAILABLE', 422],
+    ['missing action key', 'legacy-execution', true, 409, 'EXECUTION_RECORD_UNAVAILABLE', 409],
+    ['in-progress execution', `mission:agent:${'a'.repeat(64)}`, true, 409, 'IN_PROGRESS', 409],
+    ['executor failure', `mission:agent:${'a'.repeat(64)}`, true, 500, undefined, 502],
+  ])('does not resume for %s', async (_label, executionId, vaultFound, status, code, expectedStatus) => {
+    process.env.ARTIFACTS_URL = 'http://artifacts'
+    process.env.TOOL_EXECUTOR_URL = 'http://tool-executor:3500'
+    const client = new MissionClient()
+    const input = { missionId: 'blocked-resume', tenantId: 'tenant-1', assistantId: 'assistant-1', prompt: 'Complete the action' }
+    const pendingInteraction = {
+      kind: 'user_input', question: 'Provide the key', phaseId: 'phase-1', taskId: 'task-1',
+      credentialRequest: { executionId, toolId: 'tool', toolName: 'Tool', missingCredentials: [{ key: 'key', label: 'Key' }] },
+      actionReceipts: [],
+    }
+    jest.spyOn(client, 'startMission').mockResolvedValue('mission-blocked-resume')
+    jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+      const requestUrl = String(url)
+      if (requestUrl.endsWith('/api/artifacts/missions/blocked-resume') && (init?.method ?? 'GET') === 'GET') {
+        return { ok: true, json: async () => ({ status: 'awaiting_review', input, output: { outputs: { pendingInteraction } } }) } as Response
+      }
+      if (requestUrl.includes('/api/vault/secrets/name/')) {
+        return { ok: vaultFound, status: vaultFound ? 200 : 404, json: async () => ({ id: 'secret-key' }) } as Response
+      }
+      if (requestUrl.endsWith('/credentials')) {
+        return { ok: false, status, text: async () => JSON.stringify({ error: 'Unavailable', details: { code } }) } as Response
+      }
+      throw new Error(`Unexpected request: ${requestUrl}`)
+    })
+
+    await expect(client.resumeMission('mission-blocked-resume', { useConfiguredCredentials: true }))
+      .rejects.toMatchObject({ statusCode: expectedStatus })
+    expect(client.startMission).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -744,7 +791,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
       calls.push({ url: requestUrl, body: init?.body ? String(init.body) : undefined })
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true, status: 200,
           json: async () => ({ missionId: input.missionId, status: 'running', controlState: 'running', input,
@@ -935,7 +982,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue('mission-message-context')
     const fetcher = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions/message-context') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions/message-context') && (init?.method ?? "GET") === "GET") {
         return { ok: true, status: 200, json: async () => ({
           missionId: input.missionId, status: 'awaiting_review', controlState: 'running', input,
           output: { outputs: { pendingInteraction } },
@@ -979,7 +1026,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue('mission-plain-question')
     const fetcher = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions/plain-question') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions/plain-question') && (init?.method ?? "GET") === "GET") {
         return { ok: true, status: 200, json: async () => ({
           missionId: input.missionId, status: 'awaiting_review', controlState: 'running', input,
           output: { outputs: { pendingInteraction } },
@@ -1075,7 +1122,7 @@ describe('MissionClient mission start', () => {
     const updatedStates = new Map<string, unknown>()
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions') && (init?.method ?? 'GET') === 'GET') {
         return {
           ok: true,
           status: 200,
@@ -1159,7 +1206,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -1232,7 +1279,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -1282,7 +1329,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,

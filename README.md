@@ -162,7 +162,7 @@ The platform requires the following infrastructure services:
 For generated-skill review guidance, batch API details, recurring mission requirements, and entity-memory behavior, see the [User Guide](./docs/USER_GUIDE.md) and [Tool & Skill Development Guide](./docs/ADK/TOOL-DEVELOPMENT.md).
 
 ### Advanced AI Capabilities
-- **Skill and Tool Compilation**: The tool-executor can compile declarative assistant skills into registered tools and JSON schemas through the ADK
+- **Skills and Tools**: Tools are headless functions (JavaScript/Python) or wrappers around external MCP/OpenAPI services. Skills build on tools with a user-facing UX for inputs, outputs, and configuration; they may persist and support external triggers. The tool-executor creates tools (and, where useful, skills) at runtime when an agent needs a capability it does not have.
 - **Runtime Error Handling**: The platform can classify failures and expose recovery or remediation paths
 - **Self-optimizing**: Uses context to route LLM conversations to the best available LLM for processing
 - **Mission Planning**: Temporal missions use durable plans, checkpoints, and crash-tolerant workflow execution
@@ -300,24 +300,29 @@ by trying to comply with the following:
    - Passing CI checks
 ## 🔌 Tool Ecosystem
 
-Stage7 executes work through tools, which are compiled from assistant skills and served by the
-tool-executor. There is no separate plugin service: skills, tools, and workflows are all defined in
-the tool-executor and exposed through its APIs.
+Stage7 executes work through tools (headless functions) and skills (tools with a user-facing UX for inputs, outputs, and configuration), both served by the tool-executor. The tool-executor can create new tools (and, where useful, skills) at runtime based on an agent's responsibilities and assigned tasks.
 
 ### How Tools Are Produced
 
+- **Tools** are headless functions, authored in JavaScript or Python, or wrappers around external
+  MCP/OpenAPI services. They have no UI of their own.
+- **Skills** are tools with a user-facing UX for inputs, outputs, and configuration, built on top of
+  the same tool-executor registry.
 - **Skills** are authored declaratively under `services/tool-executor/src/assistants/<id>/skills/`.
-- The skill factory (`src/adk/code-skill-factory.ts`) turns each skill into a tool with a JSON input
-  and output schema.
-- The **tool-executor** registers those tools and serves discovery and execution endpoints.
-- The **Tools page** in the frontend exposes that registry to users. Agents reach the same
-  registry at runtime; Stage7 does not serve these tools over MCP.
+- **Skills** may persist and can be triggered externally; tools neither persist nor have external triggers.
+- The **tool-executor** registers and serves tools and skills through discovery and execution endpoints.
+- The **Tools page** in the frontend exposes that registry to users. Agents reach the same registry at
+  runtime; Stage7 does not serve these tools over MCP.
+- The tool-executor can create new tools (and, where useful, skills) at runtime based on an agent's
+  responsibilities and assigned tasks.
 
 ### Tool Definition Formats
 
-1. **Skills** – TypeScript modules authored against the ADK contracts.
-2. **OpenAPI Tools** – External API integration described by an OpenAPI 3.0+ definition.
-3. **MCP Tools** – Tools on an external Model Context Protocol server, which agents discover and
+1. **Tools** – Headless functions written in JavaScript or Python, or wrappers/callers for external
+   MCP or OpenAPI services.
+2. **Skills** – TypeScript modules authored against the ADK contracts, with a user-facing UX for inputs, outputs, and configuration; may persist and support external triggers.
+3. **OpenAPI Tools** – External API integration described by an OpenAPI 3.0+ definition.
+4. **MCP Tools** – Tools on an external Model Context Protocol server, which agents discover and
    call. Stage7 acts as the MCP client and proxies calls through the tool-executor; the external
    server owns the tool. Configure discovery sources with `MCP_DISCOVERY_SOURCES`.
 

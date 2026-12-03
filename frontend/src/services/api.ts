@@ -23,6 +23,16 @@ const refreshTokenOnce = (): Promise<string | null> => {
       useAuthStore.getState().setToken(newToken);
       return newToken;
     })
+    .catch((error) => {
+      // A 401 is the only outcome that means the session is truly gone; it is
+      // rethrown so the callers below perform the single logout+redirect. A 429
+      // (refresh rate limit), 5xx or network failure means the refresh was never
+      // judged, so the existing token is kept and the request proceeds with it.
+      const status = (axios.isAxiosError(error) ? error.response?.status : undefined)
+        ?? (error as { response?: { status?: number } })?.response?.status;
+      if (status === 401) throw error;
+      return null;
+    })
     .finally(() => {
       refreshPromise = null;
     });

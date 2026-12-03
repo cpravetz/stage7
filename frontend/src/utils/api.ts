@@ -48,6 +48,9 @@ async function refreshTokenOnce(): Promise<{ token: string | null; invalid: bool
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token }),
       });
+      // Only an actual rejection means the session is gone. Rate limiting (429),
+      // gateway/service outages (5xx) and network errors mean the refresh was
+      // never judged, so the user must not be signed out for them.
       if (res.status === 401) {
         return { token: null, invalid: true };
       }

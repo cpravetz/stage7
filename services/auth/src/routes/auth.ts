@@ -6,11 +6,25 @@ import { TokenService } from '../services/TokenService';
 import { RBACService } from '../services/RBACService';
 import { LoginRequest, RegisterRequest, ServiceAuthRequest, AuthResult, User, ServiceAccount, TokenPayload } from '../types';
 import { PersistentUserStore, PersistentServiceAccountStore } from '../data/stores';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac } from 'node:crypto';
 
 const router: Router = Router();
 const tokenService = new TokenService(process.env.JWT_SECRET);
-const USER_REFRESH_WINDOW_SECONDS = 7 * 24 * 60 * 60;
+// Exported for tests that must mint a token this router will accept; the
+// development fallback secret is process-random, so it cannot be guessed.
+export const authTokenService = tokenService;
+
+/**
+ * How long AFTER expiry a user token may still be refreshed.
+ *
+ * This is deliberately measured from `exp`, not `iat`. With a 7-day TTL, a
+ * window measured from `iat` expires at the exact instant the token does, so
+ * a browser that refreshed a single second late got a 401 and was thrown back
+ * to the login screen. A validly signed, unmodified, merely-late token is
+ * refreshable for this grace period; anything forged or tampered with still
+ * fails signature verification inside `verifyExpiredTokenWithinWindow`.
+ */
+const USER_REFRESH_WINDOW_SECONDS = 30 * 24 * 60 * 60;
 const rbacService = new RBACService();
 
 const userStore = new PersistentUserStore();
@@ -36,7 +50,22 @@ const credentialLimiter = rateLimit({
 });
 const tokenLimiter = rateLimit({
   windowMs: AUTH_WINDOW_MS,
-  limit: 200, // refresh / verify — the 401-recovery cycle is legitimate traffic
+  limit: 200, // refresh — the 401-recovery cycle is legitimate traffic
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+});
+/**
+ * `/verify` is called by every backend service on every authenticated request
+ * (the gateway and Vault both verify the caller's token this way). It is not a
+ * credential-guessing surface — the token itself is the credential and is
+ * signature-checked — so throttling it only ever punished valid, busy users:
+ * once the shared window tripped, `verify` answered 429 and every service
+ * reported a perfectly valid session as "invalid or expired". It keeps a much
+ * higher ceiling purely as a blunt amplification guard.
+ */
+const verifyLimiter = rateLimit({
+  windowMs: AUTH_WINDOW_MS,
+  limit: 20_000,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
 });
@@ -91,14 +120,89 @@ async function ensureDefaultAdmin(): Promise<User> {
 }
 
 /**
+ * Seed the service accounts that other services authenticate to the Vault with.
+ *
+ * The tool-executor mints a service token (`POST /api/auth/service/auth`) and
+ * presents it to Vault, which derives the tenant from the verified token. That
+ * requires an account whose API key hash matches the key the tool-executor
+ * presents. Nothing used to create it, so a fresh install could not resolve any
+ * credential: tool runs failed with 'no service identity' and the mission
+ * surfaced a 500.
+ *
+ * The key is DERIVED from JWT_SECRET rather than configured separately: this
+ * already-required, already-generated, already-shared secret is what lets the
+ * auth service and the tool-executor agree on the key with no new operator
+ * action and no new .env variable. Because the derivation is deterministic, a
+ * restart re-derives the same key and the seed stays a no-op.
+ */
+const TOOL_EXECUTOR_SERVICE_ID = 'tool-executor';
+const TOOL_EXECUTOR_SERVICE_TENANT = 'tenant-1';
+
+/** A stable 32-char key for a service account, derived from JWT_SECRET. */
+function derivedServiceApiKey(serviceId: string): string | undefined {
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) return undefined;
+  return createHmac('sha256', jwtSecret).update(`stage7-service:${serviceId}`).digest('hex').slice(0, 32);
+}
+
+async function ensureServiceAccount(config: {
+  serviceId: string;
+  name: string;
+  apiKey: string | undefined;
+  tenantId: string;
+  scopes: string[];
+}): Promise<void> {
+  if (!config.apiKey) {
+    logger.warn(
+      `[auth] JWT_SECRET is not set, so service '${config.serviceId}' cannot be seeded. ` +
+      'Any service using it cannot authenticate to the Vault until JWT_SECRET is set and auth restarts.',
+    );
+    return;
+  }
+  const existing = await serviceStore.findByServiceId(config.serviceId);
+  if (existing) {
+    // Only rewrite when the stored key no longer matches, so a restart is a
+    // no-op and a changed JWT_SECRET re-derives and re-seeds the key.
+    const matches = existing.apiKeyHash ? await bcrypt.compare(config.apiKey, existing.apiKeyHash) : false;
+    if (matches) return;
+    await serviceStore.create({
+      ...existing,
+      tenantId: config.tenantId,
+      scopes: config.scopes,
+      apiKeyHash: tokenService.hashApiKey(config.apiKey),
+    });
+    return;
+  }
+  await serviceStore.create({
+    id: `service-${config.serviceId}`,
+    tenantId: config.tenantId,
+    name: config.name,
+    serviceId: config.serviceId,
+    scopes: config.scopes,
+    apiKeyHash: tokenService.hashApiKey(config.apiKey),
+  });
+}
+
+/**
  * Resolves once the module-load admin seed attempt settles. Exported so test
  * harnesses can await seeding deterministically — the seed does real bcrypt
  * work and no longer completes within the first request's microtasks.
  */
-export const adminSeedReady: Promise<void> = ensureDefaultAdmin()
+export const adminSeedReady: Promise<void> = Promise.all([
+  ensureDefaultAdmin().then(() => undefined),
+  ensureServiceAccount({
+    serviceId: TOOL_EXECUTOR_SERVICE_ID,
+    name: 'Tool Executor',
+    apiKey: derivedServiceApiKey(TOOL_EXECUTOR_SERVICE_ID),
+    // Must match the tenant whose secrets the tool-executor resolves, otherwise
+    // the Vault scopes every lookup to the wrong tenant and it finds nothing.
+    tenantId: TOOL_EXECUTOR_SERVICE_TENANT,
+    scopes: ['vault:read', 'vault:write'],
+  }),
+])
   .then(() => undefined)
   .catch((err) => {
-    console.error('Failed to seed default admin:', err);
+    console.error('Failed to seed default admin or service accounts:', err);
   });
 
 router.use(healthRouter({ service: 'auth' }));
@@ -233,7 +337,7 @@ router.post('/refresh', tokenLimiter, asyncHandler(async (req: Request, res: Res
   res.status(200).json({ success: true, token: newToken });
 }));
 
-router.get('/verify', tokenLimiter, asyncHandler(async (req: Request, res: Response) => {
+router.get('/verify', verifyLimiter, asyncHandler(async (req: Request, res: Response) => {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
     throw Stage7Error.unauthorized('Missing token');

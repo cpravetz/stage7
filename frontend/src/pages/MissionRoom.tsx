@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useFeedStore, FeedEvent } from '../stores/feedStore';
 import AgentOutputsPanel from '../components/AgentOutputsPanel';
 import { MissionDetail, useMissionsStore } from '../stores/missionsStore';
-import { fetchJSON, postFormData, postJSON, putJSON } from '../utils/api';
+import { ApiError, fetchJSON, postFormData, postJSON, putJSON } from '../utils/api';
 import { getAuthTenantId } from '../stores/authStore';
 import MissionArtifactContent from '../components/MissionArtifactContent';
 import {
@@ -809,7 +809,12 @@ const MissionRoom = () => {
       await refreshDetail(workflowId);
     } catch (error) {
       setDismissedInteractionKey(null);
-      setControlError(error instanceof Error ? error.message : 'Failed to resume the mission');
+      const body = error instanceof ApiError && error.body && typeof error.body === 'object'
+        ? error.body as { error?: unknown }
+        : undefined;
+      setControlError(typeof body?.error === 'string' && body.error.trim()
+        ? body.error
+        : error instanceof Error ? error.message : 'Failed to resume the mission');
     } finally {
       setInteractionSubmitting(false);
     }

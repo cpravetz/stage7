@@ -3,7 +3,7 @@ import { runWatchActivity } from '../activities/watchActivity';
 import { fetchWatchActivity } from '../activities/watchActivity';
 import { runMissionDirect } from '../activities/missionActivity';
 import { runWatchLoop } from '../workflows/watchLoop';
-import { logger, Plan, PlanSchema, sanitizeAgentMessage, httpRequest, interServiceTimeoutMs, llmCallTimeoutMs, HeuristicEntry, getBrainUrl } from '@stage7/shared';
+import { logger, Plan, PlanSchema, sanitizeAgentMessage, httpRequest, interServiceTimeoutMs, llmCallTimeoutMs, HeuristicEntry, getBrainUrl, Stage7Error } from '@stage7/shared';
 import { MissionActivityCheckpoint, MissionPendingInteraction, WorkflowInput, WorkflowResult } from '../types/workflow';
 import { getMissionResumeProgress } from '../recovery/missionProgress';
 import { MissionTerminationRequestedError } from '../types/missionControl';
@@ -309,6 +309,9 @@ function sanitizeActionReceipts(value: unknown): Record<string, unknown>[] {
     if (r.outcomeKnown !== undefined && typeof r.outcomeKnown !== 'boolean') continue;
     if (r.reconciliation !== undefined && (typeof r.reconciliation !== 'object' || !r.reconciliation || Array.isArray(r.reconciliation))) continue;
     if (r.binding !== undefined && (typeof r.binding !== 'object' || !r.binding || Array.isArray(r.binding))) continue;
+    // The executor's failure verdict is structured data the agent uses to adapt;
+    // it must survive sanitisation, only shape-checked.
+    if (r.classified !== undefined && (typeof r.classified !== 'object' || !r.classified || Array.isArray(r.classified))) continue;
     if (r.outcome !== undefined && !['success', 'failure', 'denied', 'question_asked', 'permission_required'].includes(String(r.outcome))) continue;
     sanitized.push(r);
   }
@@ -1085,7 +1088,9 @@ export class MissionClient {
         error?: string;
         outcomeKnown?: boolean;
         reconciliation?: { outcomeKnown?: boolean };
+        classified?: { category?: string; owner?: string; remediation?: string };
         request?: { missingCredentials?: Array<{ label?: string; key?: string }> };
+        details?: { code?: string };
       } | undefined;
       try {
         const response = await httpRequest(
@@ -1101,27 +1106,93 @@ export class MissionClient {
       try {
         execution = JSON.parse(bodyText) as typeof execution;
       } catch {
-        throw new Error(`Tool Executor returned an invalid credential submission response (${response.status})`);
+        throw new Stage7Error(
+          `The Tool Executor returned an invalid credential submission response (${response.status}).`,
+          response.status >= 400 && response.status < 500 ? 422 : 502,
+        );
       }
-      if (!execution || !response.ok || execution.status !== 'completed') {
+      if (response.status === 409 && execution?.details?.code === 'EXECUTION_RECORD_UNAVAILABLE') {
+        if (missingCredentials.some(({ key }) => !credentials[key])) {
+          throw new Stage7Error(
+            `The requested values for "${toolName}" could not be found. Configure them in Vault or Tools before continuing.`,
+            422,
+          );
+        }
+        const actionKey = pendingInteraction.actionReceipts?.find(
+          (receipt) => receipt.toolId === toolId && receipt.outcome === 'question_asked',
+        )?.actionKey || executionId.match(/:([a-f0-9]{64})$/i)?.[1];
+        if (!actionKey) {
+          throw new Stage7Error(
+            `The original "${toolName}" execution record is unavailable and its outcome cannot be verified. Check the destination before attempting this action again.`,
+            409,
+          );
+        }
+        logger.warn({ executionId, toolId }, 'Credential request execution record unavailable; continuing with an unknown outcome');
+        execution = {
+          status: 'completed',
+          toolId,
+          output: { error: 'The original execution record is unavailable; the action outcome is unknown.' },
+          outcomeKnown: false,
+        };
+      } else if (!execution || !response.ok || execution.status !== 'completed') {
         const remaining = execution?.request?.missingCredentials
           ?.map((credential) => credential.label || credential.key)
           .filter((value): value is string => typeof value === 'string');
         const detail = remaining?.length
           ? ` Still missing: ${remaining.join(', ')}.`
           : '';
-        throw new Error(`${execution?.error || `Credential submission failed (${response.status})`}${detail}`);
+        // The user's values were supplied but the tool run did not complete.
+        // Distinguish the two very different situations so the message tells the
+        // operator what to actually do:
+        //  - some required values are still missing -> finish the secure form;
+        //  - every value was supplied and the tool itself refused (e.g. the
+        //    provider rejected the credentials, or its service is down) -> the
+        //    saved credentials are wrong or the provider is unavailable; retrying
+        //    the same form will not help.
+        const cause = execution?.error || `Credential submission failed (${response.status})`;
+        // The Tool Executor classifies every failure by WHO can fix it. Show that
+        // to the operator instead of a generic "did not complete": a provider-auth
+        // rejection needs different credentials, a documented provider rule needs
+        // the provider, and a plugin defect the executor already tried to heal.
+        const ownerHint: Record<string, string> = {
+          user: 'The provider rejected the supplied credentials; update them in Tools and retry.',
+          agent: 'The input was rejected; change the offending value and retry.',
+          self: 'The tool executor attempted an automatic repair; if this persists the tool needs review.',
+          provider: 'The provider refused this operation under its own rules; changing inputs or code will not help.',
+          none: 'The cause could not be attributed; report this exact message.',
+        };
+        const classification = execution?.classified;
+        const hint = classification?.owner ? ownerHint[classification.owner] : undefined;
+        const message = remaining?.length
+          ? `${credentialRequest.toolName} still needs: ${remaining.join(', ')}.`
+          : `${credentialRequest.toolName} did not complete: ${cause}.${hint ? ` ${hint}` : ''}`;
+        throw new Stage7Error(
+          message,
+          response.status >= 500 ? 502 : response.status === 409 ? 409 : 422,
+          {
+            executionId: credentialRequest.executionId,
+            toolId: credentialRequest.toolId,
+            ...(classification ? { classification } : {}),
+          },
+        );
       }
       } catch (error) {
-        logger.warn({ executionId: credentialRequest.executionId, error: error instanceof Error ? error.message : String(error) }, 'Credential submission failed; leaving the mission interrupted');
-        throw error instanceof Error
-          ? error
-          : new Error(`Credential submission failed for execution ${credentialRequest.executionId}`);
+        logger.warn(
+          { executionId: credentialRequest.executionId, error: error instanceof Error ? error.message : String(error) },
+          'Credential submission failed; leaving the mission interrupted',
+        );
+        if (error instanceof Stage7Error) throw error;
+        throw new Stage7Error(
+          `Credential submission failed for tool "${credentialRequest.toolName}": ${error instanceof Error ? error.message : String(error)}`,
+          502,
+          { executionId: credentialRequest.executionId },
+        );
       }
       if (execution) {
         const actionReceipt = (pendingInteraction.actionReceipts || []).find(
           (receipt) => receipt.toolId === credentialRequest.toolId && receipt.outcome === 'question_asked',
         );
+      const actionKey = actionReceipt?.actionKey || credentialRequest.executionId.match(/:([a-f0-9]{64})$/i)?.[1];
       const outcomeUnknown = execution.outcomeKnown === false || execution.reconciliation?.outcomeKnown === false;
       const failed = outcomeUnknown || failedToolOutput(execution.output);
       const completedReceipt = {
@@ -1130,7 +1201,10 @@ export class MissionClient {
         content: JSON.stringify(execution.output ?? { status: execution.status, toolId: credentialRequest.toolId }),
         outcome: failed ? 'failure' as const : 'success' as const,
         ...(outcomeUnknown ? { outcomeKnown: false } : {}),
-        ...(actionReceipt?.actionKey ? { actionKey: actionReceipt.actionKey } : {}),
+        // Carry the executor's verdict to the agent. Without it the agent received
+        // only the raw provider text and had to guess how to respond.
+        ...(execution.classified ? { classified: execution.classified } : {}),
+        ...(actionKey ? { actionKey } : {}),
       };
       pendingInteraction = {
         ...pendingInteraction,
@@ -1142,9 +1216,9 @@ export class MissionClient {
         ]) as typeof pendingInteraction.actionReceipts,
       };
       interactionResponse = outcomeUnknown
-        ? `The requested values were securely supplied, but the outcome of "${credentialRequest.toolName}" is unknown. Do not repeat the action; investigate its result.`
+        ? `The requested values were saved securely, but the outcome of "${credentialRequest.toolName}" is unknown. Do not repeat the action; investigate its result.`
         : failed
-          ? `The requested values were securely supplied, but "${credentialRequest.toolName}" returned a failure. Examine the recorded result and continue with a safe alternative.`
+          ? `The requested values were securely supplied, but "${credentialRequest.toolName}" failed: ${execution.error || 'see the recorded result'}. ${execution.classified?.remediation || 'Examine the recorded result and continue with a safe alternative.'}`
           : `The requested values were securely supplied. Tool Executor completed "${credentialRequest.toolName}". Use that verified result and do not repeat the action.`;
       }
     } else if (pendingInteraction?.kind === 'mcp_permission') {

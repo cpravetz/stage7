@@ -1,4 +1,5 @@
 import { Stage7Error } from '@stage7/shared';
+import type { ClassifiedError } from '../utils/ErrorHandler';
 
 /**
  * Schema property definition with full UI metadata support.
@@ -229,6 +230,13 @@ export interface ToolExecution {
   metadata?: Record<string, unknown>;
   reconciliation?: ExecutionReconciliation;
   updatedAt?: Date;
+  /**
+   * Why the tool failed and who can fix it. Carried so the agent (and the
+   * Mission Director) can adapt instead of being handed a bare "internal server
+   * error": `owner: 'self'` means the executor already tried; `agent` means
+   * change inputs; `user` means credentials.
+   */
+  classified?: ClassifiedError;
 }
 
 /** Durable execution record used for retrieval/idempotency/credential resume across restarts. */

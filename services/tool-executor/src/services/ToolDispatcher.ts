@@ -63,6 +63,20 @@ function toolFailureMessage(value: unknown, depth = 0): string | undefined {
 export type NestedExecutor = (toolId: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
 /**
+ * Recover the provider's HTTP status from a plugin's failure text (e.g.
+ * `HTTP 401: Invalid Username`). Plugins report the status they saw, but as
+ * prose; extracting it lets the classifier distinguish a credential rejection
+ * (401) from a malformed request (4xx/404) from a documented rule (422)
+ * instead of guessing from words alone.
+ */
+function providerStatusFromMessage(message: string): number | undefined {
+  const match = /\b(?:HTTP\s*)?([45]\d{2})\b/.exec(message);
+  if (!match) return undefined;
+  const status = Number(match[1]);
+  return Number.isInteger(status) && status >= 400 && status < 600 ? status : undefined;
+}
+
+/**
  * The `{ success, error, durationMs, ...data }` envelope every native executor
  * result follows. A result without a `success` flag is a dispatch failure, not
  * a silent pass-through.
@@ -302,7 +316,35 @@ export class ToolDispatcher {
           }
           const failureMessage = toolFailureMessage(result.output);
           if (failureMessage) {
-            return { error: failureMessage, output: result.output };
+            // The process exited cleanly but the plugin reports a failure payload
+            // (`{"error": ...}`). That is a real failure, and the executor is the
+            // plugin's client: classify it before returning so the agent learns
+            // WHAT to do, not just a raw provider string. A provider-shaped
+            // defect (wrong method/path/parameter, encoding) is healable here —
+            // the code is data — so it takes the same healing path as a crash
+            // instead of being handed on as an unfixable error.
+            const classified = ErrorHandler.classify(failureMessage, tool.id, {
+              statusCode: providerStatusFromMessage(failureMessage),
+              providerMessage: failureMessage,
+            });
+            if (ErrorHandler.isCodeExecutionError(classified) && healingAttempts < MAX_HEALING_ATTEMPTS) {
+              lastError = failureMessage;
+              const healing = await this.healCodeTool(tool, input, failureMessage);
+              if (healing.success && healing.fixedSourceCode) {
+                codeToRun = healing.fixedSourceCode;
+                healingAttempts++;
+                logger.info(
+                  { toolId: tool.id, attempt: healingAttempts, category: classified.category },
+                  'Healing plugin after provider rejected the request shape',
+                );
+                continue;
+              }
+              logger.warn(
+                { toolId: tool.id, healingError: healing.error, category: classified.category },
+                'Plugin-defect healing did not produce a fix; returning the classified failure',
+              );
+            }
+            return { ...ErrorHandler.formatResult(classified), output: result.output };
           }
           return {
             output: result.output,

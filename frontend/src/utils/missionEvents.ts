@@ -1549,7 +1549,11 @@ export interface MissionExecutionSummary {
 }
 
 export function userFacingTaskTitle(title: string | undefined, taskId?: string): string {
-  const cleaned = (title || '').trim();
+  // A title that is only the task's own internal id carries no human meaning;
+  // fall through to the generic label rather than echoing an identifier.
+  const rawTitle = (title || '').trim();
+  const isBareIdentifier = Boolean(taskId) && (rawTitle === taskId || rawTitle === '');
+  const cleaned = isBareIdentifier ? '' : rawTitle;
   if (
     /(?:resolve mission completion gaps|resolve phase gap|address phase gap|address remaining phase requirement|phase|mission-recovery|amendment|attempt\s+\d+)/i.test(cleaned)
   ) {

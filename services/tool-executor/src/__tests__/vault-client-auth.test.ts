@@ -178,9 +178,24 @@ describe('vault client service-token auth', () => {
     expect(store?.headers['x-tenant-id']).toBeUndefined();
   });
 
-  it('fails loudly when the service credentials are not configured', () => {
+  it('derives the service key from JWT_SECRET when no explicit key is configured', () => {
+    // No new env var is required: the auth service seeds the account from the
+    // same derivation at startup, so an unset TOOL_EXECUTOR_SERVICE_ID/_API_KEY
+    // must still yield a usable identity rather than failing.
     delete process.env[SERVICE_ID_ENV];
-    expect(() => serviceCredentials()).toThrow(/TOOL_EXECUTOR_SERVICE_ID/);
+    delete process.env[SERVICE_API_KEY_ENV];
+    process.env.JWT_SECRET = 'shared-jwt-secret';
+    const creds = serviceCredentials();
+    expect(creds.serviceId).toBe('tool-executor');
+    expect(creds.apiKey).toMatch(/^[a-f0-9]{32}$/);
+    delete process.env.JWT_SECRET;
+  });
+
+  it('fails loudly when neither a service key nor JWT_SECRET is configured', () => {
+    delete process.env[SERVICE_ID_ENV];
+    delete process.env[SERVICE_API_KEY_ENV];
+    delete process.env.JWT_SECRET;
+    expect(() => serviceCredentials()).toThrow(/JWT_SECRET/);
   });
 
   it('re-mints after the freshness window expires', async () => {

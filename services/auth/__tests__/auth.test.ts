@@ -2,7 +2,7 @@ import request from 'supertest';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
-import authRoutes, { adminSeedReady } from '../src/routes/auth';
+import authRoutes, { adminSeedReady, authTokenService } from '../src/routes/auth';
 import { TokenService, USER_TOKEN_TTL_SECONDS } from '../src/services/TokenService';
 import { RBACService } from '../src/services/RBACService';
 
@@ -281,8 +281,9 @@ describe('Auth', () => {
       expect(response.body.error).toBe('Invalid or expired token');
     });
 
-    it('rejects a well-signed user token older than the refresh window', async () => {
+    it('rejects a well-signed user token expired beyond the refresh grace window', async () => {
       const now = Math.floor(Date.now() / 1000);
+      // Two days past a 30-day window: genuinely too old to refresh.
       const expired = jwt.sign({
         sub: 'user-admin',
         tenantId: 'tenant-1',
@@ -290,13 +291,54 @@ describe('Auth', () => {
         roles: ['admin'],
         permissions: ['read', 'write', 'delete'],
         type: 'user',
-        iat: now - (8 * 24 * 60 * 60),
-        exp: now - (8 * 24 * 60 * 60),
-      }, process.env.JWT_SECRET || 'test-expired-token-secret');
+        iat: now - (40 * 24 * 60 * 60),
+        exp: now - (32 * 24 * 60 * 60),
+      }, authTokenService.secret);
 
       const response = await request(app)
         .post('/api/auth/refresh')
         .send({ token: expired });
+
+      expect(response.status).toBe(401);
+    });
+
+    it('refreshes a well-signed user token that expired moments ago', async () => {
+      // The browser refreshes ahead of expiry; when it is a little late the token
+      // is already expired. That must never eject a validly logged-in user.
+      const now = Math.floor(Date.now() / 1000);
+      for (const lateBy of [1, 60, 3600]) {
+        const justExpired = jwt.sign({
+          sub: 'user-admin',
+          tenantId: 'tenant-1',
+          orgId: 'org-1',
+          roles: ['admin'],
+          permissions: ['read', 'write', 'delete'],
+          type: 'user',
+          iat: now - (7 * 24 * 60 * 60) - lateBy,
+          exp: now - lateBy,
+        }, authTokenService.secret);
+
+        const response = await request(app)
+          .post('/api/auth/refresh')
+          .send({ token: justExpired });
+
+        expect(response.status).toBe(200);
+        expect(typeof response.body.token).toBe('string');
+      }
+    });
+
+    it('still rejects a token signed with a different secret, however recently it expired', async () => {
+      const now = Math.floor(Date.now() / 1000);
+      const forged = jwt.sign({
+        sub: 'user-admin',
+        type: 'user',
+        iat: now - 60,
+        exp: now - 1,
+      }, 'attacker-secret');
+
+      const response = await request(app)
+        .post('/api/auth/refresh')
+        .send({ token: forged });
 
       expect(response.status).toBe(401);
     });

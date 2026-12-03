@@ -91,6 +91,10 @@ export class ToolConfigResolver {
         }
       }
     } catch (err) {
+      // A lookup that could not be completed means this field is not known to be
+      // configured; the caller treats that as "missing" and the execution is
+      // aborted with the actionable configuration error. The vault cause is
+      // logged here so an operator outage is not silent.
       logger.warn({ err, toolId: tool.id, credentialKey }, 'Failed to resolve credential from vault');
     }
     return undefined;

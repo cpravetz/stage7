@@ -415,7 +415,10 @@ export class MissionOrchestrator {
         state.outputs.reason = sanitizeAgentMessage(
           terminal.status === 'awaiting_review'
             ? 'The mission reached a safe pause. Resume it to retry only the remaining work; completed work will not be repeated.'
-            : terminal.reason,
+            // Recovery that exhausted its attempts already knows WHY it stopped
+            // (e.g. it made no progress after several approaches). That is more
+            // specific than the generic gap restatement, so prefer it.
+            : completion.reason || terminal.reason,
           'The mission needs review before it can finish.',
         ).text;
         if (terminal.status === 'awaiting_review' && terminal.question) {

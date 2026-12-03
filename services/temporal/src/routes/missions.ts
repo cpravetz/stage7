@@ -345,14 +345,28 @@ router.post(
           },
         );
       }
-      // OD-19 D3: the resume catch-all never ships the raw cause — a fixed,
-      // safe message goes to the client; the log keeps the cause keyed by
-      // requestId.
+      // The resume catch-all never ships a raw stack or an internal identifier.
+      // A Stage7Error raised by the resume path already carries a client-safe,
+      // actionable message and the right status (422 when the operator's input
+      // or configuration is the problem, 502/503 when a dependency is). Anything
+      // else is genuinely unexpected and keeps the fixed, request-id-joinable
+      // envelope below.
+      if (error instanceof Stage7Error) {
+        logger.error(
+          { workflowId, requestId: req.id, statusCode: error.statusCode, err: error.message, details: error.details },
+          'Mission resume rejected',
+        );
+        throw new Stage7Error(error.message, error.statusCode, {
+          ...error.details,
+          workflowId,
+          requestId: req.id,
+        });
+      }
       logger.error(
         { workflowId, requestId: req.id, err: error instanceof Error ? error.message : String(error) },
         'Mission resume failed',
       );
-      throw new Stage7Error('Mission could not resume.', 500, { workflowId });
+      throw new Stage7Error('Mission could not resume.', 500, { workflowId, requestId: req.id });
     }
     res.status(202).json({ status });
   }),

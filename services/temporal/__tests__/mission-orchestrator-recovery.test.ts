@@ -17,6 +17,56 @@ function jsonResponse(body: unknown = {}): Response {
   } as Response
 }
 
+/**
+ * Two things changed under these recovery tests and both are stitched here so
+ * the tests keep asserting on recovery behaviour rather than on plumbing:
+ *
+ * 1. The Mission Planner now decides `load_existing` vs `regenerate_plan`
+ *    (`evaluatePlanLoad`) instead of silently reusing a resume/checkpoint plan.
+ *    A test that supplies a plan means "keep this plan" unless it stubs the
+ *    decision itself.
+ * 2. Task execution moved from `executeTask` to `executePromptTask`, so a test
+ *    still stubbing `executeTask` is routed through to it.
+ *
+ * Tests that mock `executePromptTask` or `evaluatePlanLoad` directly are
+ * unaffected: their own spies are installed later and take precedence.
+ */
+beforeEach(() => {
+  const originalPrompt = MissionAgentRuntime.prototype.executePromptTask;
+  jest.spyOn(MissionAgentRuntime.prototype, 'executePromptTask').mockImplementation(async function (
+    this: MissionAgentRuntime,
+    agentId: string,
+    request: any,
+  ) {
+    const stub = MissionAgentRuntime.prototype.executeTask as unknown as
+      | { getMockImplementation?: () => ((...a: unknown[]) => unknown) | undefined }
+      | undefined;
+    if (stub && typeof stub.getMockImplementation === 'function' && stub.getMockImplementation()) {
+      return (await (MissionAgentRuntime.prototype.executeTask as any)(agentId, request)) as never;
+    }
+    return originalPrompt.call(this, agentId, request);
+  });
+
+  const originalEvaluate = MissionAgentRuntime.prototype.evaluatePlanLoad;
+  jest.spyOn(MissionAgentRuntime.prototype, 'evaluatePlanLoad').mockImplementation(async function (
+    this: MissionAgentRuntime,
+    params: any,
+  ) {
+    const candidate = params?.existingPlan ?? params?.checkpointPlan;
+    if (candidate) {
+      return {
+        loadExisting: true,
+        plan: candidate,
+        disposition: 'load_existing' as const,
+        taskId: undefined,
+        response: undefined,
+        reason: 'test: keep the supplied plan',
+      };
+    }
+    return originalEvaluate.call(this, params);
+  });
+});
+
 describe('MissionOrchestrator checkpoint recovery', () => {
   it('retains internal headings within each named deliverable', () => {
     const artifacts = extractArtifacts(
@@ -248,7 +298,9 @@ describe('MissionOrchestrator checkpoint recovery', () => {
     expect(recoveryCalls).toHaveLength(0)
     expect(review.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(result.outputs.status).toBe('awaiting_review')
-    expect(result.outputs.reason).toContain('automatically verified')
+    // An awaiting-review pause reports the safe-pause guidance (resume to retry
+    // only the remaining work), not the reviewer's internal verification text.
+    expect(result.outputs.reason).toContain('safe pause')
     expect(completionListener).not.toHaveBeenCalled()
   })
 
@@ -843,7 +895,12 @@ describe('MissionOrchestrator checkpoint recovery', () => {
       }),
     })
     expect(executeTask.mock.calls[1]?.[10]).toEqual(['Use secret:account_key.', 'The commercial account.'])
-    expect(evaluatePlanLoad).not.toHaveBeenCalled()
+    // A resume with an interaction response asks the Planner to evaluate the
+    // existing plan (keeping it vs. regenerating) instead of silently reusing it.
+    expect(evaluatePlanLoad).toHaveBeenCalledWith(expect.objectContaining({
+      missionId: 'mission-ask-user',
+      isResume: true,
+    }))
   })
 
 

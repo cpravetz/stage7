@@ -1,5 +1,5 @@
 import { Request } from 'express';
-import { Stage7Error, verifyTokenWithAuthService } from '@stage7/shared';
+import { Stage7Error, diagnoseTokenWithAuthService } from '@stage7/shared';
 
 export interface AuthenticatedTenantContext {
   tenantId: string;
@@ -16,10 +16,24 @@ function normalizeTenant(value: unknown): string | undefined {
 }
 
 async function verifyBearerTenant(token: string): Promise<AuthenticatedTenantContext | undefined> {
-  const payload = await verifyTokenWithAuthService(token);
-  const tenantId = normalizeTenant(payload?.tenantId || payload?.orgId);
+  const result = await diagnoseTokenWithAuthService(token);
+  const payload = result.payload;
+  if (!payload) {
+    // A bearer token that could not be checked because the auth service (or this
+    // caller's own identity) is unavailable is an infrastructure failure, not a
+    // rejected credential. Answering 401 there told callers to re-authenticate,
+    // which is never what fixes a service-identity outage.
+    if (result.failure === 'auth_unavailable') {
+      throw new Stage7Error(
+        'The authentication service could not verify the presented token; retry once it is reachable.',
+        503,
+      );
+    }
+    return undefined;
+  }
+  const tenantId = normalizeTenant(payload.tenantId || payload.orgId);
   if (!tenantId) return undefined;
-  return { tenantId, source: 'bearer', subject: payload?.sub };
+  return { tenantId, source: 'bearer', subject: payload.sub };
 }
 
 export async function resolveTenantContext(req: Request): Promise<AuthenticatedTenantContext | undefined> {

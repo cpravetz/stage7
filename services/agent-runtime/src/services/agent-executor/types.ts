@@ -211,6 +211,23 @@ export interface AgentAction {
   args: Record<string, unknown>
 }
 
+/**
+ * The tool-executor's own verdict on a failure, when it supplied one.
+ *
+ * The executor is the plugin's client: it saw the provider's response and knows
+ * whether the failure is a credential problem, a malformed request it can heal,
+ * or a provider rule. That verdict is more reliable than re-deriving a category
+ * from the error TEXT here, so when present it takes precedence.
+ */
+export interface ExecutorFailureClassification {
+  category?: string
+  owner?: 'self' | 'agent' | 'user' | 'provider' | 'none'
+  remediation?: string
+  retryable?: boolean
+  codeHealable?: boolean
+  statusCode?: number
+}
+
 /** The normalised outcome of running one action. */
 export interface ToolResult {
   isError: boolean
@@ -223,4 +240,6 @@ export interface ToolResult {
   binding?: Record<string, unknown>
   reconciliation?: Record<string, unknown>
   resolvedToolId?: string
+  /** The executor's structured failure verdict, when the failure came from a tool run. */
+  classified?: ExecutorFailureClassification
 }
