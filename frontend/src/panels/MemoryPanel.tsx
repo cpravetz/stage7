@@ -2,7 +2,9 @@ import { deriveMemoryEntries } from '../lib/memoryEntries';
 
 interface MemoryPanelProps {
   memoryContext: Record<string, unknown>;
-  setMemoryContext: React.Dispatch<React.SetStateAction<Record<string, unknown>>>;
+  // Plain setter (not Dispatch<SetStateAction>): the panel only ever sets a
+  // whole new blob, and EntityWorkspace binds edits to the autosave through it.
+  setMemoryContext: (value: Record<string, unknown>) => void;
 }
 
 export const MemoryPanel = ({ memoryContext, setMemoryContext }: MemoryPanelProps) => {
