@@ -23,6 +23,9 @@ const EntityWorkspace = () => {
   const events = useFeedStore((s) => s.events);
   const connected = useFeedStore((s) => s.connected);
 
+  const entity: Entity | null = selectedEntity || entities.find((e) => e.id === entityId) || null;
+  // Declared before the state hooks so the lazy initializer below can read it.
+
   // Global view state store
   const viewModel = useAssistantViewStore((s) => s.getOrCreate(entityId || ''));
   const setViewModelField = useAssistantViewStore((s) => s.setField);
@@ -45,7 +48,11 @@ const EntityWorkspace = () => {
   const [hitlApprovals, setHitlApprovals] = useState<HITLApproval[]>([]);
   const [loadingApprovals, setLoadingApprovals] = useState(false);
   const [hitlActionError, setHitlActionError] = useState<string | null>(null);
-  const [memoryContext, setMemoryContext] = useState<Record<string, unknown>>({});
+  // Initialized from the entity (declared above the hooks) so the Overview
+  // count and Memory panel agree on first render, before the selectedEntity
+  // effect runs — no transient zero-count state.
+  const [memoryContext, setMemoryContext] = useState<Record<string, unknown>>(() =>
+    entity?.memory || {});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -58,8 +65,6 @@ const EntityWorkspace = () => {
   const [transactionGuidanceEntries, setTransactionGuidanceEntries] = useState<string[]>([]);
   const [transactionInput, setTransactionInput] = useState('');
   const [metadataConfig, setMetadataConfig] = useState<Record<string, unknown>>({});
-
-  const entity: Entity | null = selectedEntity || entities.find((e) => e.id === entityId) || null;
 
   const runInputs = viewModel.runInputs || {};
   const setRunInputs = (updater: ((prev: Record<string, Record<string, unknown>>) => Record<string, Record<string, unknown>>) | Record<string, Record<string, unknown>>) => {
@@ -350,7 +355,7 @@ const EntityWorkspace = () => {
     return saveConfigurationWithBindings(undefined, { force: true });
   };
 
-  const saveConfigurationWithBindings = async (bindings?: ToolBinding[], options?: { force?: boolean }) => {
+  const saveConfigurationWithBindings = async (bindings?: ToolBinding[], options?: { force?: boolean; memoryOverride?: Record<string, unknown> }) => {
     if (!entity) return;
     const tbs = bindings || toolBindings;
     setSaving(true);
@@ -391,6 +396,12 @@ const EntityWorkspace = () => {
         transactionGuidance: transactionGuidanceEntries,
         tools: computedTools,
         metadata: metadataConfig,
+        // Memory panel edits (Update Timestamp / Clear Memory) must survive
+        // refetch; the blob is the wrapper shape the panels render from.
+        // The debounced autosave path passes the freshest value via
+        // memoryOverride because the memoryContext captured here would be
+        // stale by the time the timer fires.
+        memory: options?.memoryOverride ?? memoryContext,
       };
       await putJSON(`/api/workers/assistants/${encodeURIComponent(entity.id)}`, updates);
       setSaveError(null);
@@ -404,15 +415,23 @@ const EntityWorkspace = () => {
 
   // Debounced save helper: schedule save for updated bindings
   const saveTimerRef = useRef<number | null>(null);
-  const scheduleSave = (bindings?: ToolBinding[]) => {
+  const scheduleSave = (bindings?: ToolBinding[], memoryOverride?: Record<string, unknown>) => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = window.setTimeout(() => {
       // Autosave should be conservative; do not force.
-      saveConfigurationWithBindings(bindings, { force: false }).catch(() => {});
+      saveConfigurationWithBindings(bindings, { force: false, memoryOverride }).catch(() => {});
       saveTimerRef.current = null;
     }, 700) as unknown as number;
+  };
+
+  // Memory panel edits (Update Timestamp / Clear Memory) have no other
+  // save trigger: bind the state update to the debounced autosave so the
+  // edit persists. The freshest value rides along as memoryOverride.
+  const updateMemoryContext = (value: Record<string, unknown>) => {
+    setMemoryContext(value);
+    scheduleSave(undefined, value);
   };
 
   const handleHITLAction = async (approvalId: string, action: 'approved' | 'rejected') => {
@@ -590,7 +609,7 @@ const EntityWorkspace = () => {
         {activeTab === 'memory' && (
           <MemoryPanel
             memoryContext={memoryContext}
-            setMemoryContext={setMemoryContext}
+            setMemoryContext={updateMemoryContext}
           />
         )}
 

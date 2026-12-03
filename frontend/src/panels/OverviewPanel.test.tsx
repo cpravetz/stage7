@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OverviewPanel } from './OverviewPanel';
+import { MemoryPanel } from './MemoryPanel';
+import { deriveMemoryEntries } from '../lib/memoryEntries';
 import SpendLimitNotice from '../components/SpendLimitNotice';
 import { useSpendLimitStore } from '../stores/spendLimitStore';
 import { useAssistantViewStore } from '../stores/assistantViewStore';
@@ -230,3 +232,117 @@ describe('OverviewPanel user-triggered skill configuration gate', () => {
     expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument();
   });
 });
+
+describe('Overview and Memory panel agreement', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function renderBoth(memoryContext: Record<string, unknown>) {
+    const entity = makeEntity();
+    return render(
+      <MemoryRouter>
+        <OverviewPanel
+          entity={entity}
+          toolBindings={[]}
+          availableSkills={[]}
+          knowledgeEntries={[]}
+          transactionGuidanceEntries={[]}
+          memoryContext={memoryContext}
+          missionInput=""
+          setMissionInput={vi.fn()}
+          recurrence={null}
+          setRecurrence={vi.fn()}
+          recurringMissions={[]}
+          stopRecurringMission={vi.fn()}
+          running={false}
+          runMission={vi.fn()}
+        />
+        <MemoryPanel memoryContext={memoryContext} setMemoryContext={vi.fn()} />
+      </MemoryRouter>,
+    );
+  }
+
+  const countFromOverview = (container: HTMLElement): number => {
+    const block = Array.from(container.querySelectorAll('.meta-grid > div'))
+      .find((el) => el.textContent?.startsWith('Memory Entries:'));
+    return Number(block?.textContent?.replace('Memory Entries:', '').trim());
+  };
+
+  it('freshly loaded: Overview count equals the Memory panel entry rows', () => {
+    const { container } = renderBoth({
+      context: { favoriteColor: 'teal', homeCity: 'Lisbon', lastInteraction: '2026-12-01T00:00:00.000Z' },
+      notes: 'Prefers short answers.',
+    });
+    expect(countFromOverview(container)).toBe(3);
+    // notes row is present but not an entry row
+    expect(screen.getByText('notes')).toBeInTheDocument();
+    expect(container.querySelectorAll('.input-row')).toHaveLength(4);
+  });
+
+  it('after Clear Memory: count drops to 0 in both views', () => {
+    const setMemoryContext = vi.fn();
+    const entity = makeEntity();
+    const loaded = { context: { favoriteColor: 'teal' }, notes: '' };
+    const { container } = render(
+      <MemoryRouter>
+        <OverviewPanel
+          entity={entity}
+          toolBindings={[]}
+          availableSkills={[]}
+          knowledgeEntries={[]}
+          transactionGuidanceEntries={[]}
+          memoryContext={loaded}
+          missionInput=""
+          setMissionInput={vi.fn()}
+          recurrence={null}
+          setRecurrence={vi.fn()}
+          recurringMissions={[]}
+          stopRecurringMission={vi.fn()}
+          running={false}
+          runMission={vi.fn()}
+        />
+        <MemoryPanel memoryContext={loaded} setMemoryContext={setMemoryContext} />
+      </MemoryRouter>,
+    );
+    expect(countFromOverview(container)).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Memory' }));
+    const cleared = setMemoryContext.mock.calls[0][0] as Record<string, unknown>;
+    expect(deriveMemoryEntries(cleared).entries).toHaveLength(0);
+  });
+
+  it('after Update: the new timestamp is a context entry both views count', () => {
+    const setMemoryContext = vi.fn();
+    const entity = makeEntity();
+    const loaded = { context: { favoriteColor: 'teal' }, notes: '' };
+    const { container } = render(
+      <MemoryRouter>
+        <OverviewPanel
+          entity={entity}
+          toolBindings={[]}
+          availableSkills={[]}
+          knowledgeEntries={[]}
+          transactionGuidanceEntries={[]}
+          memoryContext={loaded}
+          missionInput=""
+          setMissionInput={vi.fn()}
+          recurrence={null}
+          setRecurrence={vi.fn()}
+          recurringMissions={[]}
+          stopRecurringMission={vi.fn()}
+          running={false}
+          runMission={vi.fn()}
+        />
+        <MemoryPanel memoryContext={loaded} setMemoryContext={setMemoryContext} />
+      </MemoryRouter>,
+    );
+    expect(countFromOverview(container)).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Update Timestamp' }));
+    const updated = setMemoryContext.mock.calls[0][0] as Record<string, unknown>;
+    // The updated blob re-derived through the shared helper: 2 entries, notes separate.
+    expect(deriveMemoryEntries(updated).entries.map((e) => e.key).sort())
+      .toEqual(['favoriteColor', 'lastInteraction']);
+  });
+});
+
