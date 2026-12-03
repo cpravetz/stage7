@@ -1090,6 +1090,7 @@ export class MissionClient {
         reconciliation?: { outcomeKnown?: boolean };
         classified?: { category?: string; owner?: string; remediation?: string };
         request?: { missingCredentials?: Array<{ label?: string; key?: string }> };
+        details?: { code?: string };
       } | undefined;
       try {
         const response = await httpRequest(
@@ -1110,7 +1111,30 @@ export class MissionClient {
           response.status >= 400 && response.status < 500 ? 422 : 502,
         );
       }
-      if (!execution || !response.ok || execution.status !== 'completed') {
+      if (response.status === 409 && execution?.details?.code === 'EXECUTION_RECORD_UNAVAILABLE') {
+        if (missingCredentials.some(({ key }) => !credentials[key])) {
+          throw new Stage7Error(
+            `The requested values for "${toolName}" could not be found. Configure them in Vault or Tools before continuing.`,
+            422,
+          );
+        }
+        const actionKey = pendingInteraction.actionReceipts?.find(
+          (receipt) => receipt.toolId === toolId && receipt.outcome === 'question_asked',
+        )?.actionKey || executionId.match(/:([a-f0-9]{64})$/i)?.[1];
+        if (!actionKey) {
+          throw new Stage7Error(
+            `The original "${toolName}" execution record is unavailable and its outcome cannot be verified. Check the destination before attempting this action again.`,
+            409,
+          );
+        }
+        logger.warn({ executionId, toolId }, 'Credential request execution record unavailable; continuing with an unknown outcome');
+        execution = {
+          status: 'completed',
+          toolId,
+          output: { error: 'The original execution record is unavailable; the action outcome is unknown.' },
+          outcomeKnown: false,
+        };
+      } else if (!execution || !response.ok || execution.status !== 'completed') {
         const remaining = execution?.request?.missingCredentials
           ?.map((credential) => credential.label || credential.key)
           .filter((value): value is string => typeof value === 'string');
@@ -1144,7 +1168,7 @@ export class MissionClient {
           : `${credentialRequest.toolName} did not complete: ${cause}.${hint ? ` ${hint}` : ''}`;
         throw new Stage7Error(
           message,
-          422,
+          response.status >= 500 ? 502 : response.status === 409 ? 409 : 422,
           {
             executionId: credentialRequest.executionId,
             toolId: credentialRequest.toolId,
@@ -1168,6 +1192,7 @@ export class MissionClient {
         const actionReceipt = (pendingInteraction.actionReceipts || []).find(
           (receipt) => receipt.toolId === credentialRequest.toolId && receipt.outcome === 'question_asked',
         );
+      const actionKey = actionReceipt?.actionKey || credentialRequest.executionId.match(/:([a-f0-9]{64})$/i)?.[1];
       const outcomeUnknown = execution.outcomeKnown === false || execution.reconciliation?.outcomeKnown === false;
       const failed = outcomeUnknown || failedToolOutput(execution.output);
       const completedReceipt = {
@@ -1179,7 +1204,7 @@ export class MissionClient {
         // Carry the executor's verdict to the agent. Without it the agent received
         // only the raw provider text and had to guess how to respond.
         ...(execution.classified ? { classified: execution.classified } : {}),
-        ...(actionReceipt?.actionKey ? { actionKey: actionReceipt.actionKey } : {}),
+        ...(actionKey ? { actionKey } : {}),
       };
       pendingInteraction = {
         ...pendingInteraction,
@@ -1191,7 +1216,7 @@ export class MissionClient {
         ]) as typeof pendingInteraction.actionReceipts,
       };
       interactionResponse = outcomeUnknown
-        ? `The requested values were securely supplied, but the outcome of "${credentialRequest.toolName}" is unknown. Do not repeat the action; investigate its result.`
+        ? `The requested values were saved securely, but the outcome of "${credentialRequest.toolName}" is unknown. Do not repeat the action; investigate its result.`
         : failed
           ? `The requested values were securely supplied, but "${credentialRequest.toolName}" failed: ${execution.error || 'see the recorded result'}. ${execution.classified?.remediation || 'Examine the recorded result and continue with a safe alternative.'}`
           : `The requested values were securely supplied. Tool Executor completed "${credentialRequest.toolName}". Use that verified result and do not repeat the action.`;

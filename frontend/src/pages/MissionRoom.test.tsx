@@ -70,6 +70,34 @@ describe('Mission Room review card', () => {
     expect(screen.getByText('Which account?')).toBeInTheDocument();
   });
 
+  it('shows the actionable credential submission error and keeps the form available', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/start')) {
+        return {
+          ok: false, status: 422, statusText: 'Unprocessable Entity',
+          json: async () => ({ error: 'The provider rejected the supplied credentials.' }),
+        };
+      }
+      if (init?.method === 'PUT') return { ok: true, json: async () => ({}) };
+      return { ok: true, text: async () => JSON.stringify({ tools: [] }) };
+    }));
+    renderRoom({
+      missionId: 'test', status: 'awaiting_review',
+      output: { outputs: { pendingInteraction: {
+        kind: 'user_input', phaseId: 'phase-1', taskId: 'task-1', taskTitle: 'Configure',
+        agentRole: 'executor', question: 'Provide the key.',
+        credentialRequest: {
+          executionId: 'exec-1', toolId: 'tool-1', toolName: 'Tool',
+          missingCredentials: [{ key: 'api_key', label: 'API key' }],
+        },
+      } } },
+    });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'test-value' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save values and continue' }));
+    expect(await screen.findAllByText('The provider rejected the supplied credentials.')).not.toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Save values and continue' })).toBeEnabled();
+  });
+
   it('does not show a pending interaction belonging to a different mission', () => {
     renderRoom({
       missionId: 'SMS112003',

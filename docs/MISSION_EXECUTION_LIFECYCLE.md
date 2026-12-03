@@ -19,6 +19,12 @@ This is a business/workflow description. It intentionally omits code-level detai
 | **Mission Executor** | The action-taking agent: performs tasks, creates/uses tools, delegates, and produces artifacts. The only role that causes side effects. |
 | **Sub-agent** | A delegated child execution spawned by the Mission Executor for a bounded piece of work. |
 | **Tool Executor service** | Runs registered tools, manages credentials/permissions, resolves or generates missing capabilities. |
+
+Tool execution records are persisted to the artifacts service and mirrored locally.
+Docker Compose stores the local mirror in the tool-executor data volume. If an
+older interrupted mission's execution record is unavailable, continuing after
+saving its credentials marks the action outcome unknown; the agent must verify
+the outcome rather than repeat a potentially completed side effect.
 | **Mission Orchestrator** | The in-process engine that sequences phases/tasks, applies reviews, and persists checkpoints to Artifacts. A Temporal `missionWorkflow` implementation also exists but is **not wired** (see Phase 2). |
 
 The **Planner**, **Director**, **Phase Reviewer**, and **Mission Evaluator** are autonomous agents in their own right — each runs its own bounded reasoning loop against the Brain, with its own model routing and context. They differ from the **Mission Executor** only in authority: they propose, decide, and judge, while the Executor is the only role that performs side effects (through tools) and delegates to sub-agents. Treating any of them as "just the Brain" hides where autonomy and accountability actually sit.

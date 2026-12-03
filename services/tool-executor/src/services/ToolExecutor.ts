@@ -1098,7 +1098,14 @@ async submitCredentials(executionId: string, submission: { credentials: Record<s
   if (!pending) {
     const existing = await this.getExecutionRecord(key);
     if (existing && this.isTerminalLifecycle(existing.status)) return this.executionFromRecord(existing);
-    throw new Error(`No pending credential request for execution ${key}`);
+    if (!existing) {
+      throw new Stage7Error(
+        'The original tool execution record is unavailable; its outcome must be verified before repeating the action.',
+        409,
+        { code: 'EXECUTION_RECORD_UNAVAILABLE', executionId: key },
+      );
+    }
+    throw new Stage7Error('The tool execution is not awaiting credentials.', 409, { executionId: key, status: existing.status });
   }
 
 const resolvedCredentials: Record<string, string> = {};

@@ -200,6 +200,7 @@ services:
       - STAGE7_ASSISTANTS=${STAGE7_ASSISTANTS}
       - TOOL_STORE_DIR=/var/lib/stage7/tool-executor/tools
       - PLUGIN_DEPLOY_DIR=/var/lib/stage7/tool-executor/plugins
+      - EXECUTION_RECORD_DIR=/var/lib/stage7/tool-executor/executions
     # Generated plugins are validated in an isolated bubblewrap sandbox that
     # calls unshare(CLONE_NEWUSER/CLONE_NEWNET/CLONE_NEWPID). Docker Desktop's
     # LinuxKit kernel suppresses unprivileged user namespaces, and the default
