@@ -29,7 +29,14 @@ minSalary: { type: 'number', description: 'Minimum target compensation. Defaults
 maxSalary: { type: 'number', description: 'Maximum target compensation. Defaults to your saved preference.' },
 autoApplyThreshold: { type: 'number', description: 'If set, automatically submit an application (via Apply to Jobs) to every ranked job scoring at or above this fit score' },
   minRoleScore: { type: 'number', description: 'Hide roles whose title matches none of the searched roles. Defaults to 0.01 when job titles were given, which keeps only roles that matched the search; set to 0 to see everything discovered, including off-target listings.' },
-profileId: { type: 'string', default: 'default', description: 'Profile ID to use for preferences and target roles' },
+profileId: {
+  type: 'string',
+  default: 'default',
+  description: 'Profile ID to use for preferences and target roles',
+  format: 'reference',
+  'x-referenceSource': 'career-profiles',
+  'x-referenceLabel': 'your saved profiles',
+},
   dryRun: { type: 'boolean', description: 'Preview auto-applications without submitting; defaults to true', default: true },
 },
 };

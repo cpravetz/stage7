@@ -7,7 +7,7 @@ import { ToolNotFoundError, ValidationError } from '../utils/errors'
 import { asyncHandler, requireTenantContext } from '@stage7/shared'
 import logger from '../utils/logger'
 import { toolRegistry as registry, executor, pluginGenerator as generator } from '../utils/sharedInstance'
-import { readFile } from 'fs/promises'
+import { readFile, readdir } from 'fs/promises'
 import { join, basename } from 'path'
 import { mcpToolExecutive } from '../services/MCPToolExecutive'
 import { renderPermissionPrompt } from '../services/ToolPermissionService'
@@ -499,6 +499,97 @@ router.get(
         tags: (t as any).tags || [],
       }))
       res.json({ success: true, data: { listings, source: sourceId, workspaceId } })
+      return
+    }
+
+    // Career profiles (OD-24 D1): the canonical profiles/<profileId> store written by
+    // Profile Intake and migrated read-through from the legacy profilePath keys. Each
+    // saved profile becomes one option: value is the profileId the skills submit, the
+    // label is the person (personal.name) or the headline when the name is absent.
+    if (safeSourceId === 'career-profiles') {
+      const profilePaths = [
+        join(careerHome, 'profiles'),
+        join('/tmp', 'stage7-store', 'profiles'),
+      ]
+      const seenProfileIds = new Set<string>()
+      const profiles: Array<{ value: string; label: string }> = []
+      for (const dirPath of profilePaths) {
+        let entries: string[]
+        try {
+          entries = (await readdir(dirPath))
+            .filter((f) => f.endsWith('.json'))
+            .sort()
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+            logger.warn({ err, sourceId, path: dirPath }, 'Failed to read profiles store directory')
+          }
+          continue
+        }
+        for (const entry of entries) {
+          const profileId = entry.replace(/\.json$/, '')
+          if (seenProfileIds.has(profileId)) continue
+          try {
+            const data = JSON.parse(await readFile(join(dirPath, entry), 'utf-8'))
+            if (!data || typeof data !== 'object' || Array.isArray(data)) continue
+            const name = typeof (data as any).personal?.name === 'string' ? (data as any).personal.name.trim() : ''
+            const headline = typeof (data as any).personal?.headline === 'string' ? (data as any).personal.headline.trim() : ''
+            const label = name || headline || profileId
+            seenProfileIds.add(profileId)
+            profiles.push({ value: profileId, label })
+          } catch (err) {
+            logger.warn({ err, sourceId, path: join(dirPath, entry) }, 'Failed to read profile store file')
+          }
+        }
+        // The ASSISTANT_HOME copy is authoritative; only fall through to the shared
+        // collection store when it yielded nothing.
+        if (profiles.length > 0) break
+      }
+      res.json({ success: true, data: { listings: profiles, source: sourceId, workspaceId } })
+      return
+    }
+
+    // Scriptwriting cast (OD-24 D1): the shared characters/<scriptId> rosters written by
+    // the Scene, Beat & Dialogue Copilot on save. Each saved character record is one
+    // option, valued by name so a picked name is the cue the dialogue writer uses.
+    if (safeSourceId === 'scriptwriting-characters') {
+      const castPaths = [
+        join(careerHome, 'characters'),
+        join('/tmp', 'stage7-store', 'characters'),
+      ]
+      const seenNames = new Set<string>()
+      const characters: Array<{ value: string; label: string }> = []
+      for (const dirPath of castPaths) {
+        let entries: string[]
+        try {
+          entries = (await readdir(dirPath))
+            .filter((f) => f.endsWith('.json'))
+            .sort()
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+            logger.warn({ err, sourceId, path: dirPath }, 'Failed to read characters store directory')
+          }
+          continue
+        }
+        for (const entry of entries) {
+          try {
+            const data = JSON.parse(await readFile(join(dirPath, entry), 'utf-8'))
+            if (!Array.isArray(data)) continue
+            for (const record of data) {
+              if (!record || typeof record !== 'object') continue
+              const name = typeof (record as any).name === 'string' ? (record as any).name.trim() : ''
+              if (!name || seenNames.has(name)) continue
+              seenNames.add(name)
+              characters.push({ value: name, label: name })
+            }
+          } catch (err) {
+            logger.warn({ err, sourceId, path: join(dirPath, entry) }, 'Failed to read characters store file')
+          }
+        }
+        // The ASSISTANT_HOME copy is authoritative; only fall through to the shared
+        // collection store when it yielded nothing.
+        if (characters.length > 0) break
+      }
+      res.json({ success: true, data: { listings: characters, source: sourceId, workspaceId } })
       return
     }
 

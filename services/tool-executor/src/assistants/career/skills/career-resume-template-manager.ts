@@ -21,6 +21,9 @@ const RESUME_TEMPLATE_MANAGER_INPUT = {
     id: {
       type: 'string',
       description: 'Template ID (required for get/delete, optional for save to update existing)',
+      format: 'reference',
+      'x-referenceSource': 'career-resume-template-manager',
+      'x-referenceLabel': 'your saved resumes and templates',
     },
     name: {
       type: 'string',
