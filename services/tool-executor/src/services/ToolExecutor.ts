@@ -1,5 +1,5 @@
 import { createContextPolicy } from '../adk';
-import { httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { httpRequest, interServiceTimeoutMs, Stage7Error } from '@stage7/shared';
 import {
   Tool, ToolExecution, WorkflowState, CredentialRequest, CredentialRequiredError, ConfirmationRequiredError,
   CrossObjectHandoffError, ApprovalSummary, HandoffRequest, RuntimeWorkflow, RuntimeWorkflowAction,
@@ -7,6 +7,7 @@ import {
 } from '../types';
 import logger from '../utils/logger';
 import { ErrorHandler } from '../utils/ErrorHandler';
+import type { ClassifiedError } from '../utils/ErrorHandler';
 import { SpendLimitReachedError } from '../utils/errors';
 import { credentialProvider } from '../services/CredentialProvider';
 import { MCPClient, MCPHTTPClient, MCPServerConfig, substituteMcpCredentials } from '../services/MCPClient';
@@ -685,6 +686,19 @@ export class ToolExecutor {
 
       const reconciliation = (opts as any)?.__reconciliation as ExecutionReconciliation | undefined;
       const mergedOutput = this.mergeExecutionReconciliation(output, reconciliation);
+      const failureText = executionFailed
+        ? String((mergedOutput as any)?.error ?? output?.error)
+        : executorError !== undefined
+          ? String(executorError)
+          : undefined;
+      // A dispatch result carrying `classified` already says who can fix the
+      // failure (the dispatcher classified it where it saw the provider). Honour
+      // that; otherwise classify here so every failed run tells the agent what to
+      // do rather than handing back an opaque string.
+      const dispatchClassified = (output as { classified?: ClassifiedError } | undefined)?.classified;
+      const classified = executionFailed
+        ? dispatchClassified ?? (failureText ? ErrorHandler.classify(failureText, tool.id) : undefined)
+        : undefined;
       const result: ToolExecution = {
         executionId,
         idempotencyKey: executionId,
@@ -692,15 +706,12 @@ export class ToolExecutor {
         toolName: tool.name,
         input,
         output: mergedOutput as any,
-        ...(executionFailed
-          ? { error: String((mergedOutput as any)?.error ?? output?.error) }
-          : executorError !== undefined
-            ? { error: String(executorError) }
-            : {}),
+        ...(failureText !== undefined ? { error: failureText } : {}),
         status: executionFailed ? 'failed' : 'completed',
         workflowState: this.getWorkflowState(executionId),
         startedAt,
         completedAt,
+        ...(classified ? { classified } : {}),
         workspaceId: opts?.workspaceId,
         assistantId: opts?.assistantId,
         context: opts?.context,
@@ -750,6 +761,9 @@ export class ToolExecutor {
         input,
         error: errorMessage,
         status: 'failed',
+        // A thrown failure is still a failure the agent must be able to cope
+        // with; classify it so the message it receives is actionable.
+        classified: ErrorHandler.classify(errorMessage, tool.id),
         workflowState: this.getWorkflowState(executionId),
         startedAt,
         completedAt,
@@ -874,6 +888,19 @@ export class ToolExecutor {
 
       const reconciliation = (opts as any)?.__reconciliation as ExecutionReconciliation | undefined;
       const mergedOutput = this.mergeExecutionReconciliation(output, reconciliation);
+      const failureText = executionFailed
+        ? String((mergedOutput as any)?.error ?? output?.error)
+        : executorError !== undefined
+          ? String(executorError)
+          : undefined;
+      // A dispatch result carrying `classified` already says who can fix the
+      // failure (the dispatcher classified it where it saw the provider). Honour
+      // that; otherwise classify here so every failed run tells the agent what to
+      // do rather than handing back an opaque string.
+      const dispatchClassified = (output as { classified?: ClassifiedError } | undefined)?.classified;
+      const classified = executionFailed
+        ? dispatchClassified ?? (failureText ? ErrorHandler.classify(failureText, tool.id) : undefined)
+        : undefined;
       const result: ToolExecution = {
         executionId,
         idempotencyKey: executionId,
@@ -881,15 +908,12 @@ export class ToolExecutor {
         toolName: tool.name,
         input,
         output: mergedOutput as any,
-        ...(executionFailed
-          ? { error: String((mergedOutput as any)?.error ?? output?.error) }
-          : executorError !== undefined
-            ? { error: String(executorError) }
-            : {}),
+        ...(failureText !== undefined ? { error: failureText } : {}),
         status: executionFailed ? 'failed' : 'completed',
         workflowState: this.getWorkflowState(executionId),
         startedAt,
         completedAt,
+        ...(classified ? { classified } : {}),
         workspaceId: opts?.workspaceId,
         assistantId: opts?.assistantId,
         context: opts?.context,
@@ -977,6 +1001,9 @@ export class ToolExecutor {
         input,
         error: errorMessage,
         status: 'failed',
+        // A thrown failure is still a failure the agent must be able to cope
+        // with; classify it so the message it receives is actionable.
+        classified: ErrorHandler.classify(errorMessage, tool.id),
         workflowState: this.getWorkflowState(executionId),
         startedAt,
         completedAt,
@@ -1082,9 +1109,26 @@ resolvedCredentials[key] = submittedValue;
 continue;
 }
 
-const storedValue = await credentialProvider.resolve({ vaultSecretId: vaultReference[1] });
+let storedValue: string | undefined;
+try {
+storedValue = await credentialProvider.resolve({ vaultSecretId: vaultReference[1] });
+} catch (error) {
+// The vault could not be asked (no service identity, auth service or vault
+// down). That is not the user's mistake and not a missing secret: answer
+// 503 and keep the cause so the mission can report what to fix.
+logger.error({ executionId, credentialKey: key, err: error instanceof Error ? error.message : String(error) }, 'Could not reach the vault to resolve a submitted credential');
+throw new Stage7Error(
+`The submitted Vault value for credential "${key}" could not be read because the Vault lookup failed: ${error instanceof Error ? error.message : String(error)}`,
+(error as { statusCode?: unknown })?.statusCode === 503 ? 503 : 502,
+{ credentialKey: key, executionId },
+);
+}
 if (storedValue === undefined) {
-throw new Error(`Could not resolve the submitted Vault value for credential "${key}"`);
+throw new Stage7Error(
+`The submitted Vault reference for credential "${key}" does not resolve to a stored secret (vault://${vaultReference[1]}).`,
+422,
+{ credentialKey: key, executionId },
+);
 }
 
 let credentialValue = storedValue;
@@ -1093,14 +1137,26 @@ let bundle: unknown;
 try {
 bundle = JSON.parse(storedValue) as unknown;
 } catch {
-throw new Error('The submitted Vault credential bundle is not valid JSON');
+throw new Stage7Error(
+`The submitted Vault credential bundle for "${key}" is not valid JSON.`,
+422,
+{ credentialKey: key, executionId },
+);
 }
 if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
-throw new Error('The submitted Vault credential bundle must be a JSON object');
+throw new Stage7Error(
+`The submitted Vault credential bundle for "${key}" must be a JSON object.`,
+422,
+{ credentialKey: key, executionId },
+);
 }
 const fieldValue = (bundle as Record<string, unknown>)[key];
 if (typeof fieldValue !== 'string') {
-throw new Error(`The submitted credential bundle is missing a string value for "${key}"`);
+throw new Stage7Error(
+`The submitted credential bundle is missing a string value for "${key}".`,
+422,
+{ credentialKey: key, executionId },
+);
 }
 credentialValue = fieldValue;
 }

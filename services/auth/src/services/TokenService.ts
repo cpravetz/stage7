@@ -18,6 +18,15 @@ let warnedAboutDefaultSecret = false;
 export class TokenService {
   private jwtSecret: string;
 
+  /**
+   * The secret this instance signs and verifies with. Read-only accessor so a
+   * test can mint tokens the same instance will accept instead of guessing at
+   * the development fallback (which is deliberately process-random).
+   */
+  get secret(): string {
+    return this.jwtSecret;
+  }
+
   constructor(secret?: string) {
     if (secret) {
       this.jwtSecret = secret;
@@ -73,18 +82,27 @@ export class TokenService {
     }
   }
 
+  /**
+   * Verify a token that may already be expired, provided it expired no longer
+   * than `windowSeconds` ago. The window is measured from `exp` (expiry), not
+   * `iat` (issue time): measuring from `iat` makes the window end exactly when
+   * the token does, so a refresh even slightly late is rejected and the user is
+   * ejected to login for merely being slow. Signature, type and claims are still
+   * fully verified; only lateness is forgiven.
+   */
   verifyExpiredTokenWithinWindow(token: string, windowSeconds: number): TokenPayload | null {
     try {
       const decoded = jwt.verify(token, this.jwtSecret, { ignoreExpiration: true }) as TokenPayload;
       if (
         decoded.type !== 'user'
-        || typeof decoded.iat !== 'number'
         || typeof decoded.exp !== 'number'
-        || decoded.iat < Math.floor(Date.now() / 1000) - windowSeconds
       ) {
         return null;
       }
-      return decoded;
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      // Still valid: fine. Expired: only within the grace window.
+      if (decoded.exp > nowSeconds - windowSeconds) return decoded;
+      return null;
     } catch {
       return null;
     }

@@ -63,12 +63,25 @@ export function parseVaultSecretNames(data: unknown): string[] {
     .filter((name): name is string => typeof name === 'string' && name.length > 0);
 }
 
-/** List secret names visible to the service token. Throws a typed 502 on network failure and non-OK status. */
+/**
+ * List secret names visible to the service token. Throws on an infrastructure
+ * failure: a network error, a missing/unmintable service identity (the mint
+ * error names the exact missing env vars), or a 5xx from the vault.
+ */
 export async function listVaultSecretNames(timeoutMs?: number): Promise<string[]> {
+  // Minted first and separately so an identity problem reports itself instead of
+  // being captured below and relabelled as an unreachable vault.
+  let headers: Record<string, string>;
+  try {
+    headers = await vaultAuthHeaders();
+  } catch (error) {
+    if (error instanceof Stage7Error) throw error;
+    throw new Stage7Error('Service token minting failed', 502);
+  }
   let response: Awaited<ReturnType<typeof httpRequest>>;
   try {
     response = await httpRequest(`${vaultBaseUrl()}/api/vault/secrets`, {
-      headers: await vaultAuthHeaders(),
+      headers,
       timeoutMs: timeoutMs ?? interServiceTimeoutMs(),
     });
   } catch (error) {
@@ -89,11 +102,34 @@ export interface VaultDecryptResult {
 }
 
 /**
- * Decrypt a secret by id or by name. Network failures throw; HTTP outcomes
- * (including 404, which callers may want to pair with `ensureVaultSecret`)
- * are returned so callers can branch on them.
+ * Decrypt a secret by id or by name. HTTP outcomes (including 404, which
+ * callers may want to pair with `ensureVaultSecret`) are returned so callers
+ * can branch on them.
+ *
+ * An infrastructure failure — no service identity, the auth service being
+ * unreachable, or the vault itself failing — throws. It must NOT be reported
+ * as "secret not found": credential resolution would then conclude the
+ * operator never saved the value and prompt for it again, and the real cause
+ * (a deployment misconfiguration) would never surface.
  */
 export async function decryptVaultSecret(
+  ref: { byId?: string; byName?: string },
+): Promise<VaultDecryptResult> {
+  try {
+    return await decryptVaultSecretUnclassified(ref);
+  } catch (error) {
+    // A missing service identity (503, thrown by the token mint) keeps its own
+    // status and message. Every other failure here is upstream: the vault or the
+    // auth service, which the caller may retry — operationally a 502.
+    if (error instanceof Stage7Error && error.statusCode === 503) throw error;
+    if (error instanceof Stage7Error) throw new Stage7Error(error.message, 502, error.details);
+    throw new Stage7Error('Vault request failed', 502, {
+      cause: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+async function decryptVaultSecretUnclassified(
   ref: { byId?: string; byName?: string },
 ): Promise<VaultDecryptResult> {
   const base = assertVaultBaseUrl();
@@ -104,8 +140,25 @@ export async function decryptVaultSecret(
     // Unreachable for the fixed paths above; kept as a guard if path building changes.
     throw new Stage7Error('Vault rejected the credential lookup', 502);
   }
-  const response = await httpRequest(target.toString(), { headers: await vaultAuthHeaders(), timeoutMs: interServiceTimeoutMs() });
+  const requestTimeoutMs = interServiceTimeoutMs();
+  // getServiceToken() happens first and separately: its errors name the exact
+  // missing env vars / unreachable auth service, and must not be relabelled
+  // as a vault network failure.
+  const headers = await vaultAuthHeaders();
+  let response: Awaited<ReturnType<typeof httpRequest>>;
+  try {
+    response = await httpRequest(target.toString(), { headers, timeoutMs: requestTimeoutMs });
+  } catch (error) {
+    logger.error({ err: error instanceof Error ? error.message : String(error) }, 'Vault secret lookup request failed');
+    throw new Stage7Error('Vault is unreachable', 502);
+  }
   if (!response.ok) {
+    // 5xx means the vault could not service the lookup (including "it could not
+    // verify the caller's token"); only 4xx is a statement about the secret
+    // itself, so all 5xx are reported as an unreachable/answered-in-error vault.
+    if (response.status >= 500) {
+      throw new Stage7Error('Vault is unreachable', 502, { status: response.status });
+    }
     return { status: response.status, ok: false };
   }
   const data = (await response.json()) as { plaintext?: string };

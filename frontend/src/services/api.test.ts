@@ -103,6 +103,52 @@ describe('api response interceptor (the one refresh path)', () => {
     expect(console.error).toHaveBeenCalled();
   });
 
+  it('does not clear the session when the refresh call is rate limited (429)', async () => {
+    // A rate-limited refresh means the token was never judged. Ejecting the user
+    // to login for it turned a transient throttle into a forced sign-out.
+    localStorage.setItem('token', 'stale-token');
+    const location = { href: '' };
+    Object.defineProperty(window, 'location', { configurable: true, value: location });
+    stubAdapter(async (config) => {
+      if (config.url === refreshUrl) {
+        throw Object.assign(new Error('too many requests'), { response: { status: 429 } });
+      }
+      return { data: { ok: true }, status: 200, headers: {} };
+    });
+
+    await expect(
+      getRejectedHandler()({
+        response: { status: 401 },
+        config: { url: '/api/brain/things', method: 'get', headers: {} },
+      })
+    ).rejects.toBeDefined();
+
+    expect(localStorage.getItem('token')).toBe('stale-token');
+    expect(location.href).toBe('');
+  });
+
+  it('does not clear the session when the refresh call fails with a 5xx', async () => {
+    localStorage.setItem('token', 'stale-token');
+    const location = { href: '' };
+    Object.defineProperty(window, 'location', { configurable: true, value: location });
+    stubAdapter(async (config) => {
+      if (config.url === refreshUrl) {
+        throw Object.assign(new Error('bad gateway'), { response: { status: 502 } });
+      }
+      return { data: { ok: true }, status: 200, headers: {} };
+    });
+
+    await expect(
+      getRejectedHandler()({
+        response: { status: 401 },
+        config: { url: '/api/brain/things', method: 'get', headers: {} },
+      })
+    ).rejects.toBeDefined();
+
+    expect(localStorage.getItem('token')).toBe('stale-token');
+    expect(location.href).toBe('');
+  });
+
   it('clears the session when refresh reports the token is invalid', async () => {
     localStorage.setItem('token', 'expired-token');
     const location = { href: '' };

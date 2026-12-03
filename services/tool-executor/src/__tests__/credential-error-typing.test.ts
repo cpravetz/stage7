@@ -91,8 +91,15 @@ describe('credential resolution errors are typed (OD-19 D3)', () => {
     await listen(auth);
     const prevAuth = process.env.AUTH_URL;
     const prevVault = process.env.VAULT_URL;
+    const prevId = process.env[SERVICE_ID_ENV];
+    const prevKey = process.env[SERVICE_API_KEY_ENV];
     process.env.AUTH_URL = url(auth);
     process.env.VAULT_URL = unreachableUrl;
+    // A service identity must exist for minting to succeed; otherwise the failure
+    // is the local 503 (no identity), not the unreachable vault this test is about.
+    process.env[SERVICE_ID_ENV] = 'tool-executor';
+    process.env[SERVICE_API_KEY_ENV] = 'test-key';
+    resetServiceTokenCache();
     try {
       await expect(listVaultSecretNames()).rejects.toThrow(Stage7Error);
       await listVaultSecretNames().catch((err: Stage7Error) => {
@@ -102,7 +109,38 @@ describe('credential resolution errors are typed (OD-19 D3)', () => {
     } finally {
       if (prevAuth === undefined) delete process.env.AUTH_URL; else process.env.AUTH_URL = prevAuth;
       if (prevVault === undefined) delete process.env.VAULT_URL; else process.env.VAULT_URL = prevVault;
+      if (prevId === undefined) delete process.env[SERVICE_ID_ENV]; else process.env[SERVICE_ID_ENV] = prevId;
+      if (prevKey === undefined) delete process.env[SERVICE_API_KEY_ENV]; else process.env[SERVICE_API_KEY_ENV] = prevKey;
+      resetServiceTokenCache();
       await new Promise<void>((resolve) => auth.close(() => resolve()));
+    }
+  });
+
+  it('reports a missing service identity as a local 503 instead of masking it as an unreachable vault', async () => {
+    // Regression: the old lookup caught every failure, including the mint's
+    // "no service identity" error, and reported it as an unreachable vault.
+    // A valid token holder then saw an unrelated vault error instead of the
+    // actionable configuration problem.
+    const prevAuth = process.env.AUTH_URL;
+    const prevVault = process.env.VAULT_URL;
+    const prevId = process.env[SERVICE_ID_ENV];
+    const prevKey = process.env[SERVICE_API_KEY_ENV];
+    process.env.AUTH_URL = unreachableUrl;
+    process.env.VAULT_URL = unreachableUrl;
+    delete process.env[SERVICE_ID_ENV];
+    delete process.env[SERVICE_API_KEY_ENV];
+    resetServiceTokenCache();
+    try {
+      await listVaultSecretNames().catch((err: Stage7Error) => {
+        expect(err.statusCode).toBe(503);
+        expect(err.message).toContain(SERVICE_ID_ENV);
+      });
+    } finally {
+      if (prevAuth === undefined) delete process.env.AUTH_URL; else process.env.AUTH_URL = prevAuth;
+      if (prevVault === undefined) delete process.env.VAULT_URL; else process.env.VAULT_URL = prevVault;
+      if (prevId === undefined) delete process.env[SERVICE_ID_ENV]; else process.env[SERVICE_ID_ENV] = prevId;
+      if (prevKey === undefined) delete process.env[SERVICE_API_KEY_ENV]; else process.env[SERVICE_API_KEY_ENV] = prevKey;
+      resetServiceTokenCache();
     }
   });
 

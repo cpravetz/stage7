@@ -55,10 +55,21 @@ const ORIGINAL_ASSISTANT_HOME = process.env.ASSISTANT_HOME;
 
 beforeEach(() => {
   // The runtime resolves its store directory from the environment, so each test
-  // gets its own or they read each other's records.
+  // gets its own or they read each other's records. It also falls back to a
+  // shared GLOBAL_STORE_DIR for reads, so a record left there by an earlier run
+  // (or another suite) would shadow the isolated directory and make these tests
+  // order-dependent. Removing the collections this file exercises is what the
+  // per-test sandbox above is meant to guarantee.
   const dir = sandboxDir();
   process.env.ASSISTANT_HOME = dir;
   process.env.STAGE7_SANDBOX_DIR = dir;
+  for (const collection of ["put-records", "upd-records", "commit-records"]) {
+    try {
+      fs.rmSync(path.join("/tmp/stage7-store", `${collection}.json`), { force: true });
+    } catch {
+      // best effort
+    }
+  }
 });
 
 afterAll(() => {

@@ -146,7 +146,7 @@ describe('MissionClient mission start', () => {
     }
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions') && (init?.method ?? 'GET') === 'GET') {
         return {
           ok: true,
           status: 200,
@@ -261,7 +261,7 @@ describe('MissionClient mission start', () => {
     let leaseOwner: string | undefined
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions') && (init?.method ?? 'GET') === 'GET') {
         return {
           ok: true,
           status: 200,
@@ -318,7 +318,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -371,7 +371,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -453,7 +453,7 @@ describe('MissionClient mission start', () => {
         method: init?.method,
         body: init?.body ? String(init.body) : undefined,
       })
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -531,7 +531,7 @@ describe('MissionClient mission start', () => {
     const events: Array<Record<string, unknown>> = []
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true, status: 200,
           json: async () => ({ missionId: input.missionId, status: 'running', controlState: 'running', input,
@@ -626,7 +626,7 @@ describe('MissionClient mission start', () => {
         body: init?.body ? String(init.body) : undefined,
       })
 
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -744,7 +744,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
       calls.push({ url: requestUrl, body: init?.body ? String(init.body) : undefined })
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true, status: 200,
           json: async () => ({ missionId: input.missionId, status: 'running', controlState: 'running', input,
@@ -935,7 +935,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue('mission-message-context')
     const fetcher = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions/message-context') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions/message-context') && (init?.method ?? "GET") === "GET") {
         return { ok: true, status: 200, json: async () => ({
           missionId: input.missionId, status: 'awaiting_review', controlState: 'running', input,
           output: { outputs: { pendingInteraction } },
@@ -979,7 +979,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue('mission-plain-question')
     const fetcher = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions/plain-question') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions/plain-question') && (init?.method ?? "GET") === "GET") {
         return { ok: true, status: 200, json: async () => ({
           missionId: input.missionId, status: 'awaiting_review', controlState: 'running', input,
           output: { outputs: { pendingInteraction } },
@@ -1075,7 +1075,7 @@ describe('MissionClient mission start', () => {
     const updatedStates = new Map<string, unknown>()
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith('/api/artifacts/missions') && !init?.method) {
+      if (requestUrl.endsWith('/api/artifacts/missions') && (init?.method ?? 'GET') === 'GET') {
         return {
           ok: true,
           status: 200,
@@ -1159,7 +1159,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -1232,7 +1232,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,
@@ -1282,7 +1282,7 @@ describe('MissionClient mission start', () => {
     jest.spyOn(client, 'startMission').mockResolvedValue(`mission-${input.missionId}`)
     const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
       const requestUrl = String(url)
-      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && !init?.method) {
+      if (requestUrl.endsWith(`/api/artifacts/missions/${input.missionId}`) && (init?.method ?? "GET") === "GET") {
         return {
           ok: true,
           status: 200,

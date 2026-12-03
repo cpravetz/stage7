@@ -114,11 +114,22 @@ describe('requireServiceToken', () => {
     expect(response.status).toBe(403);
   });
 
-  it('fails closed when the auth service is unreachable', async () => {
+  it('fails closed without judging the token when the auth service is unreachable', async () => {
+    // Still fails closed (no access is granted), but the answer is 503: the token
+    // was never judged, so reporting 401 would log a validly authenticated user
+    // out for an infrastructure outage.
     const app = buildApp(requireServiceToken({ authServiceUrl: 'http://127.0.0.1:1' }));
     const response = await request(app)
       .get('/protected')
       .set('Authorization', 'Bearer valid-service-token');
+    expect(response.status).toBe(503);
+  });
+
+  it('still answers 401 when the auth service rejects the token', async () => {
+    const app = buildApp(requireServiceToken({ authServiceUrl: authUrl }));
+    const response = await request(app)
+      .get('/protected')
+      .set('Authorization', 'Bearer forged');
     expect(response.status).toBe(401);
   });
 

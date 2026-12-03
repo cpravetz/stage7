@@ -159,6 +159,10 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+      # Seeding runs at startup; without a ready Mongo it would fall back to the
+      # in-memory store and the service account would not persist.
+      mongo:
+        condition: service_healthy
     restart: unless-stopped
 
   agent-runtime:

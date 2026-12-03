@@ -1,4 +1,5 @@
 import { Stage7Error, httpRequest, interServiceTimeoutMs, logger } from '@stage7/shared';
+import { createHmac } from 'node:crypto';
 
 /**
  * Service-token client: mints and caches a bearer token from the auth
@@ -16,6 +17,18 @@ const TOKEN_TTL_MS = 50 * 60 * 1000;
 
 export const SERVICE_ID_ENV = 'TOOL_EXECUTOR_SERVICE_ID';
 export const SERVICE_API_KEY_ENV = 'TOOL_EXECUTOR_SERVICE_API_KEY';
+
+/**
+ * The service key used when no explicit key is configured.
+ *
+ * Derived from JWT_SECRET, which every service already has, so the auth service
+ * and this one agree on the key with no new environment variable: auth seeds
+ * the account with the same derivation at startup. An explicit
+ * TOOL_EXECUTOR_SERVICE_API_KEY still wins if an operator sets one.
+ */
+export function derivedServiceApiKey(jwtSecret: string, serviceId: string): string {
+  return createHmac('sha256', jwtSecret).update(`stage7-service:${serviceId}`).digest('hex').slice(0, 32);
+}
 
 let cached: { token: string; mintedAt: number } | undefined;
 
@@ -39,13 +52,14 @@ export function authBaseUrl(explicit?: string): string {
  * authentication.
  */
 export function serviceCredentials(env: NodeJS.ProcessEnv = process.env): { serviceId: string; apiKey: string } {
-  const serviceId = env[SERVICE_ID_ENV];
-  const apiKey = env[SERVICE_API_KEY_ENV];
+  const serviceId = env[SERVICE_ID_ENV] || 'tool-executor';
+  const apiKey = env[SERVICE_API_KEY_ENV]
+    || (env.JWT_SECRET ? derivedServiceApiKey(env.JWT_SECRET, serviceId) : undefined);
   if (!serviceId || !apiKey) {
     // OD-19 D3: typed 503 naming the env VAR NAMES — never any value.
     throw new Stage7Error(
-      `${SERVICE_ID_ENV} and ${SERVICE_API_KEY_ENV} must be configured: ` +
-      'the tool executor has no service identity; the vault requires service-token authentication (hardened in PR #121)',
+      `JWT_SECRET must be configured (or set ${SERVICE_ID_ENV} and ${SERVICE_API_KEY_ENV}): ` +
+      'the tool executor has no service identity; the vault requires service-token authentication',
       503,
     );
   }

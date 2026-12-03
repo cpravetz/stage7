@@ -1,7 +1,31 @@
 import { DELEGATE_ACTION, ASK_USER_MARKER } from './constants'
 import { receiptFromResult } from './receipts'
 import { returnWith, type ActionTurn, type RunContext, type TurnEnd } from './RunContext'
-import { isConfigurationFailure, classifyFailure, FAILURE_CODES } from './toolFailures'
+import { isConfigurationFailure, classifyFailure, FAILURE_CODES, type ClassifiedFailure, type FailureCode } from './toolFailures'
+
+/**
+ * Map the tool-executor's failure category to this layer's failure code.
+ *
+ * `plugin_defect` maps to TRANSIENT_SERVICE_ERROR because the executor is
+ * expected to have healed it and the remaining action is a bounded retry — it is
+ * emphatically NOT TOOL_MISSING, which would send the agent hunting for another
+ * tool when the right fix was in this tool's own request.
+ */
+function failureCodeFor(verdict: { category?: string; retryable?: boolean; codeHealable?: boolean }): FailureCode {
+  switch (verdict.category) {
+    case 'provider_auth': return FAILURE_CODES.CREDENTIAL_REQUIRED
+    case 'provider_rejection': return FAILURE_CODES.UNKNOWN_FAILURE
+    case 'plugin_defect': return verdict.codeHealable ? FAILURE_CODES.TRANSIENT_SERVICE_ERROR : FAILURE_CODES.UNKNOWN_FAILURE
+    case 'validation': return FAILURE_CODES.UNKNOWN_FAILURE
+    case 'missing_tool': return FAILURE_CODES.TOOL_MISSING
+    case 'timeout':
+    case 'network':
+    case 'execution':
+      return FAILURE_CODES.TRANSIENT_SERVICE_ERROR
+    default:
+      return verdict.retryable ? FAILURE_CODES.TRANSIENT_SERVICE_ERROR : FAILURE_CODES.UNKNOWN_FAILURE
+  }
+}
 import type { ToolResult } from './types'
 import { boundedActionResult } from './util'
 
@@ -116,9 +140,30 @@ export async function performAction(rc: RunContext, turn: ActionTurn): Promise<T
 
   // Propagate structured failure classification for downstream recovery paths.
   // Never repeat the identical failing call without changed conditions.
-  const classified = result.isError ? classifyFailure(result.content) : null
+  //
+  // The tool-executor saw the provider's response, so its classification (when
+  // present) is authoritative. Falling back to classifying the text here is what
+  // turned "Internal server error" into an unclassifiable failure and a provider
+  // resource-path error into "TOOL_MISSING" — advice that would send the agent
+  // looking for another tool instead of correcting the plugin.
+  const executorVerdict = result.classified
+  const classified = result.isError
+    ? executorVerdict
+      ? {
+        code: failureCodeFor(executorVerdict),
+        retryable: executorVerdict.retryable === true,
+        remediation: executorVerdict.remediation,
+        owner: executorVerdict.owner,
+      } as { code: FailureCode; retryable: boolean; remediation?: string; owner?: string; adaptation?: ClassifiedFailure['adaptation'] }
+      : (classifyFailure(result.content) as { code: FailureCode; retryable: boolean; remediation?: string; owner?: string; adaptation?: ClassifiedFailure['adaptation'] })
+    : null
+  // The executor's own next step is more specific than a generic adaptation code,
+  // so surface it verbatim when it exists.
+  const remediation = executorVerdict?.remediation
+    ? `; do: ${executorVerdict.remediation}`
+    : ''
   const failureContext = classified
-    ? `\n[Failure code: ${classified.code}; retryable: ${classified.retryable}; adaptation: ${classified.adaptation}]`
+    ? `\n[Failure code: ${classified.code}; retryable: ${classified.retryable}${classified.adaptation ? `; adaptation: ${classified.adaptation}` : ''}${remediation}]`
     : ''
 
   state.tell(result.isError
