@@ -7,7 +7,16 @@ const SCENE_BEAT_DIALOGUE_INPUT = {
   properties: {
     topic: SchemaProps.text({ title: 'Topic', description: 'Scene topic or premise', order: 1, hint: 'The premise the scenes must dramatize' }),
     logline: SchemaProps.text({ title: 'Logline', description: 'One-sentence story summary used to steer every scene', order: 2, hint: 'Optional but sharpens the through-line across all scenes' }),
-    characters: SchemaProps.stringArray({ title: 'Characters', description: 'Character names that appear in the generated scenes', order: 3, hint: 'e.g. SARAH, MARCUS. Names drive the dialogue cues' }),
+    // Reference array (OD-24 D1): options come from the shared per-script cast store
+    // (characters/<scriptId>, written by this skill on save). The character name is
+    // both the submitted value and the label, so dialogue cues match what was picked.
+    characters: SchemaProps.referenceArray('scriptwriting-characters', {
+      title: 'Characters',
+      description: 'Character names that appear in the generated scenes',
+      order: 3,
+      hint: 'Pick from the cast saved for this script, or type names for a new one',
+      'x-referenceValueField': 'name',
+    }),
     scriptId: SchemaProps.text({ title: 'Script ID', description: 'Identifier of the script this cast belongs to', order: 4, default: 'default', hint: 'Characters persist under the shared per-script store (characters/<scriptId>) that every scriptwriting skill for this script reads' }),
     setting: SchemaProps.text({ title: 'Setting', description: 'Primary location used in the scene headings', order: 5, hint: 'e.g. the loading dock, the archive basement' }),
     sceneCount: SchemaProps.number({ title: 'Scene Count', description: 'Number of scenes to outline, from 1 to 20', order: 6, minimum: 1, maximum: 20, hint: 'Defaults to a proportion of the target runtime' }),

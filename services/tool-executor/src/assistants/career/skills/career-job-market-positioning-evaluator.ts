@@ -23,7 +23,14 @@ const JOB_MARKET_POSITIONING_EVALUATOR_INPUT = {
       type: 'object',
       description: 'Job listings to position against, when discovery has not been run yet',
     },
-    profileId: { type: 'string', default: 'default', description: 'Profile ID to use for positioning' },
+    profileId: {
+      type: 'string',
+      default: 'default',
+      description: 'Profile ID to use for positioning',
+      format: 'reference',
+      'x-referenceSource': 'career-profiles',
+      'x-referenceLabel': 'your saved profiles',
+    },
   },
 };
 
