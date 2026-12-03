@@ -592,7 +592,7 @@ function createRuntimeContext(opts) {
     ]);
   }
 
-  function mirrorMigrationRemote(key, data) {
+  function mirrorMigrationRemote(key, data, legacyKey) {
     void (async function () {
       try {
         // Never overwrite a canonical copy another run already wrote remotely:
@@ -601,12 +601,13 @@ function createRuntimeContext(opts) {
         // each record instead of being reset.
         const existing = await readRemote(key);
         if (!isEmptyStore(existing)) return;
-        await remoteCall("POST", key, {
+        const res = await remoteCall("POST", key, {
           data: data,
           persistedAt: new Date().toISOString(),
           source: "skill:migration",
           reconcile: Array.isArray(data),
         });
+        await retireLegacyRemote(legacyKey, res);
       } catch (e) {
         // Best effort: the local copy stands, and the next remote-first read
         // retries the mirror.
@@ -615,11 +616,30 @@ function createRuntimeContext(opts) {
   }
 
   /**
+   * Retire one legacy source after a successful migration copy, so a later
+   * canonical delete cannot be resurrected by the next read-through migration.
+   *
+   * The remote legacy document is only deleted once the canonical copy is
+   * confirmed written (`res.ok`) — a failed mirror must never destroy the only
+   * remote copy of the data. A failed retirement is benign: the legacy copy
+   * lingers, but the migration guards keep it from shadowing a live canonical
+   * store, and the retirement is retried on the next migration read.
+   */
+  async function retireLegacyRemote(legacyKey, res) {
+    if (!legacyKey || !res || !res.ok) return;
+    await remoteCall("DELETE", legacyKey);
+  }
+
+  /**
    * Read-through migration, local half (OD-24 D2): on a read of a canonical key
    * whose store is empty, copy the first legacy key that has data into the
    * canonical key before returning it. Deliberately not recorded in the write
    * log — a migration is the runtime moving a store to its canonical address,
    * not a change the run made, so it announces no derived event.
+   *
+   * The legacy source is retired once the canonical copy exists, so a later
+   * canonical delete stays deleted instead of being resurrected by the next
+   * read-through migration.
    */
   function migrateLegacyLocal(key) {
     const legacyKeys = legacyKeysFor(key);
@@ -628,7 +648,9 @@ function createRuntimeContext(opts) {
       const data = readLocal(legacyKey, MIGRATION_ABSENT);
       if (data === MIGRATION_ABSENT || isEmptyStore(data)) continue;
       writeLocal(key, data);
-      mirrorMigrationRemote(key, data);
+      mirrorMigrationRemote(key, data, legacyKey);
+      // The local canonical copy is written; the local legacy files can go now.
+      removeLocalStore(legacyKey);
       return;
     }
   }
@@ -645,12 +667,13 @@ function createRuntimeContext(opts) {
     for (const legacyKey of legacyKeys) {
       const data = await readRemote(legacyKey);
       if (isEmptyStore(data)) continue;
-      await remoteCall("POST", key, {
+      const res = await remoteCall("POST", key, {
         data: data,
         persistedAt: new Date().toISOString(),
         source: "skill:migration",
         reconcile: Array.isArray(data),
       });
+      await retireLegacyRemote(legacyKey, res);
       return data;
     }
     return null;
@@ -678,6 +701,24 @@ function createRuntimeContext(opts) {
       );
     } catch (e) {
       // Best effort sync
+    }
+  }
+
+  /**
+   * Remove the local files for a store key: the domain-dir copy and the shared
+   * global collection store. Best effort — the remote Mongo copy, when there is
+   * one, is deleted separately by the store's `delete`.
+   */
+  function removeLocalStore(key) {
+    for (const filePath of [
+      path.join(baseDir, `${key}.json`),
+      path.join(GLOBAL_STORE_DIR, `${key}.json`),
+    ]) {
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch (e) {
+        // Best effort delete
+      }
     }
   }
 
@@ -946,16 +987,7 @@ function createRuntimeContext(opts) {
     delete(key) {
       writeLog.push({ key: key, operation: "deleted" });
       flushWriteLog();
-      for (const filePath of [
-        path.join(baseDir, `${key}.json`),
-        path.join(GLOBAL_STORE_DIR, `${key}.json`),
-      ]) {
-        try {
-          if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-        } catch (e) {
-          // Best effort delete
-        }
-      }
+      removeLocalStore(key);
       void remoteCall("DELETE", key);
     },
     /** Remote copy only - does not touch local files. */
