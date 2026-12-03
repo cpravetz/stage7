@@ -25,9 +25,10 @@ describe('unschedulable-cadence validation', () => {
     report.findings.filter((finding) => finding.rule === 'unschedulable-cadence'),
   );
 
-  it('finds the prose cadences in the shipped catalogue', () => {
-    expect(findings.length).toBeGreaterThan(0);
-    expect(findings.every((finding) => finding.severity === 'warning')).toBe(true);
+  it('finds no prose cadence in the shipped catalogue', () => {
+    // OD-24 D3 converted the last thirteen unschedulable cadences to real cron
+    // expressions. The catalogue now ships none; a new prose cadence lands here.
+    expect(findings).toEqual([]);
   });
 
   it('tells the author what to write instead of just rejecting it', () => {
@@ -78,6 +79,10 @@ describe('unschedulable-cadence validation', () => {
 
 describe('schedule-trigger schedulability', () => {
   const catalog = buildCatalog();
+  const tools = catalog.order.flatMap((id) => {
+    const blueprint = catalog.blueprints.get(id);
+    return blueprint ? allBlueprintSkills(blueprint) : [];
+  });
 
   const reports = validateCatalog(catalog);
   const cadenceFindings = reports.flatMap((report) =>
@@ -88,35 +93,55 @@ describe('schedule-trigger schedulability', () => {
   );
 
   /**
-   * The thirteen Skills whose cadence names no period a scheduler could honour
-   * ("Periodic DR readiness check", "Pre-bet risk check"). Their declarations
-   * stay shipped — an isSkill Skill cannot drop its only trigger — and they
-   * stay inert at runtime. Pinned so the list only changes consciously: fixing
-   * one means deleting a line here; adding one means adding one.
+   * OD-24 D3: the thirteen Skills that used to carry unschedulable prose
+   * cadences, now pinned to the cron each prose cadence was converted to. The
+   * mapping records the intent each prose form implied:
+   *
+   * - "After job discovery completes" (career positioning) — the upload→analysis
+   *   path is the event subscription; the schedule is daily re-positioning.
+   * - "Periodic DR readiness check" — weekly, Monday mornings.
+   * - "Periodic DORA/velocity monitoring" — daily.
+   * - "periodic budget-vs-actual monitoring" — daily.
+   * - "periodic model refresh from the configured data source" — every 4 hours.
+   * - "periodic reporting" — daily.
+   * - "periodic risk/regulatory monitoring" — daily.
+   * - "Periodic campaign performance review" — daily.
+   * - "Periodic SEO audit" — weekly, Monday mornings.
+   * - "Ongoing audience segment monitoring" — hourly.
+   * - "Periodic financial forecast review from the configured data source" — weekly, Monday mornings.
+   * - "Pre-bet risk check" — hourly.
+   * - "Every 5 minutes during configured windows" — every 5 minutes; the skill
+   *   reads its own configured windows.
    */
-  const PENDING_CADENCE_SKILLS = [
-    'analyze-performance',
-    'budget-tracking',
-    'career-job-market-positioning-evaluator',
-    'cto-disaster-recovery-planner',
-    'cto-team-delivery-health-evaluator',
-    'finance-modeling-analysis',
-    'marketing-audience-insights',
-    'marketing-seo',
-    'reporting-data-ops',
-    'restaurant-financial-forecast-evaluator',
-    'risk-regulatory-advisory',
-    'sports-bankroll-co-pilot',
-    'sports-ingame-predictive-modeling-scheduled',
-  ];
+  const CONVERTED_CADENCE_CRONS: Readonly<Record<string, string>> = {
+    'analyze-performance': '0 6 * * *',
+    'budget-tracking': '0 7 * * *',
+    'career-job-market-positioning-evaluator': '0 6 * * *',
+    'cto-disaster-recovery-planner': '0 7 * * 1',
+    'cto-team-delivery-health-evaluator': '0 8 * * *',
+    'finance-modeling-analysis': '0 */4 * * *',
+    'marketing-audience-insights': '0 * * * *',
+    'marketing-seo': '0 6 * * 1',
+    'reporting-data-ops': '0 6 * * *',
+    'restaurant-financial-forecast-evaluator': '0 8 * * 1',
+    'risk-regulatory-advisory': '0 7 * * *',
+    'sports-bankroll-co-pilot': '0 * * * *',
+    'sports-ingame-predictive-modeling-scheduled': '*/5 * * * *',
+  };
 
-  it('leaves only the documented pending cadences as warnings', () => {
-    const reported = cadenceFindings
-      .map((finding) => finding.location)
-      .map((location) => location.replace(/^.*skills\/|\.ts\.triggers$/g, ''))
-      .sort();
-    expect(reported).toEqual([...PENDING_CADENCE_SKILLS].sort());
-    expect(cadenceFindings.every((finding) => finding.severity === 'warning')).toBe(true);
+  it('leaves no cadence warnings: every converted skill now carries its pinned cron', () => {
+    const reported = cadenceFindings.map((finding) => finding.location);
+    expect(reported).toEqual([]);
+
+    const mismatches: string[] = [];
+    for (const [skillId, cron] of Object.entries(CONVERTED_CADENCE_CRONS)) {
+      const skill = tools.find((tool) => tool.id === skillId);
+      const schedule = skill?.triggers?.find((candidate) => candidate.kind === 'schedule');
+      if (skill?.triggers?.find((candidate) => candidate.kind === 'schedule')?.cron !== cron) {
+        mismatches.push(`${skillId}: expected cron "${cron}", found "${(schedule as { cron?: string } | undefined)?.cron ?? 'none'}"`);
+      }
+    }
+    expect(mismatches).toEqual([]);
   });
 
   it('ships no cron expression the parser cannot read', () => {

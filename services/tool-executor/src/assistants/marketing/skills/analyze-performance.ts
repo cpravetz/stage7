@@ -18,7 +18,7 @@ export const ANALYZE_PERFORMANCE = createDeclarativeCodeSkill({
   },
   outputSchema: ANALYZE_PERFORMANCE_OUTPUT_SCHEMA,
   triggers: [
-    { kind: 'schedule', cadence: 'Periodic campaign performance review' },
+    { kind: 'schedule', cron: '0 6 * * *' }, // OD-24 D3: was 'Periodic campaign performance review' — reviewed daily.
   ],
   manifest: {},
   handler: async function handler(input, ctx) {
