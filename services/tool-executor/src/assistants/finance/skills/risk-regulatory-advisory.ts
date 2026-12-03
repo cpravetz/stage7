@@ -139,7 +139,7 @@ const riskRegulatoryAdvisorySkill = createDeclarativeCodeSkill({
 riskRegulatoryAdvisorySkill.configSchema = RISK_REGULATORY_ADVISORY_CONFIG_SCHEMA as any;
 
 riskRegulatoryAdvisorySkill.triggers = [
-  { kind: 'schedule', cadence: 'periodic risk/regulatory monitoring' },
+  { kind: 'schedule', cron: '0 7 * * *' }, // OD-24 D3: was 'periodic risk/regulatory monitoring' — monitored daily.
 ];
 
 export { riskRegulatoryAdvisorySkill };

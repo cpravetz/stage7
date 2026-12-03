@@ -8,13 +8,14 @@ const SCENE_BEAT_DIALOGUE_INPUT = {
     topic: SchemaProps.text({ title: 'Topic', description: 'Scene topic or premise', order: 1, hint: 'The premise the scenes must dramatize' }),
     logline: SchemaProps.text({ title: 'Logline', description: 'One-sentence story summary used to steer every scene', order: 2, hint: 'Optional but sharpens the through-line across all scenes' }),
     characters: SchemaProps.stringArray({ title: 'Characters', description: 'Character names that appear in the generated scenes', order: 3, hint: 'e.g. SARAH, MARCUS. Names drive the dialogue cues' }),
-    setting: SchemaProps.text({ title: 'Setting', description: 'Primary location used in the scene headings', order: 4, hint: 'e.g. the loading dock, the archive basement' }),
-    sceneCount: SchemaProps.number({ title: 'Scene Count', description: 'Number of scenes to outline, from 1 to 20', order: 5, minimum: 1, maximum: 20, hint: 'Defaults to a proportion of the target runtime' }),
-    format: SchemaProps.select(['script', 'film', 'video', 'podcast', 'presentation'], { title: 'Format', description: 'Deliverable format', order: 6, default: 'script', hint: 'Drives the screenplay slug convention' }),
-    genre: SchemaProps.text({ title: 'Genre', description: 'Genre (e.g. drama, comedy, thriller, documentary)', order: 7, hint: 'Genre shapes pacing and cast defaults' }),
-    audience: SchemaProps.text({ title: 'Audience', description: 'Intended audience', order: 8, hint: 'Recorded on the outline for submission review' }),
-    targetDuration: SchemaProps.number({ title: 'Target Runtime', description: 'Target runtime in minutes', order: 9, minimum: 1, default: 5, hint: 'Used to derive scene count and page budget when sceneCount is not set' }),
-    save: SchemaProps.boolean({ title: 'Save', description: 'Persist the generated scene outline', order: 10, default: true, hint: 'Writes to ASSISTANT_HOME/scene-beat-dialogue.json when true' }),
+    scriptId: SchemaProps.text({ title: 'Script ID', description: 'Identifier of the script this cast belongs to', order: 4, default: 'default', hint: 'Characters persist under the shared per-script store (characters/<scriptId>) that every scriptwriting skill for this script reads' }),
+    setting: SchemaProps.text({ title: 'Setting', description: 'Primary location used in the scene headings', order: 5, hint: 'e.g. the loading dock, the archive basement' }),
+    sceneCount: SchemaProps.number({ title: 'Scene Count', description: 'Number of scenes to outline, from 1 to 20', order: 6, minimum: 1, maximum: 20, hint: 'Defaults to a proportion of the target runtime' }),
+    format: SchemaProps.select(['script', 'film', 'video', 'podcast', 'presentation'], { title: 'Format', description: 'Deliverable format', order: 7, default: 'script', hint: 'Drives the screenplay slug convention' }),
+    genre: SchemaProps.text({ title: 'Genre', description: 'Genre (e.g. drama, comedy, thriller, documentary)', order: 8, hint: 'Genre shapes pacing and cast defaults' }),
+    audience: SchemaProps.text({ title: 'Audience', description: 'Intended audience', order: 9, hint: 'Recorded on the outline for submission review' }),
+    targetDuration: SchemaProps.number({ title: 'Target Runtime', description: 'Target runtime in minutes', order: 10, minimum: 1, default: 5, hint: 'Used to derive scene count and page budget when sceneCount is not set' }),
+    save: SchemaProps.boolean({ title: 'Save', description: 'Persist the generated scene outline', order: 11, default: true, hint: 'Writes to ASSISTANT_HOME/scene-beat-dialogue.json and the shared characters/<scriptId> cast store when true' }),
   },
   required: ['topic'],
 };
@@ -68,6 +69,9 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
     const logline = String(input.logline || '').trim();
     const setting = String(input.setting || '').trim();
     const save = input.save !== false;
+    // The shared per-script cast store's key (OD-24 D2): every scriptwriting skill
+    // for this script reads the same characters/<scriptId> roster.
+    const scriptId = String(input.scriptId || 'default').trim() || 'default';
 
     const requestedScenes = Number(input.sceneCount || 0);
     const sceneCount = requestedScenes > 0
@@ -338,6 +342,7 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
         audience: audience,
         targetDuration: targetDuration,
         setting: place,
+        scriptId: scriptId,
         cast: cast,
         sceneCount: scenes.length,
         totalWords: totalWords,
@@ -356,6 +361,23 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
         store.push(result);
         ctx.store.save('scene-beat-dialogue', store);
         result.storePath = ctx.store.getFilePath('scene-beat-dialogue');
+
+        // Persist the cast to the shared per-script store (OD-24 D2): records
+        // keyed by normalized name so a re-run updates a character instead of
+        // duplicating it. Every scriptwriting skill for this script reads the
+        // same key, so the roster is written once and read everywhere.
+        const existingCast: Array<Record<string, any>> = ctx.store.load('characters/' + scriptId, []);
+        const byName: Record<string, any> = {};
+        for (const entry of existingCast) {
+          if (entry && entry.name) byName[String(entry.name)] = entry;
+        }
+        for (const name of cast) {
+          const key = String(name).trim().toUpperCase();
+          if (!key) continue;
+          byName[key] = byName[key] || { id: 'char_' + key.toLowerCase().replace(/[^a-z0-9]+/g, '-') };
+          byName[key].name = key;
+        }
+        ctx.store.save('characters/' + scriptId, Object.keys(byName).sort().map(function (k) { return byName[k]; }));
       }
 
       const present = [];

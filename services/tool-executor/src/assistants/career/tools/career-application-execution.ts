@@ -79,7 +79,7 @@ const CAREER_APPLY_EXECUTE = createDeclarativeCodeSkill({
     // written by career-job-discovery. Reading it as a bare array left storedListings as
     // that envelope, so the .find below threw a TypeError on every run that reached it.
     // Accept either shape so an older bare-array file still works.
-    const storedListingsRaw = ctx.store.load('listPath', []);
+    const storedListingsRaw = ctx.store.load('listings/default', []);
     const storedListings = Array.isArray(storedListingsRaw)
       ? storedListingsRaw
       : (storedListingsRaw && Array.isArray(storedListingsRaw.listings) ? storedListingsRaw.listings : []);

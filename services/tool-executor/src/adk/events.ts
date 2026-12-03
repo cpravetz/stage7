@@ -212,12 +212,13 @@ export const MAX_EVENT_LOOP_DEPTH = 3;
 /**
  * Keys that hold a Skill's own bookkeeping, not domain data.
  *
- * Empty in the shipped catalogue, and deliberately so: the six keys that look like
- * internal state — `trackingPath`, `profilePath`, `outPath`, `rankPath`, `listPath`,
- * `cdsPath` — turned out to hold the domain records themselves (`ctx.store.save(
- * 'outPath', template)`, `'profilePath', profile`), so dropping them by name would
- * have silenced six of the data changes this mechanism exists to announce. They are
- * mapped in {@link COLLECTION_NOUNS} instead.
+ * Empty in the shipped catalogue, and deliberately so: the keys that look like
+ * internal state — `trackingPath`, `outPath`, `rankPath`, `cdsPath` — turned out
+ * to hold the domain records themselves (`ctx.store.save('outPath', template)`),
+ * so dropping them by name would have silenced data changes this mechanism exists
+ * to announce. They are mapped in {@link COLLECTION_NOUNS} instead. The same
+ * applies to the canonical career keys with a sub-key (`listings/default`,
+ * `profiles/<id>`): their events are named for the domain, not the key.
  *
  * The set stays because the distinction is real and an author will eventually need
  * it: a key that records how far a run got, rather than what it produced, has no
@@ -238,16 +239,20 @@ const INTERNAL_STORE_KEYS: ReadonlySet<string> = new Set();
  */
 const COLLECTION_NOUNS: Readonly<Record<string, string>> = {
   'applications/tracking': 'application',
-  'listings/default': 'listing',
+  // OD-24 D2 unified the career listing stores on this canonical key (the
+  // discovery tool and the fit-ranking skill both write it), so the events the
+  // writes announce keep the job-listing noun the per-skill `listPath` key
+  // used before the merge.
+  'listings/default': 'job-listing',
+  characters: 'character',
   leads: 'lead',
+  profiles: 'profile',
   screening: 'screening',
   templates: 'template',
   tickets: 'ticket',
   // Misleadingly named domain records; see INTERNAL_STORE_KEYS.
   cdsPath: 'clinical-decision',
-  listPath: 'job-listing',
   outPath: 'template',
-  profilePath: 'profile',
   rankPath: 'ranking',
   trackingPath: 'pipeline-tracking',
 };

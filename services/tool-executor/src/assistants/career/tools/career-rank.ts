@@ -78,10 +78,8 @@ const CAREER_RANK = createDeclarativeCodeSkill({
   handler: async function handler(input, ctx) {
       const items = Array.isArray(input.items) ? input.items : (input.items && input.items.listings ? input.items.listings : []);
       const profileId = input.profileId || 'default';
-      let profile = ctx.store.load('profilePath/' + profileId, {});
-      if (!profile || Object.keys(profile).length === 0) {
-        profile = ctx.store.load('profilePath', {});
-      }
+      // Canonical profile key (OD-24 D2); legacy profilePath stores migrate read-through.
+      const profile = ctx.store.load('profiles/' + profileId, {});
       const prefs = profile.preferences || {};
 
       // Role heaviest by a wide margin. The remaining axes are context the candidate

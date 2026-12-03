@@ -52,13 +52,25 @@ describe('storeWriteEventId', () => {
     // stream, which describes nothing a subscriber could act on.
     expect(storeWriteEventId('career', { key: 'outPath', operation: 'created' }))
       .toBe('career.template.created');
-    expect(storeWriteEventId('career', { key: 'profilePath', operation: 'updated' }))
+  });
+
+  it('announces the canonical career keys under their domain nouns', () => {
+    // OD-24 D2 collapsed the per-skill career keys onto shared stores. The ids
+    // stay domain-named so existing prose triggers and subscribers keep working:
+    // `listings/default` is the job-listing collection (it used to be written to
+    // `listPath`), and profiles and scriptwriting characters are grouped under a
+    // per-record sub-key rather than one key per Skill.
+    expect(storeWriteEventId('career', { key: 'listings/default', operation: 'updated' }))
+      .toBe('career.job-listing.updated');
+    expect(storeWriteEventId('career', { key: 'profiles/default', operation: 'updated' }))
       .toBe('career.profile.updated');
+    expect(storeWriteEventId('scriptwriting', { key: 'characters/the-heist', operation: 'created' }))
+      .toBe('scriptwriting.character.created');
   });
 
   it('falls back to the collection segment when a key is grouped under one', () => {
-    expect(storeWriteEventId('career', { key: 'listings/default', operation: 'updated' }))
-      .toBe('career.listing.updated');
+    expect(storeWriteEventId('career', { key: 'applications/tracking', operation: 'updated' }))
+      .toBe('career.application.updated');
   });
 });
 

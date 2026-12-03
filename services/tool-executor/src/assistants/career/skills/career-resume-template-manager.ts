@@ -67,6 +67,13 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
   name: 'Resume & Template Manager',
   description: 'Manage, edit, upload, and organize resume and cover letter templates.',
   persistenceEnvVar: 'ASSISTANT_HOME',
+  // OD-24 D3: a resume upload is a distinct business event. The declaration
+  // suppresses the derived `career.template.created`/`updated` ids for this Skill
+  // (declared wins, never a double-emit), so the handler narrows per run with
+  // `emittedEvents` below: only a save that produced a `type: 'resume'` record
+  // announces `career.resume.uploaded`, and every other path reports an empty set
+  // so it announces only the generic completion event.
+  emitEvent: 'career.resume.uploaded',
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization',
   isSkill: true,
   // Adding a template is the write half of this Skill, so the standalone tool
@@ -129,6 +136,7 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
 
       return {
         success: true,
+        emittedEvents: [],
         data: { templates: items, totalTemplates: filtered.length },
         status: 'ok',
         present: [
@@ -147,6 +155,7 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
       if (!templateId) {
         return {
           success: false,
+          emittedEvents: [],
           status: 'error',
           error: 'Template ID is required to retrieve a document',
           data: null,
@@ -158,6 +167,7 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
       if (!template) {
         return {
           success: false,
+          emittedEvents: [],
           status: 'error',
           error: `Template not found for ID: ${templateId}`,
           data: null,
@@ -167,6 +177,7 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
 
       return {
         success: true,
+        emittedEvents: [],
         data: { template },
         status: 'ok',
         present: [
@@ -187,6 +198,7 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
       if (!templateId) {
         return {
           success: false,
+          emittedEvents: [],
           status: 'error',
           error: 'Template ID is required for deletion',
           data: null,
@@ -198,6 +210,7 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
       if (updatedList.length === normalizedTemplates.length) {
         return {
           success: false,
+          emittedEvents: [],
           status: 'error',
           error: 'Template not found',
           data: null,
@@ -208,6 +221,7 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
       ctx.store.save('templates', updatedList);
       return {
         success: true,
+        emittedEvents: [],
         data: { deletedId: templateId, remainingCount: updatedList.length },
         status: 'ok',
         present: [ctx.render.text('delete-success', 'Document Removed', `Successfully deleted template: ${templateId}`)],
@@ -225,6 +239,7 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
     if (!templateName || !rawContent) {
       return {
         success: false,
+        emittedEvents: [],
         status: 'error',
         error: 'Missing required document fields',
         data: null,
@@ -275,6 +290,11 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
 
     return {
       success: true,
+      // Only a save that produced a resume record is a resume upload. A
+      // cover-letter save, a get, a list and a delete all report an explicitly
+      // empty set instead: absent would mean "announce every declared id", which
+      // would fire the Advisor on reads.
+      emittedEvents: docType === 'resume' ? ['career.resume.uploaded'] : [],
       data: {
         template: {
           id: templateRecord.id,

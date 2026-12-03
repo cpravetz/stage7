@@ -63,7 +63,18 @@ const JOB_MARKET_POSITIONING_EVALUATOR = createDeclarativeCodeSkill({
   inputSchema: JOB_MARKET_POSITIONING_EVALUATOR_INPUT,
   outputSchema: JOB_MARKET_POSITIONING_EVALUATOR_OUTPUT,
   triggers: [
-    { kind: 'schedule', cadence: 'After job discovery completes' },
+    // OD-24 D3: the prose cadence "After job discovery completes" could never be
+    // scheduled (the exact gap the event subscription below now covers). The
+    // schedule is a real daily cron for re-positioning; the upload→analysis path
+    // is the event trigger.
+    { kind: 'schedule', cron: '0 6 * * *' },
+    {
+      kind: 'event',
+      eventSource: 'career',
+      // Announced by career-resume-template-manager's declared emitEvent on a
+      // resume-type save only; cover-letter saves never fire it.
+      eventId: 'career.resume.uploaded',
+    },
   ],
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
@@ -73,7 +84,32 @@ const JOB_MARKET_POSITIONING_EVALUATOR = createDeclarativeCodeSkill({
     actionLabel: 'Evaluate positioning'
   },
   handler: async function handler(input, ctx) {
-      const suppliedResume = String((input && input.resume) || '').trim();
+      // OD-24 D3: an event-triggered run arrives with the emitting Skill's executor
+      // envelope as `upstreamData` (the emitting Skill's own result is a JSON
+      // string inside it). When that envelope is a resume-type save from the
+      // Resume & Template Manager, the uploaded resume itself is the profile
+      // source: read the full saved record back from the shared `templates` store
+      // by the upstream record's id. Invoked without one (cron, manual run), the
+      // stored profile is used instead, which is the pre-existing path.
+      const upstreamResumeText = (function resolveUpstreamResume(): string {
+        const envelope = input && input.upstreamData;
+        if (!envelope || typeof envelope !== 'object') return '';
+        let result = envelope as Record<string, unknown>;
+        if (typeof (result as Record<string, unknown>).output === 'string') {
+          try {
+            result = JSON.parse((result as Record<string, unknown>).output as string) as Record<string, unknown>;
+          } catch { return ''; }
+        }
+        const data = (result as Record<string, unknown>).data as Record<string, unknown> | undefined;
+        const template = (data ? data.template : undefined) as Record<string, unknown> | undefined;
+        if (!template || template.type !== 'resume' || !template.id) return '';
+        const stored = ctx.store.load('templates', []);
+        const record = (Array.isArray(stored) ? stored : []).find((t: Record<string, unknown>) => t && t.id === template.id);
+        const content = record ? String(record.content || '') : '';
+        return content.trim();
+      })();
+
+      const suppliedResume = String((input && input.resume) || '').trim() || upstreamResumeText;
 
       const profileRes = suppliedResume ? { success: true, data: { resumeText: suppliedResume } } : await ctx.delegate('career-profile-intake', { profileId: input.profileId || 'default' });
       if (!profileRes || !profileRes.success) {
@@ -100,7 +136,7 @@ const JOB_MARKET_POSITIONING_EVALUATOR = createDeclarativeCodeSkill({
       }
       try {
         if (listings.length) throw new Error('supplied');
-        const parsed = ctx.store.load('listPath', null);
+        const parsed = ctx.store.load('listings/default', null);
         if (Array.isArray(parsed)) listings = parsed;
         else if (parsed && Array.isArray(parsed.listings)) listings = parsed.listings;
       } catch { listings = []; }
