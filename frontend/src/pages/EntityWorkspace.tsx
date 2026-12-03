@@ -23,6 +23,9 @@ const EntityWorkspace = () => {
   const events = useFeedStore((s) => s.events);
   const connected = useFeedStore((s) => s.connected);
 
+  const entity: Entity | null = selectedEntity || entities.find((e) => e.id === entityId) || null;
+  // Declared before the state hooks so the lazy initializer below can read it.
+
   // Global view state store
   const viewModel = useAssistantViewStore((s) => s.getOrCreate(entityId || ''));
   const setViewModelField = useAssistantViewStore((s) => s.setField);
@@ -45,7 +48,11 @@ const EntityWorkspace = () => {
   const [hitlApprovals, setHitlApprovals] = useState<HITLApproval[]>([]);
   const [loadingApprovals, setLoadingApprovals] = useState(false);
   const [hitlActionError, setHitlActionError] = useState<string | null>(null);
-  const [memoryContext, setMemoryContext] = useState<Record<string, unknown>>({});
+  // Initialized from the entity (declared above the hooks) so the Overview
+  // count and Memory panel agree on first render, before the selectedEntity
+  // effect runs — no transient zero-count state.
+  const [memoryContext, setMemoryContext] = useState<Record<string, unknown>>(() =>
+    entity?.memory || {});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -58,8 +65,6 @@ const EntityWorkspace = () => {
   const [transactionGuidanceEntries, setTransactionGuidanceEntries] = useState<string[]>([]);
   const [transactionInput, setTransactionInput] = useState('');
   const [metadataConfig, setMetadataConfig] = useState<Record<string, unknown>>({});
-
-  const entity: Entity | null = selectedEntity || entities.find((e) => e.id === entityId) || null;
 
   const runInputs = viewModel.runInputs || {};
   const setRunInputs = (updater: ((prev: Record<string, Record<string, unknown>>) => Record<string, Record<string, unknown>>) | Record<string, Record<string, unknown>>) => {
@@ -391,6 +396,9 @@ const EntityWorkspace = () => {
         transactionGuidance: transactionGuidanceEntries,
         tools: computedTools,
         metadata: metadataConfig,
+        // Memory panel edits (Update Timestamp / Clear Memory) must survive
+        // refetch; the blob is the wrapper shape the panels render from.
+        memory: memoryContext,
       };
       await putJSON(`/api/workers/assistants/${encodeURIComponent(entity.id)}`, updates);
       setSaveError(null);
