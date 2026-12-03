@@ -42,7 +42,7 @@ export const ctoDisasterRecoveryPlanner = createDeclarativeCodeSkill({
     required: ['success', 'data'],
   },
   triggers: [
-    { kind: 'schedule' as const, cadence: 'Periodic DR readiness check' }
+    { kind: 'schedule' as const, cron: '0 7 * * 1' } // OD-24 D3: was 'Periodic DR readiness check' — checked weekly, Monday mornings.
   ],
   domainKnowledge: 'Disaster recovery planning, RTO/RPO targets, business continuity, incident readiness assessment',
   isSkill: true,

@@ -202,7 +202,7 @@ const financeModelingAnalysisSkill = createDeclarativeCodeSkill({
 // the user to make, so a user trigger would only offer them a form to retype the
 // same numbers.
 financeModelingAnalysisSkill.triggers = [
-  { kind: 'schedule', cadence: 'periodic model refresh from the configured data source' },
+  { kind: 'schedule', cron: '0 */4 * * *' }, // OD-24 D3: was 'periodic model refresh from the configured data source' — refreshed every 4 hours.
 ];
 
 export { financeModelingAnalysisSkill };

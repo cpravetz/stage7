@@ -5,7 +5,7 @@ import { EXTERNAL_OUTPUT_SCHEMA } from '../marketing-contract';
 
 export const MARKETING_AUDIENCE_INSIGHTS = createExternalActionSkill({
     triggers: [
-      { kind: 'schedule', cadence: 'Ongoing audience segment monitoring' },
+      { kind: 'schedule', cron: '0 * * * *' }, // OD-24 D3: was 'Ongoing audience segment monitoring' — continuous monitoring is hourly.
     ],
     id: 'marketing-audience-insights',
     manifest: { actionLabel: 'Review audience insights' },

@@ -90,28 +90,37 @@ describe('shipped schedule triggers', () => {
       }
     }
 
-    expect(issues.length).toBeGreaterThan(0);
+    expect(issues.length).toBe(0);
   });
 
   it('reports every cadence it could not schedule, naming the cron to write', () => {
     const { issues } = scheduler.list();
-    expect(issues.length).toBeGreaterThan(0);
-    for (const issue of issues) {
-      expect(issue.message).toContain('declare cron with an exact expression');
-    }
+    // OD-24 D3 converted the last thirteen prose cadences to declared crons, so
+    // the catalogue now ships nothing the scheduler must refuse. If this ever
+    // goes non-empty again, the issue names the cadence and the cron to write.
+    expect(issues).toEqual([]);
   });
 
   it('never invents a frequency from a cadence that does not say when', () => {
     const { schedules } = schedulerFor().list();
     const crons = schedules.map((schedule) => schedule.cron);
 
-    // A conditional cadence must not be turned into a live schedule. "Every 5
-    // minutes during configured windows" is held back, not fired unconditionally.
-    const conditional = catalogueTools().find(
+    // A scheduled run must come from a declaration, never from a guess. The
+    // in-game modeling skill used to carry the conditional prose "Every 5
+    // minutes during configured windows" and was held back; OD-24 D3 replaced
+    // it with a declared interval cron, which the scheduler honours as written.
+    const inGame = catalogueTools().find(
       (tool) => tool.id === 'sports-ingame-predictive-modeling-scheduled',
     );
-    expect(conditional).toBeDefined();
-    expect(schedules.some((schedule) => schedule.skillId === conditional!.id)).toBe(false);
+    expect(inGame).toBeDefined();
+    const declaredInGame = (inGame!.triggers ?? []).filter(
+      (trigger) => trigger.kind === 'schedule' && trigger.cron,
+    );
+    expect(declaredInGame.length).toBeGreaterThan(0);
+    for (const trigger of declaredInGame) {
+      if (trigger.kind !== 'schedule' || !trigger.cron) continue;
+      expect(schedules.some((schedule) => schedule.skillId === inGame!.id && schedule.cron === trigger.cron)).toBe(true);
+    }
 
     // The scheduler may only run a cron the catalogue actually declares. A
     // cadence with no single reading ("daily", prose) is never promoted to one.

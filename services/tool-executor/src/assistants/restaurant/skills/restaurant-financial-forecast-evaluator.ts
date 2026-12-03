@@ -41,7 +41,7 @@ export const RESTAURANT_FINANCIAL_FORECAST_EVALUATOR = createDeclarativeCodeSkil
   inputSchema: FINANCIAL_FORECAST_INPUT_SCHEMA,
   outputSchema: restaurantResultSchema('Forecast result data including P&L, variance, demand projections, delegation coverage, and step results'),
   triggers: [
-    { kind: 'schedule', cadence: 'Periodic financial forecast review from the configured data source' },
+    { kind: 'schedule', cron: '0 8 * * 1' }, // OD-24 D3: was 'Periodic financial forecast review from the configured data source' — reviewed weekly, Monday mornings.
   ],
   isSkill: true,
   domainKnowledge: 'Restaurant P&L accounting, variance analysis, demand forecasting, menu engineering economics, and inventory reorder logic',
