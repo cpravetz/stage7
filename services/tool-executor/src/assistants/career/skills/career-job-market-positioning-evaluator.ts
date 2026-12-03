@@ -100,7 +100,7 @@ const JOB_MARKET_POSITIONING_EVALUATOR = createDeclarativeCodeSkill({
       }
       try {
         if (listings.length) throw new Error('supplied');
-        const parsed = ctx.store.load('listPath', null);
+        const parsed = ctx.store.load('listings/default', null);
         if (Array.isArray(parsed)) listings = parsed;
         else if (parsed && Array.isArray(parsed.listings)) listings = parsed.listings;
       } catch { listings = []; }

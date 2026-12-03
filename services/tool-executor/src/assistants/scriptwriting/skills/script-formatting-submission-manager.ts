@@ -10,7 +10,8 @@ const SCRIPT_FORMATTING_INPUT = {
     sceneHeadingStyle: SchemaProps.select(['smart', 'master'], { title: 'Scene Heading Style', description: 'Whether to normalize or uppercase scene headings', order: 5, default: 'smart', hint: 'smart fixes INT./EXT. and a missing time of day; master uppercases everything' }),
     pageSize: SchemaProps.select(['US Letter', 'A4'], { title: 'Page Size', description: 'Page size for the formatted script', order: 6, default: 'US Letter', hint: 'Recorded on the artifact' }),
     submitTo: SchemaProps.stringArray({ title: 'Submit To', description: 'Platforms the script is destined for', order: 7, hint: 'e.g. blacklist, coverage-services, contests' }),
-    submissionEndpointUrl: SchemaProps.url({ title: 'Submission Endpoint', description: 'Endpoint that receives the formatted submission', order: 8, hint: 'Required before any platform submission can actually be sent' }),
+    scriptId: SchemaProps.text({ title: 'Script ID', description: 'Identifier of the script this submission belongs to', order: 8, default: 'default', hint: 'Recorded on the submission so it is attributable to the same characters/<scriptId> cast store the other scriptwriting skills read' }),
+    submissionEndpointUrl: SchemaProps.url({ title: 'Submission Endpoint', description: 'Endpoint that receives the formatted submission', order: 9, hint: 'Required before any platform submission can actually be sent' }),
     dryRun: SchemaProps.boolean({ title: 'Dry Run', description: 'Stage the submission without sending it', order: 10, default: true, hint: 'When true, no request leaves the system even if an endpoint is configured' }),
     confirmation: SchemaProps.boolean({ title: 'Confirmation', description: 'Explicit approval to submit', order: 11, default: false, hint: 'Required in addition to dryRun false before anything is sent' }),
   },
@@ -385,6 +386,7 @@ export const SCRIPT_FORMATTING_SUBMISSION_MANAGER = createDeclarativeCodeSkill({
       const output: any = {
         id: 'sfm_' + Date.now(),
         title: artifact.title,
+        scriptId: String(input.scriptId || 'default').trim() || 'default',
         format: format,
         targetFormat: targetFormat,
         pageSize: pageSize,

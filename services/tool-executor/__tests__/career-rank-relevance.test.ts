@@ -109,7 +109,10 @@ const SEARCH_PROFILE = {
 };
 
 function writeProfile(profile: unknown): void {
-  fs.writeFileSync(path.join(careerHome, 'profilePath.json'), JSON.stringify(profile));
+  // Canonical profile key (OD-24 D2): career-rank loads profiles/<profileId>,
+  // so the fixture writes the canonical file rather than the legacy profilePath.
+  fs.mkdirSync(path.join(careerHome, 'profiles'), { recursive: true });
+  fs.writeFileSync(path.join(careerHome, 'profiles', 'default.json'), JSON.stringify(profile));
 }
 
 beforeAll(() => {

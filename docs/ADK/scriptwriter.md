@@ -74,7 +74,7 @@ The Scriptwriter Assistant loads static domain knowledge from its `knowledge/` d
     "required": ["genres"]
   }
   ```
-* **Consumes:** Local project store
+* **Consumes:** Local scriptwriting stores (scene outlines, pacing and genre evaluations, and the per-script character rosters under `characters/<scriptId>`)
 * **Produces:** Industry market demand trends and script category analysis.
 
 ### 3.3 `scriptwriting-scene-beat-dialogue-copilot`
@@ -92,7 +92,7 @@ The Scriptwriter Assistant loads static domain knowledge from its `knowledge/` d
   }
   ```
 * **Config Schema:** `{}`
-* **Consumes:** Screenwriting knowledge base
+* **Consumes:** Screenwriting knowledge base; persists the cast to the shared per-script `characters/<scriptId>` store when saved
 * **Produces:** Scene beat outline and Fountain-formatted script dialogue draft.
 
 ### 3.4 `scriptwriting-narrative-arc-pacing-evaluator`

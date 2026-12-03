@@ -320,6 +320,32 @@ result. Nested execution is bounded by `MAX_NESTING_DEPTH` in ToolExecutor. Foll
 Tool's permission and confirmation requirements; a Tool handler is not a substitute for the
 higher-order Skill's planning or user interaction.
 
+### Store keys and scoping
+
+Store data is **scoped per store key, globally per deployment**. The runtime hardcodes
+`tenantId: 'stage7'` for the Mongo-backed mirror, and neither the file store nor the
+skill-store API carries a user, assistant, or skill dimension. Two Skills that use the
+same key share data; two Skills that use different keys do not, even when the two keys
+mean the same thing. There is no per-user isolation — plan keys accordingly, and never
+put anything in a store you could not show every user of the deployment.
+
+Because sharing is exact-key, a **shared domain collection must agree on one canonical
+key**. The convention is a collection prefix with a record id: `collection/<id>`. The
+canonical keys in the shipped catalogue:
+
+| Key | Producer | Consumers |
+|-----|----------|-----------|
+| `listings/default` | career Job Discovery (and Fit Ranking's merge-back) | Fit Ranking, Market Positioning, Application Execution, the reference-data endpoint |
+| `profiles/<profileId>` | career Profile Intake | Fit Ranking, career-rank, career-outcome, Job Discovery, Profile Intake reloads |
+| `characters/<scriptId>` | scriptwriting Scene Beat & Dialogue Copilot (`save: true`) | Pacing evaluator and other scriptwriting Skills for the same script |
+
+Legacy per-skill keys (`listPath`, bare `profilePath`, `profilePath/<id>`) are migrated
+read-through in the runtime: reading a canonical key whose store is empty copies the
+first legacy key that has data to the canonical key before returning it, on both the
+file store and the Mongo-backed documents (record ids and `_rev`s preserved). Saves
+always write the canonical key. New Skills must not read or write the legacy keys —
+they exist only so pre-existing deployments do not lose data on upgrade.
+
 ## Options
 
 | Option              | Type                                          | Description                                                    |

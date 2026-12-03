@@ -110,10 +110,9 @@ handler: async function handler(input, ctx) {
     // Fall back to the stored profile so a plain "run discovery" still searches with the
     // targets, filters and company list the user already saved in Profile Intake.
     const profileId = input.profileId || 'default';
-    let profile = ctx.store.load('profilePath/' + profileId, {});
-    if (!profile || Object.keys(profile).length === 0) {
-    profile = ctx.store.load('profilePath', {});
-    }
+    // Canonical profile key (OD-24 D2): Profile Intake writes profiles/<id>, and
+    // the runtime migrates the legacy profilePath stores read-through.
+    const profile = ctx.store.load('profiles/' + profileId, {});
     const prefs = profile.preferences || {};
     const companies = (input.companies && input.companies.length) ? input.companies : ((input.targetCompanies && input.targetCompanies.length) ? input.targetCompanies : (prefs.targetCompanies || []));
     const jobTitles = (input.jobTitles && input.jobTitles.length) ? input.jobTitles : ((profile.targetTitles && profile.targetTitles.length) ? profile.targetTitles : (prefs.targetRoles || []));
@@ -188,16 +187,16 @@ handler: async function handler(input, ctx) {
     const droppedOffTarget = rankResult && rankResult.data && Array.isArray(rankResult.data.droppedOffTarget) ? rankResult.data.droppedOffTarget : [];
     const roleQueries = rankResult && rankResult.data && Array.isArray(rankResult.data.roleQueries) ? rankResult.data.roleQueries : jobTitles;
 
-    // Persist the ranked rows back into the shared listings file.
+    // Persist the ranked rows back into the shared listings store (OD-24 D2).
     //
-    // career-job-discovery writes this file as an OBJECT carrying { listings,
+    // career-job-discovery writes this store as an OBJECT carrying { listings,
     // byBoard, failures, ... }, not as a bare array. This block used to read it as
     // an array, so Array.isArray(existing) was false, merged started as [], and the
     // write replaced the whole file with only the ranked rows — destroying the
     // byBoard and failures ledger that the run-level outcome depends on. Read the
     // listings array out of whichever shape is on disk and write the object back.
     const existingListings = (function () {
-    const parsed = ctx.store.load('listPath', null);
+    const parsed = ctx.store.load('listings/default', null);
     if (!parsed) return [];
     // Tolerate both shapes: a bare array from an older write, and the current
     // object envelope.
@@ -212,7 +211,7 @@ handler: async function handler(input, ctx) {
     }
     // Rewrite the same envelope discovery uses, carrying the discovery ledger
     // forward rather than dropping it.
-    ctx.store.save('listPath', {
+    ctx.store.save('listings/default', {
     listings: merged,
     total: merged.length,
     byBoard: discoveryData.byBoard || [],

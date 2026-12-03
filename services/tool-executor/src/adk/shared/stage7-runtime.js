@@ -40,6 +40,8 @@ const crypto = require("crypto");
 
 /** Fallback directory for the inter-skill collection store when no env dir is set. */
 const GLOBAL_STORE_DIR = "/tmp/stage7-store";
+/** Sentinel for "the legacy key has no store", so a default of [] stays distinguishable. */
+const MIGRATION_ABSENT = {};
 /** Remote skill-store calls are best-effort; never let them stall a skill past this. */
 const REMOTE_TIMEOUT_MS = 2000;
 /** LLM completions are long; the port waits as long as the skill budget allows. */
@@ -555,6 +557,105 @@ function createRuntimeContext(opts) {
     return fallback;
   }
 
+  /**
+   * Legacy store keys each canonical key migrates from, read-through (OD-24 D2).
+   *
+   * Career listings and profiles used to be scattered across per-skill keys
+   * (`listPath`, bare `profilePath`, `profilePath/<id>`); every writer and reader
+   * now converges on the canonical keys. The bare `profilePath` key held the one
+   * default profile, so it migrates only for `profiles/default` — for any other
+   * profile id there is no legacy data to mean.
+   */
+  function legacyKeysFor(key) {
+    if (key === "listings/default") return ["listPath"];
+    const match = /^profiles\/(.+)$/.exec(key);
+    if (match) {
+      const legacy = ["profilePath/" + match[1]];
+      if (match[1] === "default") legacy.push("profilePath");
+      return legacy;
+    }
+    return null;
+  }
+
+  /** Whether a store value holds nothing worth migrating. */
+  function isEmptyStore(data) {
+    if (data === null || data === undefined) return true;
+    if (Array.isArray(data)) return data.length === 0;
+    if (typeof data === "object") return Object.keys(data).length === 0;
+    return false;
+  }
+
+  function localHasKey(key) {
+    return existedBefore([
+      path.join(baseDir, key + ".json"),
+      path.join(GLOBAL_STORE_DIR, key + ".json"),
+    ]);
+  }
+
+  function mirrorMigrationRemote(key, data) {
+    void (async function () {
+      try {
+        // Never overwrite a canonical copy another run already wrote remotely:
+        // read it first, and only seed the canonical key when it is empty. The
+        // skill-store reconciles arrays by record id, so `_rev` travels with
+        // each record instead of being reset.
+        const existing = await readRemote(key);
+        if (!isEmptyStore(existing)) return;
+        await remoteCall("POST", key, {
+          data: data,
+          persistedAt: new Date().toISOString(),
+          source: "skill:migration",
+          reconcile: Array.isArray(data),
+        });
+      } catch (e) {
+        // Best effort: the local copy stands, and the next remote-first read
+        // retries the mirror.
+      }
+    })();
+  }
+
+  /**
+   * Read-through migration, local half (OD-24 D2): on a read of a canonical key
+   * whose store is empty, copy the first legacy key that has data into the
+   * canonical key before returning it. Deliberately not recorded in the write
+   * log — a migration is the runtime moving a store to its canonical address,
+   * not a change the run made, so it announces no derived event.
+   */
+  function migrateLegacyLocal(key) {
+    const legacyKeys = legacyKeysFor(key);
+    if (!legacyKeys || localHasKey(key)) return;
+    for (const legacyKey of legacyKeys) {
+      const data = readLocal(legacyKey, MIGRATION_ABSENT);
+      if (data === MIGRATION_ABSENT || isEmptyStore(data)) continue;
+      writeLocal(key, data);
+      mirrorMigrationRemote(key, data);
+      return;
+    }
+  }
+
+  /**
+   * Read-through migration, remote half: when the Mongo-backed canonical store
+   * has no data for the key, copy the first legacy key that does. The local
+   * guard mirrors {@link migrateLegacyLocal} so an older legacy copy is never
+   * allowed to shadow a newer local canonical file.
+   */
+  async function migrateLegacyRemote(key) {
+    const legacyKeys = legacyKeysFor(key);
+    if (!legacyKeys || localHasKey(key)) return null;
+    for (const legacyKey of legacyKeys) {
+      const data = await readRemote(legacyKey);
+      if (isEmptyStore(data)) continue;
+      await remoteCall("POST", key, {
+        data: data,
+        persistedAt: new Date().toISOString(),
+        source: "skill:migration",
+        reconcile: Array.isArray(data),
+      });
+      return data;
+    }
+    return null;
+  }
+
   function writeLocal(key, data) {
     try {
       // mkdir on the FILE's dirname, not on baseDir: a key carrying a path
@@ -661,6 +762,7 @@ function createRuntimeContext(opts) {
      * can await and wants the Mongo copy first.
      */
     load(key, defaultValue) {
+      migrateLegacyLocal(key);
       return hydrate(key, readLocal(key, defaultValue));
     },
     /**
@@ -673,6 +775,11 @@ function createRuntimeContext(opts) {
         // Refresh the local mirror so later synchronous loads stay consistent.
         writeLocal(key, remote);
         return hydrate(key, remote);
+      }
+      const migrated = await migrateLegacyRemote(key);
+      if (migrated !== null) {
+        writeLocal(key, migrated);
+        return hydrate(key, migrated);
       }
       return hydrate(key, readLocal(key, defaultValue));
     },
@@ -693,6 +800,10 @@ function createRuntimeContext(opts) {
         path.join(baseDir, key + ".json"),
         path.join(GLOBAL_STORE_DIR, key + ".json"),
       ]);
+      // Saves always write canonical (OD-24 D2), but a save without a prior load
+      // would otherwise shadow legacy data under the new key: migrate first so
+      // the reconcile below merges the legacy records in rather than hiding them.
+      migrateLegacyLocal(key);
 
       if (!Array.isArray(data)) {
         // A document, not a collection. Written as given: no reconciliation (there
@@ -745,6 +856,7 @@ function createRuntimeContext(opts) {
         throw new Error(
           `ctx.store.put("${key}", doc) requires a record with an "id", "_id" or "key" field`,
         );
+      migrateLegacyLocal(key);
       const current = readCurrent(key, []);
       const currentDocs = Array.isArray(current) ? current : [];
       if (

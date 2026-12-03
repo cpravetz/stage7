@@ -2,6 +2,7 @@ import express, { Application } from 'express';
 import request from 'supertest';
 import toolsRouter from '../src/routes/tools';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 describe('Inter-skill reference data handoff', () => {
@@ -77,5 +78,78 @@ describe('Inter-skill reference data handoff', () => {
 
     expect(response.body).toHaveProperty('success', true);
     expect(response.body.data.listings).toEqual([]);
+  });
+});
+
+describe('cross-skill visibility through the shared career store keys (OD-24 D2)', () => {
+  // The reference endpoint above proves the frontend handoff; this suite proves
+  // the skill-to-skill handoff: each context stands in for one skill run, and a
+  // record written through one key must be readable through the same key by the
+  // next run — which is exactly what the per-skill legacy keys broke.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const runtime = require('../src/adk/shared/stage7-runtime.js') as {
+    createRuntimeContext: (opts?: Record<string, unknown>) => any;
+  };
+
+  const ORIGINAL_ASSISTANT_HOME = process.env.ASSISTANT_HOME;
+  const ORIGINAL_ARTIFACTS_URL = process.env.ARTIFACTS_URL;
+  let home = '';
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-handoff-home-'));
+    process.env.ASSISTANT_HOME = home;
+    delete process.env.ARTIFACTS_URL;
+  });
+
+  afterEach(() => {
+    if (ORIGINAL_ASSISTANT_HOME === undefined) delete process.env.ASSISTANT_HOME;
+    else process.env.ASSISTANT_HOME = ORIGINAL_ASSISTANT_HOME;
+    if (ORIGINAL_ARTIFACTS_URL === undefined) delete process.env.ARTIFACTS_URL;
+    else process.env.ARTIFACTS_URL = ORIGINAL_ARTIFACTS_URL;
+    try {
+      fs.rmSync(home, { recursive: true, force: true });
+    } catch {
+      // best effort
+    }
+  });
+
+  it('a listing saved on listings/default by one skill is visible unchanged to the next', () => {
+    // Job Discovery's write shape: the ranked envelope.
+    const discovery = runtime.createRuntimeContext({});
+    discovery.store.save('listings/default', {
+      listings: [{ id: 'job_1', title: 'Engineer', company: 'Acme' }],
+      total: 1,
+      generatedAt: new Date().toISOString(),
+    });
+
+    // Fit Ranking's read: same key, same records, no re-discovery.
+    const fitRanking = runtime.createRuntimeContext({});
+    const parsed = fitRanking.store.load('listings/default', null);
+    expect(parsed.listings.map((l: any) => l.id)).toEqual(['job_1']);
+
+    // Fit Ranking merges its scores and writes back; Application Execution sees both.
+    parsed.listings[0].score = 0.91;
+    fitRanking.store.save('listings/default', parsed);
+    const application = runtime.createRuntimeContext({});
+    const forApply = application.store.load('listings/default', []);
+    expect(forApply.listings[0]).toMatchObject({ id: 'job_1', score: 0.91 });
+  });
+
+  it('a profile saved under profiles/<id> is readable by the skills that consume it', () => {
+    // Profile Intake's write shape.
+    const intake = runtime.createRuntimeContext({});
+    intake.store.save('profiles/default', {
+      id: 'default',
+      personal: { name: 'Alex' },
+      targetTitles: ['Engineering Manager'],
+    });
+
+    // Fit Ranking and career-rank both read the same canonical key.
+    const fitRanking = runtime.createRuntimeContext({});
+    const profile = fitRanking.store.load('profiles/default', {});
+    expect(profile.targetTitles).toEqual(['Engineering Manager']);
+
+    const rank = runtime.createRuntimeContext({});
+    expect(rank.store.load('profiles/' + 'default', {})).toMatchObject({ personal: { name: 'Alex' } });
   });
 });
