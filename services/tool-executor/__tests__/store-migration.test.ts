@@ -53,6 +53,20 @@ function readStore(home: string, key: string): any {
   }
 }
 
+// The runtime also mirrors every key into the fixed global collection store,
+// so tests must start from a clean slate in both locations.
+const GLOBAL_STORE_DIR = '/tmp/stage7-store';
+
+function removeGlobalStore(key: string): void {
+  for (const dir of [GLOBAL_STORE_DIR, '/tmp/stage7']) {
+    try {
+      fs.rmSync(path.join(dir, `${key}.json`), { force: true });
+    } catch {
+      // best effort
+    }
+  }
+}
+
 afterAll(() => {
   if (ORIGINAL_ASSISTANT_HOME === undefined) delete process.env.ASSISTANT_HOME;
   else process.env.ASSISTANT_HOME = ORIGINAL_ASSISTANT_HOME;
@@ -177,6 +191,65 @@ describe('read-through migration of legacy career store keys (local files)', () 
   });
 });
 
+describe('legacy store retirement after migration (no resurrection)', () => {
+  it('retires the legacy store so a deleted canonical key stays deleted', () => {
+    const home = newHome();
+    for (const key of ['listPath', 'listings/default']) removeGlobalStore(key);
+    writeStore(home, 'listPath', {
+      listings: [{ id: 'job_1', title: 'Engineer I', company: 'Legacy Co' }],
+      total: 1,
+    });
+
+    const ctx = runtime.createRuntimeContext({});
+    // First read migrates the legacy data to the canonical key...
+    const loaded = ctx.store.load('listings/default', []);
+    expect(loaded.listings.map((l: any) => l.id)).toEqual(['job_1']);
+    // ...and retires the legacy source in both store locations, so nothing is
+    // left to re-migrate.
+    expect(readStore(home, 'listPath')).toBeUndefined();
+    expect(readStore(GLOBAL_STORE_DIR, 'listPath')).toBeUndefined();
+
+    // The user deletes the canonical store.
+    ctx.store.delete('listings/default');
+
+    // The next load must not resurrect the migrated data.
+    expect(ctx.store.load('listings/default', [])).toEqual([]);
+    expect(readStore(home, 'listings/default')).toBeUndefined();
+    expect(readStore(GLOBAL_STORE_DIR, 'listings/default')).toBeUndefined();
+  });
+
+  it('retires a migrated legacy profile store the same way', () => {
+    const home = newHome();
+    for (const key of ['profilePath', 'profiles/default']) removeGlobalStore(key);
+    writeStore(home, 'profilePath', { id: 'legacy-default', targetTitles: ['IC'] });
+
+    const ctx = runtime.createRuntimeContext({});
+    expect(ctx.store.load('profiles/default', {}).targetTitles).toEqual(['IC']);
+    expect(readStore(home, 'profilePath')).toBeUndefined();
+
+    ctx.store.delete('profiles/default');
+    expect(ctx.store.load('profiles/default', {})).toEqual({});
+    expect(readStore(home, 'profilePath')).toBeUndefined();
+  });
+
+  it('leaves the legacy store in place when the canonical store is never empty (no migration, no retirement)', () => {
+    const home = newHome();
+    writeStore(home, 'listings/default', {
+      listings: [{ id: 'job_new', title: 'Current' }],
+      total: 1,
+    });
+    writeStore(home, 'listPath', {
+      listings: [{ id: 'job_old', title: 'Stale' }],
+      total: 1,
+    });
+
+    const ctx = runtime.createRuntimeContext({});
+    ctx.store.load('listings/default', []);
+    // No migration ran (canonical was not empty), so the legacy copy is untouched.
+    expect(readStore(home, 'listPath').listings[0].id).toBe('job_old');
+  });
+});
+
 describe('read-through migration from Mongo-backed legacy documents (loadAsync)', () => {
   const originalFetch = global.fetch;
 
@@ -243,5 +316,57 @@ describe('read-through migration from Mongo-backed legacy documents (loadAsync)'
     const loaded = await ctx.store.loadAsync('listings/default', []);
     expect(loaded.listings).toEqual([{ id: 'job_new' }]);
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  it('retires the legacy Mongo document after a confirmed migration copy, so a canonical delete stays deleted', async () => {
+    const home = newHome();
+    removeGlobalStore('listPath');
+    removeGlobalStore('listings/default');
+    const base = 'http://artifacts.test/api/tool-executor/skill-store/assistant';
+    const legacyRecords = [{ id: 'job_1', title: 'Engineer I', _rev: 3 }];
+    const handlers: Record<string, () => any> = {
+      [`GET ${base}/listings%2Fdefault`]: () => json(true, 200, { key: 'listings/default', data: null }),
+      [`GET ${base}/listPath`]: () => json(true, 200, { key: 'listPath', data: legacyRecords }),
+      [`POST ${base}/listings%2Fdefault`]: () => json(true, 200, { key: 'listings/default' }),
+      [`DELETE ${base}/listPath`]: () => json(true, 200, { key: 'listPath' }),
+    };
+    const { calls } = mockArtifacts(handlers);
+
+    const ctx = runtime.createRuntimeContext({});
+    const loaded = await ctx.store.loadAsync('listings/default', []);
+    expect(loaded.map((r: any) => r.id)).toEqual(['job_1']);
+    // The legacy document was retired, but only after the canonical copy was
+    // confirmed written (_rev travels with the records via the reconcile POST).
+    const deletes = calls.filter((c) => c.method === 'DELETE');
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].url.endsWith('/listPath')).toBe(true);
+
+    // Simulate the user deleting the canonical store (clears the local mirror
+    // and the remote copy), and the retired legacy key is gone (its GET now 404s).
+    delete handlers[`GET ${base}/listPath`];
+    await ctx.store.delete('listings/default');
+    const reloaded = await ctx.store.loadAsync('listings/default', []);
+    expect(reloaded).toEqual([]);
+    // No second migration POST: there is nothing left to migrate from.
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+
+  it('does not retire the legacy Mongo document when the canonical copy failed to write', async () => {
+    newHome();
+    removeGlobalStore('listPath');
+    const base = 'http://artifacts.test/api/tool-executor/skill-store/assistant';
+    const handlers: Record<string, () => any> = {
+      [`GET ${base}/listings%2Fdefault`]: () => json(true, 200, { key: 'listings/default', data: null }),
+      [`GET ${base}/listPath`]: () =>
+        json(true, 200, { key: 'listPath', data: [{ id: 'job_1', title: 'Engineer I', _rev: 3 }] }),
+      [`POST ${base}/listings%2Fdefault`]: () => json(false, 500, null),
+    };
+    const { calls } = mockArtifacts(handlers);
+
+    const ctx = runtime.createRuntimeContext({});
+    // The handler still sees the data (it came from the legacy read), but the
+    // canonical write failed, so the legacy source must survive for a retry.
+    await ctx.store.loadAsync('listings/default', []);
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(0);
   });
 });
