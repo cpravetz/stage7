@@ -12,6 +12,7 @@ import { join, basename } from 'path'
 import { mcpToolExecutive } from '../services/MCPToolExecutive'
 import { renderPermissionPrompt } from '../services/ToolPermissionService'
 import { listVaultSecretNames } from '../services/PluginGenerator'
+import { resolvePersistenceRoot } from '../utils/persistenceRoot'
 
 const router: Router = Router()
 router.use(requireTenantContext());
@@ -448,7 +449,9 @@ router.get(
     const { sourceId } = req.params
     const safeSourceId = basename(sourceId).replace(/[^a-zA-Z0-9_-]/g, '')
     const workspaceId = req.query.workspaceId as string | undefined
-    const careerHome = process.env.ASSISTANT_HOME || '/tmp/career'
+    // Same resolution rule as the executors (utils/persistenceRoot.ts): the
+    // old /tmp/career fallback pointed at a directory nothing ever wrote.
+    const careerHome = process.env.ASSISTANT_HOME || resolvePersistenceRoot()
 
     if (!safeSourceId) {
       res.json({
