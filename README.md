@@ -2,9 +2,12 @@
 
 ## Overview
 
-stage7 is a modern, self-hosted agent platform built on a clean microservices architecture. It provides durable workflow execution, dynamic assistant loading, MCP tool integration, and an entity-centric user interface.
+stage7 is a modern, self-hosted agent platform built on a clean microservices architecture. It provides durable mission execution, dynamic assistant loading, MCP tool integration, and an entity-centric user interface.
 
-The system is composed of independent Node.js services that communicate via REST and WebSocket, with Temporal.io providing durable mission execution and Redis providing caching and task queuing.
+The system is composed of independent Node.js services that communicate via REST and WebSocket, with
+Redis providing caching and task queuing. Missions run on an Artifacts-backed runner that journals
+checkpoints and recovers them after a crash; a Temporal connection is optional and used only when one
+is wired.
 
 ## Project status
 
@@ -111,7 +114,7 @@ The license is published both in the repository and in GitHub's repository metad
 - **MCP Client Integration**: Agents discover and call tools from external Model Context Protocol servers. Stage7 is an MCP *client*: it does not run an MCP server or expose its own tools over MCP.
 - **Shared Worker Pool**: Dynamic worker pool for executing assistant tasks with Redis-backed task queue and retry logic.
 - **Brain/LLM Layer**: Modern LLM orchestration with structured output sampling (Zod), semantic Redis caching, token-aware context windows, and cost-based model routing.
-- **Temporal.io Workflow Engine**: Durable workflow execution for missions with state persistence, saga patterns, and crash fault-tolerance.
+- **Mission Engine**: Durable mission execution backed by Artifacts. Missions are journaled as checkpoints and recovered by a lease-guarded runner, so they survive a crash; wiring a Temporal connection switches the same lifecycle onto Temporal workflows.
 - **Recurring Missions and Entity Memory**: The Temporal service manages recurring schedules persisted through Artifacts, while Artifacts-backed entity memory rollups provide concise context nudges within the existing service boundaries.
 - **Vault Integration**: AES-256-GCM encrypted secret storage for credentials, API keys, and configuration
 - **Monitoring and Visualization**: The frontend also offers tools for observing system and agent behavior:
@@ -148,10 +151,17 @@ The platform requires the following infrastructure services:
 ## 🚀 Key Features
 
 ### Assistant Development Kit (ADK)
-- **Contract-Driven Composition**: Define Assistant identity, product objects, tools, skills, workflows, lanes, context, approval, configuration, and persistence through typed contracts.
-- **Reusable Builders**: Compose custom Assistants with `createTool`, `createSkill`, `createWorkflow`, `createWorkflowStage`, `createWorkflowLane`, and `createAssistant`.
-- **Workflow Governance**: Validate stage transitions, lane references, object context, configuration, approval requirements, and persistence policies before runtime use.
-- **Runtime Workflow Views**: Browse registered workflows and build runtime stage/action views through the tool-executor workflow and workspace APIs.
+- **Contract-Driven Composition**: Define Assistant identity, product objects, skills, knowledge, context, approval, configuration, and persistence through typed contracts.
+- **Typed Domain Modeling**: Configuration, input/output schemas, and approval requirements are validated before a skill runs, so domain rules stay typed contracts instead of imperative glue.
+- **Object Continuity**: A context policy keeps one product object active across a session and
+  rejects a changed object or an unflagged cross-object handoff.
+- **Blueprint Layout**: Every assistant lives in its own folder (`assistant.json`, `knowledge/`,
+  `skills/`, `tools/`, `prompts/`) that is immutable at runtime; static domain knowledge is seeded
+  into the vector knowledge store.
+- **Execution Receipts**: Every run records an execution receipt with its status, idempotency key,
+  and whether the external outcome is known, so a lost response is never reported as success or
+  blindly retried.
+- **Reusable Builders**: Compose assistants with `createTool`, `createWorkflow`, `createAssistant`, `createContextPolicy`, `createApprovalPolicy`, and `createPersistencePolicy`.
 - **Full Documentation**: See the current [ADK documentation](./docs/ADK/README.md) and [developer guide](./docs/ADK/ADK_DEVELOPER_GUIDE.md). Older architecture documents are historical references.
 
 ### Extensible Tool Ecosystem
@@ -165,7 +175,7 @@ For generated-skill review guidance, batch API details, recurring mission requir
 - **Skills and Tools**: Tools are headless functions (JavaScript/Python) or wrappers around external MCP/OpenAPI services. Skills build on tools with a user-facing UX for inputs, outputs, and configuration; they may persist and support external triggers. The tool-executor creates tools (and, where useful, skills) at runtime when an agent needs a capability it does not have.
 - **Runtime Error Handling**: The platform can classify failures and expose recovery or remediation paths
 - **Self-optimizing**: Uses context to route LLM conversations to the best available LLM for processing
-- **Mission Planning**: Temporal missions use durable plans, checkpoints, and crash-tolerant workflow execution
+- **Mission Planning**: Missions use durable plans, checkpoints, and crash-tolerant recovery
 - **Agent Awareness & Specialization**: The system utilizes a sophisticated framework of agent roles to ensure tasks are handled by the most appropriate specialist.
   - **Dynamic Role Assignment**: For each step in a mission plan, the system assigns one of the following roles to the executing agent:
     - **Coordinator**: Orchestrates activities, manages task allocation, and breaks down complex goals.
@@ -186,7 +196,11 @@ For generated-skill review guidance, batch API details, recurring mission requir
 
 ### Security & Reliability
 - **Authentication**: RS256 asymmetric key authentication for service-to-service communication
-- **Tool Sandboxing**: Isolated execution controls for generated code and container-backed tools
+- **Tool Sandboxing**: Generated and code-backed tools run inside a bubblewrap sandbox with
+  restricted namespaces, and container-backed tools remain available
+- **Generated-Tool Review**: A tool an agent creates at runtime is validated and registered only
+  after that; generated plugins run under the same sandbox executor as code tools, so review them
+  before they act on live systems
 - **Error Handling**: Comprehensive error analysis and recovery mechanisms
 - **Resource Management**: Container resource allocation and monitoring
 

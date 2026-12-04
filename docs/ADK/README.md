@@ -7,8 +7,8 @@ This document describes the ADK that is actually implemented in this repository.
 The active ADK is a builder-based composition model that defines:
 
 - Tools and code skills
-- Workflow stages and lanes
-- Context and approval policies
+- An assistant's declared scope (product object and skills), with no stages or lanes
+- Context, approval, configuration, and persistence policies
 - Assistant definitions and runtime persistence policies
 
 The primary implementation lives here:
@@ -25,12 +25,9 @@ import {
   createApprovalPolicy,
   createContextPolicy,
   createPersistencePolicy,
-  createSkill,
   createTool,
-  createWorkflow,
-  createWorkflowLane,
-  createWorkflowStage,
 } from '../services/tool-executor/src/adk';
+import { createWorkflow } from '../services/tool-executor/src/adk/workflow-common';
 
 const planningTool = createTool({
   id: 'event_planning_budgeting',
@@ -49,54 +46,17 @@ const planningTool = createTool({
 });
 
 const workflow = createWorkflow({
-  assistantId: 'event',
+  assistant: 'Event',
   productObject: 'event / vendor',
+  // A human-readable summary of the territory covered, not an execution order.
   flow: 'plan -> vendors -> day-of',
-  stages: [
-    createWorkflowStage({
-      id: 'plan',
-      name: 'Plan',
-      description: 'Create the event plan and budget.',
-      skillIds: [planningTool.id],
-      transitions: ['vendors'],
-    }),
-    createWorkflowStage({
-      id: 'vendors',
-      name: 'Vendors',
-      description: 'Manage vendor contracts.',
-      skillIds: [],
-      transitions: ['day-of'],
-    }),
-    createWorkflowStage({
-      id: 'day-of',
-      name: 'Day-of',
-      description: 'Run event operations.',
-      skillIds: [],
-    }),
-  ],
-  lanes: [
-    createWorkflowLane({
-      id: 'planning',
-      name: 'Planning',
-      description: 'Plan the event.',
-      stageIds: ['plan'],
-      modes: ['draft'],
-    }),
-    createWorkflowLane({
-      id: 'execution',
-      name: 'Execution',
-      description: 'Execute the event.',
-      stageIds: ['vendors', 'day-of'],
-      modes: ['review', 'live'],
-    }),
-  ],
+  skills: [planningTool],
 });
 
 const assistant = createAssistant({
   identity: { id: 'event', name: 'Event', description: 'Event operations assistant' },
-  productObjects: ['event / vendor'],
-  workflow,
-  skills: [createSkill({ tool: planningTool, laneId: 'planning', stageId: 'plan' })],
+  productObjects: [workflow.productObject],
+  skills: workflow.skills,
   configuration: { defaults: { region: 'us-east' }, requiredKeys: ['region'] },
   contextPolicy: { objectKeys: ['eventId'] },
   approvalPolicy: {
@@ -104,7 +64,7 @@ const assistant = createAssistant({
     dryRunByDefault: true,
     allowedStates: ['draft'],
   },
-  persistence: createPersistencePolicy(new Map() as any),
+  persistence: { namespace: 'event', revisionLimit: 20 },
 });
 ```
 
@@ -132,19 +92,27 @@ const tool = createTool({
 
 ### Workflow
 
-A workflow is a set of stages and lanes bound to a product object and flow name. The builder validates stage IDs, lane IDs, and transitions.
+A workflow is a named set of skills bound to a product object. `flow` is a human-readable summary
+of the territory the assistant covers; it is not an execution order and nothing validates it as one.
+There are deliberately no stages or lanes.
 
 ### Context policy
 
-Context policies enforce object identity and stage continuity. They can reject a changed object ID or cross-object handoff when configured.
+Context policies enforce object identity within a session. The default validator rejects an input
+that names a different object, and the policy can reject a changed product object or an unflagged
+cross-object handoff.
 
 ### Approval policy
 
-Approval policies decide whether a tool action requires confirmation. They also support dry-run defaults and allowed workflow states.
+Approval gating is the author-set `confirmBeforeSend` flag on a skill, and the runtime enforces it.
+Approval policies additionally decide whether an action needs confirmation, support dry-run
+defaults, and limit the workflow states in which the gate applies.
 
 ### Persistence policy
 
-The ADK supports in-memory or custom persistence ports, with revision tracking and namespace scoping.
+The ADK supports in-memory or custom persistence ports, with revision tracking and namespace
+scoping. Execution receipts record each run's status, idempotency key, and whether the external
+outcome is known, so a lost response is neither reported as success nor retried blindly.
 
 ## Sample assistants already in the repo
 
@@ -158,19 +126,17 @@ The project includes a set of concrete workflow definitions under [../../service
 
 The registry exports the full set through [../../services/tool-executor/src/data/skills/index.ts](../../services/tool-executor/src/data/skills/index.ts), and the runtime routes expose quick access through the workflow API in [../../services/tool-executor/src/routes/workflows.ts](../../services/tool-executor/src/routes/workflows.ts).
 
-Example event workflow:
+Example event workflow (as declared in the assistant's `index.ts`, imported from
+`adk/workflow-common`):
 
 ```ts
+import { createWorkflow } from '../../adk/workflow-common';
 export const eventWorkflow = createWorkflow({
   assistant: 'Event',
   productObject: 'event / vendor',
   flow: 'plan → vendors → day-of',
-  stages: [
-    { name: 'plan', description: 'Event planning and budgeting', stageIds: ['event_planning_budgeting'] },
-    { name: 'vendors', description: 'Vendor and contract management', stageIds: ['event_vendor_contract_management'] },
-    { name: 'day-of', description: 'Day-of operations', stageIds: ['event_day_of_operations'] },
-  ],
-}, eventSkills);
+  skills: eventSkills,
+});
 ```
 
 The actual file is [../../services/tool-executor/src/data/skills/event/index.ts](../../services/tool-executor/src/data/skills/event/index.ts).
@@ -344,7 +310,8 @@ The Auth service includes RBAC:
 
 - Role assignment via `POST /api/auth/users/:id/roles`
 - Permissions checked at Gateway and service levels
-- Tenant isolation enforced at the data layer
+- Tenant context is carried through stores and routes; end-to-end isolation is still being
+  verified, so treat Stage7 as single-operator until it is
 
 ---
 
@@ -418,7 +385,7 @@ The Auth service includes RBAC:
 - **Temporal Workflows**: Durable, long-running agent orchestration
 - **Vault Secrets**: Centralized secrets and envelope encryption
 - **Stage7 Auth**: JWT + RBAC with service account support
-- **Multi-Tenant**: Tenant isolation at data and service layers
+- **Multi-Tenant (in progress)**: Tenant and org context flow through stores and routes; isolation is not yet a verified security boundary
 - **Observable**: Structured logging with Pino, health checks on all services
 
 ---
