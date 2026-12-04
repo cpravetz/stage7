@@ -1,4 +1,4 @@
-import { logger } from '@stage7/shared';
+import { logger, resolveUserScopedRoot } from '@stage7/shared';
 import { getServiceToken } from '../utils/serviceToken';
 import { ToolCredentials, NamedCredentialSource } from '../services/CredentialProvider';
 import fs from 'fs';
@@ -588,7 +588,11 @@ async function __execute_tool(toolId, input) {
 
         if (options.persistenceEnvVar) {
           try {
-            const dir = process.env.ASSISTANT_HOME || process.env[options.persistenceEnvVar] || `/var/data/stage7/${(options.persistenceEnvVar || 'assistant').toLowerCase()}`;
+            // Per-user storage scoping (OD-25 D2): the shared resolver resolves
+            // today's effective root, then appends users/<userId> for runs with
+            // an owner. Ownerless scheduled/event runs arrive as _system (D1);
+            // identity-less internal runs keep the deployment-scoped root.
+            const dir = resolveUserScopedRoot(options.persistenceEnvVar, options.runtime?.userId);
             env[options.persistenceEnvVar || 'ASSISTANT_HOME'] = dir;
             env['ASSISTANT_HOME'] = dir;
           } catch (_) {
@@ -849,7 +853,9 @@ async def __execute_tool(tool_id, input):
 
         if (options.persistenceEnvVar) {
           try {
-            const dir = process.env.ASSISTANT_HOME || process.env[options.persistenceEnvVar] || `/var/data/stage7/${(options.persistenceEnvVar || 'assistant').toLowerCase()}`;
+            // Per-user storage scoping (OD-25 D2) — same shared resolver as the
+            // JavaScript executor above; the segment logic must not drift.
+            const dir = resolveUserScopedRoot(options.persistenceEnvVar, options.runtime?.userId);
             env[options.persistenceEnvVar || 'ASSISTANT_HOME'] = dir;
             env['ASSISTANT_HOME'] = dir;
           } catch (_) {

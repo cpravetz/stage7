@@ -50,28 +50,41 @@ export class InMemoryStore {
     return Promise.resolve(document);
   }
 
-  getDocument(id: string): Promise<PersistenceDocument | undefined> {
+  getDocument(id: string, owner?: string): Promise<PersistenceDocument | undefined> {
+    // Mirrors MongoStore: a user-scoped read only ever sees its own owner's
+    // document; ownerless callers keep the legacy plain-id lookup.
+    if (owner) {
+      const owned = Array.from(this.documents.values()).find((d) => d.id === id && d.userId === owner);
+      return Promise.resolve(owned);
+    }
     return Promise.resolve(this.documents.get(id));
   }
 
-  updateDocument(id: string, updates: Partial<PersistenceDocument>): Promise<PersistenceDocument | undefined> {
-    const existing = this.documents.get(id);
+  updateDocument(id: string, updates: Partial<PersistenceDocument>, owner?: string): Promise<PersistenceDocument | undefined> {
+    const existing = owner
+      ? Array.from(this.documents.values()).find((d) => d.id === id && d.userId === owner)
+      : this.documents.get(id);
     if (!existing) return Promise.resolve(undefined);
 
     const updated: PersistenceDocument = {
       ...existing,
       ...updates,
       id: existing.id,
+      // Ownership is set at creation and never moved by an update.
+      userId: existing.userId,
       updatedAt: new Date(),
     };
-    this.documents.set(id, updated);
+    this.documents.set(existing.id, updated);
     logger.debug({ documentId: id }, 'Document updated');
     return Promise.resolve(updated);
   }
 
-  deleteDocument(id: string): Promise<boolean> {
-    const existed = this.documents.has(id);
-    this.documents.delete(id);
+  deleteDocument(id: string, owner?: string): Promise<boolean> {
+    const existing = owner
+      ? Array.from(this.documents.values()).find((d) => d.id === id && d.userId === owner)
+      : this.documents.get(id);
+    const existed = Boolean(existing);
+    if (existing) this.documents.delete(existing.id);
     this.vectors.delete(id);
     if (existed) logger.debug({ documentId: id }, 'Document deleted');
     return Promise.resolve(existed);
@@ -79,6 +92,11 @@ export class InMemoryStore {
 
   queryDocuments(query: PersistenceQuery): Promise<PersistenceResult> {
     let results = Array.from(this.documents.values()).filter(d => d.collection === query.collection);
+
+    // User-scoped queries (OD-25 D2) see only their own owner's documents.
+    if (query.userId) {
+      results = results.filter(d => d.userId === query.userId);
+    }
 
     if (query.filter) {
       results = results.filter(doc => {

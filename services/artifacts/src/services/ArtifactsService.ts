@@ -96,16 +96,16 @@ export class ArtifactsService {
     return this.useStore((store) => store.createDocument(doc));
   }
 
-  async getDocument(id: string): Promise<PersistenceDocument | undefined> {
-    return this.useStore((store) => store.getDocument(id));
+  async getDocument(id: string, owner?: string): Promise<PersistenceDocument | undefined> {
+    return this.useStore((store) => store.getDocument(id, owner));
   }
 
-  async updateDocument(id: string, updates: Partial<PersistenceDocument>): Promise<PersistenceDocument | undefined> {
-    return this.useStore((store) => store.updateDocument(id, updates));
+  async updateDocument(id: string, updates: Partial<PersistenceDocument>, owner?: string): Promise<PersistenceDocument | undefined> {
+    return this.useStore((store) => store.updateDocument(id, updates, owner));
   }
 
-  async deleteDocument(id: string): Promise<boolean> {
-    return this.useStore((store) => store.deleteDocument(id));
+  async deleteDocument(id: string, owner?: string): Promise<boolean> {
+    return this.useStore((store) => store.deleteDocument(id, owner));
   }
 
   async queryDocuments(query: PersistenceQuery): Promise<PersistenceResult> {

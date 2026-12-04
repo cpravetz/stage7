@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { Tool, PluginGenerationRequest, PluginGenerationResult, CredentialRequiredError, ConfirmationRequiredError, ApprovalSummary } from '../types'
 import { createToolSchema } from '../types/manifest'
 import { ToolNotFoundError, ValidationError } from '../utils/errors'
-import { asyncHandler, requireTenantContext } from '@stage7/shared'
+import { asyncHandler, requireTenantContext, requestUserId, userScopedRoot } from '@stage7/shared'
 import logger from '../utils/logger'
 import { toolRegistry as registry, executor, pluginGenerator as generator } from '../utils/sharedInstance'
 import { readFile, readdir } from 'fs/promises'
@@ -106,6 +106,11 @@ router.post(
 
     try {
       const executionId = getRequestedExecutionId(req, req.body || {});
+      // The run's user comes from the gateway-verified header, never from the
+      // body: a client cannot choose whose storage it writes to (OD-25 D2).
+      const bodyContext = { ...((req.body?.context ?? {}) as Record<string, unknown>) };
+      delete bodyContext.userId;
+      const verifiedUserId = requestUserId(req);
       const execution = await executor.executeOrRequestCredentials(
         tool,
         req.body.input || {},
@@ -113,7 +118,10 @@ router.post(
         {
           workspaceId: req.body.workspaceId,
           assistantId: req.body.assistantId || req.header('x-assistant-id'),
-          context: req.body.context,
+          context: {
+            ...bodyContext,
+            ...(verifiedUserId ? { userId: verifiedUserId } : {}),
+          },
           executionId,
           idempotencyKey: executionId,
           requestId: executionId,
@@ -448,7 +456,13 @@ router.get(
     const { sourceId } = req.params
     const safeSourceId = basename(sourceId).replace(/[^a-zA-Z0-9_-]/g, '')
     const workspaceId = req.query.workspaceId as string | undefined
-    const careerHome = process.env.ASSISTANT_HOME || '/tmp/career'
+    // Per-user storage scoping (OD-25 D2): the shared resolver appends the same
+    // users/<userId> segment the runtime env injection uses, so a picker reads
+    // the bytes its own user's runs wrote. With a user on the request, the
+    // deployment-scoped probe paths below are skipped entirely — they hold
+    // cross-user data and returning any of it would break isolation.
+    const owner = requestUserId(req)
+    const careerHome = userScopedRoot(process.env.ASSISTANT_HOME || '/tmp/career', owner)
 
     if (!safeSourceId) {
       res.json({
@@ -465,8 +479,12 @@ router.get(
     if (safeSourceId === 'career-resume-template-manager') {
       const templatePaths = [
         join(careerHome, 'templates.json'),
-        join('/tmp', 'stage7-store', 'templates.json'),
-        join('/tmp', 'career', 'templates.json'),
+        // Shared probes only for ownerless (service) callers — never for a
+        // user-scoped read, which must not see cross-user data.
+        ...(owner ? [] : [
+          join('/tmp', 'stage7-store', 'templates.json'),
+          join('/tmp', 'career', 'templates.json'),
+        ]),
       ]
       let templates: unknown[] = []
       for (const tp of templatePaths) {
@@ -509,7 +527,8 @@ router.get(
     if (safeSourceId === 'career-profiles') {
       const profilePaths = [
         join(careerHome, 'profiles'),
-        join('/tmp', 'stage7-store', 'profiles'),
+        // Ownerless (service) callers only — see the template probes above.
+        ...(owner ? [] : [join('/tmp', 'stage7-store', 'profiles')]),
       ]
       const seenProfileIds = new Set<string>()
       const profiles: Array<{ value: string; label: string }> = []
@@ -555,7 +574,8 @@ router.get(
     if (safeSourceId === 'scriptwriting-characters') {
       const castPaths = [
         join(careerHome, 'characters'),
-        join('/tmp', 'stage7-store', 'characters'),
+        // Ownerless (service) callers only — see the template probes above.
+        ...(owner ? [] : [join('/tmp', 'stage7-store', 'characters')]),
       ]
       const seenNames = new Set<string>()
       const characters: Array<{ value: string; label: string }> = []
@@ -597,10 +617,14 @@ router.get(
 
     const candidatePaths = [
       join(careerHome, 'listings', 'default.json'),
-      join('/tmp', safeSourceId, 'data.json'),
-      join('/tmp', 'stage7-store', `${safeSourceId}.json`),
-      join('/tmp', `${safeSourceId}.json`),
-      join(process.cwd(), 'store', `${safeSourceId}.json`),
+      // Ownerless (service) callers only: these deployment-scoped probes can
+      // hold any user's data, so a user-scoped read never touches them.
+      ...(owner ? [] : [
+        join('/tmp', safeSourceId, 'data.json'),
+        join('/tmp', 'stage7-store', `${safeSourceId}.json`),
+        join('/tmp', `${safeSourceId}.json`),
+        join(process.cwd(), 'store', `${safeSourceId}.json`),
+      ]),
     ]
 
     let listings: unknown[] = []
