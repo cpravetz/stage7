@@ -144,3 +144,65 @@ describe('POST /api/workers/assistants/:id/tools/execute spend refusal', () => {
     expect(response.body.isError).toBeUndefined();
   });
 });
+
+
+describe('verified user threading into the executor (OD-25 review F2)', () => {
+  it('threads the gateway-stamped user into executor.execute on the chat route', async () => {
+    jest.spyOn(assistantLoader, 'get').mockReturnValue(definition());
+    const executeSpy = jest.spyOn(assistantExecutor, 'execute').mockResolvedValue({
+      assistantId: 'assistant-capped',
+      success: true,
+      output: 'done',
+    });
+
+    await request(app)
+      .post('/api/workers/assistants/assistant-capped/execute')
+      .set('x-stage7-user-id', 'user-alice')
+      .send({ prompt: 'Hello', context: { page: 'overview' } });
+
+    expect(executeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'assistant-capped' }),
+      'Hello',
+      { page: 'overview' },
+      'user-alice',
+    );
+  });
+
+  it('threads no user when the request carries none — the executor fails closed ownerless', async () => {
+    jest.spyOn(assistantLoader, 'get').mockReturnValue(definition());
+    const executeSpy = jest.spyOn(assistantExecutor, 'execute').mockResolvedValue({
+      assistantId: 'assistant-capped',
+      success: true,
+      output: 'done',
+    });
+
+    await request(app)
+      .post('/api/workers/assistants/assistant-capped/execute')
+      .send({ prompt: 'Hello' });
+
+    expect(executeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'assistant-capped' }),
+      'Hello',
+      undefined,
+      undefined,
+    );
+  });
+
+  it('threads the verified user into executeToolCall on the direct tools route', async () => {
+    const toolCallSpy = jest.spyOn(assistantExecutor, 'executeToolCall').mockResolvedValue({
+      content: [{ type: 'text', text: '{"ok":true}' }],
+    });
+
+    await request(app)
+      .post('/api/workers/assistants/assistant-capped/tools/execute')
+      .set('x-stage7-user-id', 'user-bob')
+      .send({ name: 'reasoner', arguments: {} });
+
+    expect(toolCallSpy).toHaveBeenCalledWith(
+      { name: 'reasoner', arguments: {} },
+      'assistant-capped',
+      undefined,
+      'user-bob',
+    );
+  });
+});

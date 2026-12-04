@@ -49,7 +49,11 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
   let artifactsApp: Application;
   let toolExecutorApp: Application;
   let gatewayApp: Application;
+  let workerPoolApp: Application;
+  let brainApp: Application;
+  let brainUrl = '';
   const servers: http.Server[] = [];
+  const brainAnswers: string[] = [];
 
   let previousEnv: { AUTH_URL?: string; ARTIFACTS_URL?: string; TOOL_EXECUTOR_URL?: string };
   let dataRoot = ''; // ASSISTANT_HOME for the runs below
@@ -161,6 +165,36 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     // exercises the real route this deployment configures (OD-25 D5 fix 2).
     process.env.TOOL_EXECUTOR_URL = toolExecutorUrl;
 
+    // ---- worker-pool (real routes + the real AssistantExecutor chat loop) --
+    // Its singleton executor reads TOOL_EXECUTOR_URL at construction, so this
+    // module is required only after the in-process listener's URL is set.
+    // The chat leg (review F2) runs the real loop: gateway → worker-pool →
+    // tool-executor → the acting user's disk segment.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const assistantRoutes = require('../../services/worker-pool/src/routes/assistants').default;
+    workerPoolApp = express();
+    workerPoolApp.use(express.json({ limit: '10mb' }));
+    workerPoolApp.use('/api/worker-pool', assistantRoutes);
+
+    // ---- brain stub ---------------------------------------------------------
+    // The suite runs model-free on purpose, but the assistant chat loop needs
+    // an LLM to answer. The stub hands back a queued completion (a tool call,
+    // then a final answer) and disables embeddings; BRAIN_URL points at it
+    // only inside the chat test so no other test's model-free paths change.
+    brainApp = express();
+    brainApp.use(express.json());
+    brainApp.post('/api/brain/complete', (_req, res) => {
+      const content = brainAnswers.length > 0 ? brainAnswers.shift() : 'No further guidance.';
+      res.json({ content, tokensUsed: 3 });
+    });
+    brainApp.post('/api/brain/embeddings', (_req, res) => {
+      res.json({ available: false });
+    });
+
+    const workerPoolUrl = await listen(workerPoolApp, servers);
+    brainUrl = await listen(brainApp, servers);
+
+    gatewayProxy.registerProxy('worker-pool', workerPoolUrl);
     gatewayProxy.registerProxy('auth', authUrl);
     gatewayProxy.registerProxy('artifacts', artifactsUrl);
     gatewayProxy.registerProxy('tool-executor', toolExecutorUrl);
@@ -207,6 +241,7 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     process.env.ASSISTANT_HOME = dataRoot;
     process.env.SKILL_STORE_DIR = storeMirrorRoot;
     process.env.EXECUTION_RECORD_DIR = executionRecordDir;
+    brainAnswers.length = 0;
   });
 
   afterEach(() => {
@@ -493,6 +528,63 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     const bobRows = (bobList.body.data.listings as Array<{ label: string }>).map((r) => r.label);
     expect(bobRows).toContain('Bob Resume');
     expect(bobRows).not.toContain('Alice Resume');
+  });
+
+  test('a chat-driven skill run executes as the acting user, not the ownerless _system scope', async () => {
+    // Register a minimal assistant through the real gateway → worker-pool
+    // route (review F2): the chat loop below dispatches its skill runs.
+    const created = await request(gatewayApp)
+      .post('/api/worker-pool/assistants')
+      .set('Authorization', `Bearer ${alice.token}`)
+      .send({
+        id: 'assistant-chat-e2e',
+        tenantId: 'tenant-1',
+        name: 'Chat Isolation Assistant',
+        description: 'Proves chat-driven runs scope to the acting user',
+        systemPrompt: 'You call tools when asked.',
+        tools: [],
+        metadata: {},
+      });
+    expect(created.status).toBe(201);
+
+    // The brain stub answers with a tool call for the model-free resume
+    // skill, then a final answer — a full chat iteration through the real
+    // AssistantExecutor loop.
+    brainAnswers.push(JSON.stringify({
+      tool: 'career-resume-template-manager',
+      args: {
+        save: true,
+        name: 'Alice Chat Resume',
+        content: 'Alice chat content at OmegaCorp {{role}}',
+        type: 'resume',
+      },
+    }));
+    brainAnswers.push('Your resume is saved.');
+
+    const previousBrainUrl = process.env.BRAIN_URL;
+    process.env.BRAIN_URL = brainUrl;
+    try {
+      const chatRun = await request(gatewayApp)
+        .post('/api/worker-pool/assistants/assistant-chat-e2e/execute')
+        .set('Authorization', `Bearer ${alice.token}`)
+        .send({ prompt: 'Please save my resume template.' });
+      expect(chatRun.status).toBe(200);
+      expect(chatRun.body.success).toBe(true);
+    } finally {
+      if (previousBrainUrl === undefined) delete process.env.BRAIN_URL;
+      else process.env.BRAIN_URL = previousBrainUrl;
+    }
+
+    // The write landed in ALICE's segment: the acting user threaded through
+    // worker-pool's dispatch (F2), scoped by the same verified header the
+    // direct path uses.
+    const chatTemplate = path.join(userRoot(alice.id), 'templates.json');
+    expect(fs.existsSync(chatTemplate)).toBe(true);
+    expect(fs.readFileSync(chatTemplate, 'utf8')).toContain('Alice Chat Resume');
+
+    // The ownerless scope gained nothing, and Bob's segment never sees it.
+    expect(fs.existsSync(path.join(dataRoot, 'users', '_system', 'templates.json'))).toBe(false);
+    expect(fs.existsSync(path.join(userRoot(bob.id), 'templates.json'))).toBe(false);
   });
 
   test('a run with an unwritable persistence root fails loudly with the outcome recorded, not silently lost', async () => {
