@@ -205,16 +205,21 @@ handler: async function handler(input, ctx) {
 
     // Persist the ranked rows back into the shared listings store (OD-24 D2).
     //
-    // career-job-discovery writes this store as an OBJECT carrying { listings,
-    // byBoard, failures, ... }, not as a bare array. This block used to read it as
-    // an array, so Array.isArray(existing) was false, merged started as [], and the
-    // write replaced the whole file with only the ranked rows — destroying the
-    // byBoard and failures ledger that the run-level outcome depends on. Read the
-    // listings array out of whichever shape is on disk and write the object back.
+    // The store is a reconciled ARRAY of listing records (audit 2 F2). It used
+    // to be an object envelope carrying { listings, byBoard, failures, ... }
+    // written verbatim (reconcile: false), so a ranking run and a discovery
+    // run saving concurrently silently dropped each other's records and
+    // ledgers. Read the listings array out of whichever shape is on disk
+    // (converting an old envelope), merge this run's ranked rows by id, and
+    // save the bare array — which reconciles by record id with real `_rev`
+    // conflict detection. The run ledger goes beside it under its own key:
+    // it is per-run provenance (how far a run got), not records, and the
+    // run-level outcome is derived from the discovery run's result, not the
+    // stored ledger.
     const existingListings = (function () {
     const parsed = ctx.store.load('listings/default', null);
     if (!parsed) return [];
-    // Tolerate both shapes: a bare array from an older write, and the current
+    // Tolerate both shapes: a bare array from an older write, and the old
     // object envelope.
     if (Array.isArray(parsed)) return parsed;
     if (parsed && Array.isArray(parsed.listings)) return parsed.listings;
@@ -225,15 +230,13 @@ handler: async function handler(input, ctx) {
     const idx = merged.findIndex((m: any) => m.id === r.id);
     if (idx >= 0) merged[idx] = Object.assign({}, merged[idx], r); else merged.push(r);
     }
-    // Rewrite the same envelope discovery uses, carrying the discovery ledger
-    // forward rather than dropping it.
-    ctx.store.save('listings/default', {
-    listings: merged,
-    total: merged.length,
+    ctx.store.save('listings/default', merged);
+    ctx.store.save('listings/discovery-ledger', {
     byBoard: discoveryData.byBoard || [],
     failures: discoveryFailures,
     failureCount: discoveryFailures.length,
     ranked: ranked.length,
+    total: merged.length,
     generatedAt: new Date().toISOString(),
     });
 

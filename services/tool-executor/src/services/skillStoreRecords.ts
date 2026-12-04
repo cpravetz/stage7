@@ -239,6 +239,29 @@ function recordHash(doc: Record<string, unknown>): string {
   return createHash('sha256').update(JSON.stringify(copy)).digest('hex').slice(0, 16);
 }
 
+/**
+ * When was this record's `_rev` written?
+ *
+ * The sandbox runtime's `stampForWrite` embeds the write time (base-36 ms) as
+ * the second-to-last `_rev` segment, so two copies of a record can be ordered
+ * by which was written later. Duplicated from `adk/shared/stage7-runtime.js`
+ * rather than imported: the runtime is hand-written CommonJS loaded by spawned
+ * sandbox processes that cannot resolve a TypeScript module. Returns null for
+ * a `_rev` not in that shape (an API client's hand-rolled revision), which the
+ * conflict rule must treat as "cannot be ordered" — falling back to the
+ * mismatch check — rather than guessing an age.
+ */
+function revWrittenAt(doc: Record<string, unknown>): number | null {
+  const rev = doc._rev;
+  if (typeof rev !== 'string' || !rev) return null;
+  const segments = rev.split('-');
+  if (segments.length < 3) return null;
+  const timeSegment = segments[segments.length - 2];
+  if (!/^[0-9a-z]+$/i.test(timeSegment)) return null;
+  const at = parseInt(timeSegment, 36);
+  return Number.isFinite(at) && at > 0 ? at : null;
+}
+
 export interface ReconcileResult {
   records: Record<string, unknown>[];
   conflict?: { recordId: string; expectedRev: unknown; actualRev: unknown };
@@ -276,11 +299,33 @@ export function reconcileCollection(
     if (!id) continue;
     const existing = merged.get(id);
     const expected = doc._rev;
+    // A stamped `_rev` embeds its write time, so two copies of a record can be
+    // ordered by which was written later: the caller's copy wins only when it
+    // was written after the stored one. A `_rev` that predates the stored
+    // write is a record the caller read before someone else changed it — a
+    // real conflict. An unorderable `_rev` (an API client's hand-rolled
+    // revision) falls back to the original mismatch rule. Before the
+    // write-time ordering, a save the runtime mirrored always disagreed with
+    // the stored `_rev` when it changed content — the runtime re-stamps what
+    // it writes — so the mirror 409'd on every modification and the two
+    // copies of the key diverged permanently (audit 2 F1).
+    let callerStale: boolean;
+    if (existing && typeof expected === 'string' && typeof existing._rev === 'string') {
+      const incomingAt = revWrittenAt(doc);
+      const existingAt = revWrittenAt(existing);
+      if (incomingAt !== null && existingAt !== null) {
+        callerStale = incomingAt < existingAt;
+      } else {
+        callerStale = existing._rev !== expected;
+      }
+    } else {
+      callerStale = false;
+    }
     if (
       existing &&
       typeof expected === 'string' &&
       typeof existing._rev === 'string' &&
-      existing._rev !== expected &&
+      callerStale &&
       recordHash(existing) !== recordHash(doc)
     ) {
       return {

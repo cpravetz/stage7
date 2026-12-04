@@ -173,12 +173,26 @@ const financeModelingAnalysisSkill = createDeclarativeCodeSkill({
           bear: { npv: round2(sensitivity.bear.npv), irr: round4(sensitivity.bear.irr) } },
       };
 
-      // Persist model to a local store so UX and follow-up skills can retrieve it.
-      let store = { models: [], lastUpdated: new Date().toISOString() };
-      try { store = ctx.store.load('models', null) || store; } catch (e) {}
-      const entry = { id: 'fm_' + Buffer.from(String(new Date().getTime())).toString('base64').slice(0, 12), createdAt: new Date().toISOString(), dataSource, entity, config: cfg, model };
-      store.models.push(entry);
-      try { ctx.store.save('models', store); } catch (e) {}
+      // Persist the model to the shared store so UX and follow-up skills can
+      // retrieve it. The store is a reconciled ARRAY of model records (audit 2
+      // F6): it used to be an object envelope saved verbatim inside two empty
+      // try/catch blocks, so a concurrent run's models were silently dropped,
+      // and a failed write — including the StoreConflictError the reconcile
+      // deliberately raises — was swallowed while the run still reported
+      // success. Read through the old envelope shape, and let errors
+      // propagate: a conflict surfaces honestly per §4.3 instead of an
+      // "analysis saved" result whose write never landed anywhere.
+      const parsedModels = ctx.store.load('models', []);
+      const priorModels = Array.isArray(parsedModels)
+        ? parsedModels
+        : (parsedModels && Array.isArray(parsedModels.models) ? parsedModels.models : []);
+      const entry = {
+        // Time alone is not an identity: two models persisted in the same
+        // millisecond would reconcile into one record. Add a random segment.
+        id: 'fm_' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+        createdAt: new Date().toISOString(), dataSource, entity, config: cfg, model,
+      };
+      ctx.store.save('models', priorModels.concat([entry]));
 
       // Build a human-readable summary derived from the computed model (honest, deterministic)
       const lines = [];

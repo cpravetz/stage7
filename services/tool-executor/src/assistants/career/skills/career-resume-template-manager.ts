@@ -281,6 +281,11 @@ const RESUME_TEMPLATE_MANAGER = createDeclarativeCodeSkill({
       createdAt: existingDoc ? existingDoc.createdAt : new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       version: existingDoc ? (existingDoc.version || 1) + 1 : 1,
+      // Carry the `_rev` the update read forward (audit 2 F3): without it the
+      // saved record looks like it was never read, the reconcile has nothing
+      // to check, and a concurrent edit is overwritten silently instead of
+      // surfacing a conflict.
+      ...(existingDoc && existingDoc._rev ? { _rev: existingDoc._rev } : {}),
     };
 
     if (existingIdx >= 0) {
