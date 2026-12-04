@@ -283,6 +283,78 @@ function artifactsUrl() {
   );
 }
 
+/** Tokens mint for 1h; re-mint at 50 minutes to stay clear of the expiry. */
+var SERVICE_TOKEN_TTL_MS = 50 * 60 * 1000;
+var cachedServiceToken = null;
+var cachedServiceTokenAt = 0;
+
+/** Host parity with utils/serviceToken.ts: the deterministic derived key. */
+function derivedServiceApiKey(jwtSecret, serviceId) {
+  return crypto
+    .createHmac("sha256", jwtSecret)
+    .update("stage7-service:" + serviceId)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * A bearer credential for ownerless mirror calls (mirror-401 fix).
+ *
+ * A run with a user identifies its mirror calls with the `x-stage7-user-id`
+ * header, and the skill-store API scopes them to that user. An ownerless run —
+ * a scheduled tick or an event dispatch that carried no user — used to send
+ * nothing at all, and the API refuses anonymous requests, so every ownerless
+ * store write was marked `ok:false` with "remote mirror failed with status
+ * 401" even though the local file landed. Ownerless runs now mint a service
+ * token the same way the host does (derived key, no new configuration) and
+ * present it: the API verifies it against the auth service and acts on the
+ * deployment-scoped store, which is exactly the scope an ownerless run's
+ * local files live in.
+ *
+ * A run with a user never mints — its header is the fact the API prefers.
+ * When no token can be minted (no JWT_SECRET, auth service unreachable) the
+ * mirror proceeds unauthenticated and the write-log records the honest 401:
+ * degraded, never lied about.
+ */
+function serviceAuthToken() {
+  const env =
+    (typeof process !== "undefined" && process.env) || {};
+  if (currentRunUserId) return Promise.resolve(null);
+  if (
+    cachedServiceToken &&
+    Date.now() - cachedServiceTokenAt < SERVICE_TOKEN_TTL_MS
+  ) {
+    return Promise.resolve(cachedServiceToken);
+  }
+  const serviceId = env.TOOL_EXECUTOR_SERVICE_ID || "tool-executor";
+  const apiKey =
+    env.TOOL_EXECUTOR_SERVICE_API_KEY ||
+    (env.JWT_SECRET
+      ? derivedServiceApiKey(env.JWT_SECRET, serviceId)
+      : null);
+  if (!apiKey) return Promise.resolve(null);
+  const base = (env.AUTH_URL || "http://auth:4300").replace(/\/+$/, "");
+  return fetch(base + "/api/auth/service/auth", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ serviceId: serviceId, apiKey: apiKey }),
+  })
+    .then(function (res) {
+      return res && res.ok ? res.json() : null;
+    })
+    .then(function (parsed) {
+      const token = parsed && typeof parsed.token === "string" ? parsed.token : null;
+      if (token) {
+        cachedServiceToken = token;
+        cachedServiceTokenAt = Date.now();
+      }
+      return token;
+    })
+    .catch(function () {
+      return null;
+    });
+}
+
 function collectionFromKey(key) {
   // The remote skill-store already distinguishes keys from keys; the collection
   // segment only matters for the event log, which is derived host-side.
@@ -351,6 +423,10 @@ async function skillStoreRequest(method, key, body) {
     ? setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS * 3)
     : null;
   try {
+    // A run with a user identifies by header; an ownerless run presents the
+    // service token it minted (see serviceAuthToken) so the API does not
+    // refuse the mirror as anonymous.
+    const authToken = currentRunUserId ? null : await serviceAuthToken();
     const res = await fetch(
       `${base}/${encodeURIComponent(collectionFromKey(key))}/${encodeURIComponent(key)}`,
       {
@@ -359,6 +435,7 @@ async function skillStoreRequest(method, key, body) {
           "Content-Type": "application/json",
           // Scope the remote mirror to the run's user (OD-25 D2).
           ...(currentRunUserId ? { "x-stage7-user-id": currentRunUserId } : {}),
+          ...(authToken ? { Authorization: "Bearer " + authToken } : {}),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller ? controller.signal : undefined,
