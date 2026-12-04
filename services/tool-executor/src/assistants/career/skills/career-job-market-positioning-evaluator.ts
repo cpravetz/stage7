@@ -118,7 +118,20 @@ const JOB_MARKET_POSITIONING_EVALUATOR = createDeclarativeCodeSkill({
 
       const suppliedResume = String((input && input.resume) || '').trim() || upstreamResumeText;
 
-      const profileRes = suppliedResume ? { success: true, data: { resumeText: suppliedResume } } : await ctx.delegate('career-profile-intake', { profileId: input.profileId || 'default' });
+      // The resume always becomes the real profile through intake (the profile
+      // writer) rather than an in-memory stand-in. Downstream, discovery
+      // derives its search terms from the STORED profile — parsing a headline
+      // out of the saved resume text when no target titles exist — so a resume
+      // that was only held in memory gave the event-triggered run a bare
+      // `{ resumeText }` profile with no titles, and discovery answered
+      // "Nothing to search" even though this run held the resume the whole
+      // time. Delegating the resume to intake saves it (merging into any
+      // existing profile), so both this run and later ones have something to
+      // derive from.
+      const profileRes = await ctx.delegate('career-profile-intake', {
+        profileId: input.profileId || 'default',
+        ...(suppliedResume ? { resumeText: suppliedResume } : {}),
+      });
       if (!profileRes || !profileRes.success) {
         return {
           success: false,
