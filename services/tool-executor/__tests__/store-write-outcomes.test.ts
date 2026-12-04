@@ -251,9 +251,19 @@ describe('write outcomes recorded after the attempt (no artifacts service)', () 
 
 describe('remote mirror outcomes recorded (flush-on-write)', () => {
   const originalFetch = global.fetch;
+  // The mirror base is the executor's skill-store mount (the artifacts service
+  // never mounted one). Pin it per test beside ARTIFACTS_URL so these tests
+  // exercise the mirror path under the corrected resolution chain.
+  const ORIGINAL_EXECUTOR_URL = process.env.TOOL_EXECUTOR_URL;
 
   afterEach(() => {
+    delete process.env.TOOL_EXECUTOR_URL;
     global.fetch = originalFetch;
+  });
+
+  afterAll(() => {
+    if (ORIGINAL_EXECUTOR_URL === undefined) delete process.env.TOOL_EXECUTOR_URL;
+    else process.env.TOOL_EXECUTOR_URL = ORIGINAL_EXECUTOR_URL;
   });
 
   function stubFetch(respond: () => any): void {
@@ -264,6 +274,7 @@ describe('remote mirror outcomes recorded (flush-on-write)', () => {
     newHome();
     const sandboxDir = newSandbox();
     process.env.ARTIFACTS_URL = 'http://artifacts.test';
+    process.env.TOOL_EXECUTOR_URL = 'http://artifacts.test';
     stubFetch(() => ({ ok: true, status: 201, json: async () => ({ success: true, persisted: true }) }));
 
     const ctx = runtime.createRuntimeContext({});
@@ -287,6 +298,7 @@ describe('remote mirror outcomes recorded (flush-on-write)', () => {
     // Connection refused: the fire-and-forget POST used to drop this result
     // entirely, so a run could exit claiming a write Mongo never received.
     process.env.ARTIFACTS_URL = 'http://127.0.0.1:9';
+    process.env.TOOL_EXECUTOR_URL = 'http://127.0.0.1:9';
 
     const ctx = runtime.createRuntimeContext({});
     ctx.store.save('mirror/lost', [{ id: 't1' }]);
@@ -302,6 +314,7 @@ describe('remote mirror outcomes recorded (flush-on-write)', () => {
     newHome();
     const sandboxDir = newSandbox();
     process.env.ARTIFACTS_URL = 'http://artifacts.test';
+    process.env.TOOL_EXECUTOR_URL = 'http://artifacts.test';
     // The skill-store API's own persisted flag: mirrored locally, not in Mongo.
     stubFetch(() => ({ ok: true, status: 201, json: async () => ({ success: true, persisted: false }) }));
 
@@ -319,6 +332,7 @@ describe('remote mirror outcomes recorded (flush-on-write)', () => {
     const home = newHome();
     const sandboxDir = newSandbox();
     process.env.ARTIFACTS_URL = 'http://artifacts.test';
+    process.env.TOOL_EXECUTOR_URL = 'http://artifacts.test';
     stubFetch(() => ({ ok: true, status: 201, json: async () => ({ success: true, persisted: true }) }));
 
     fs.chmodSync(home, 0o555);

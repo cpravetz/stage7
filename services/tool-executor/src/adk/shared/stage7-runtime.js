@@ -270,13 +270,18 @@ if (typeof process !== "undefined" && typeof process.on === "function") {
  *
  * The API is mounted at `/api/skill-store` on the tool-executor service
  * (src/index.ts) — the address skill processes have always been told to use —
- * so the mirror targets that mount: `TOOL_EXECUTOR_URL` when set (compose
- * sets it to the executor service itself), `STAGE7_SKILL_STORE_URL` as the
- * explicit override, and `ARTIFACTS_URL` + `/api/skill-store` as the last
- * resort for callers that front the executor's API through another base.
- * The artifacts service itself mounts no skill-store route (its table is
- * `/api/artifacts/*`), so the old `${ARTIFACTS_URL}/api/tool-executor/skill-store`
- * target was a route that could not exist — every mirror landed `ok:false`.
+ * so the mirror targets that mount: `STAGE7_SKILL_STORE_URL` as the explicit
+ * override, `TOOL_EXECUTOR_URL` when set (compose sets it to the executor
+ * service itself), and — for an executor child whose environment omitted
+ * `TOOL_EXECUTOR_URL` — the executor's own listener, which the child shares a
+ * container with and whose `PORT` it inherited. That last resort replaced the
+ * historical `${ARTIFACTS_URL}/api/skill-store` target: the artifacts service
+ * mounts only `/api/artifacts/*`, so that fallback was a route that could not
+ * exist, and a deployment missing `TOOL_EXECUTOR_URL` saw every mirror land
+ * 404 ("remote mirror failed with status 404") while the local file looked
+ * saved. A runtime with no executor endpoint at all (no `TOOL_EXECUTOR_URL`,
+ * no `PORT` — a standalone run) mirrors nowhere: the local file is the whole
+ * store, as documented at `remoteCall`.
  */
 let currentStoreBase = null;
 
@@ -287,17 +292,8 @@ function skillStoreMirrorBase() {
   if (explicit) return explicit.replace(/\/+$/, "");
   const executorBase = env.TOOL_EXECUTOR_URL;
   if (executorBase) return executorBase.replace(/\/+$/, "") + "/api/skill-store";
-  const artifacts = artifactsUrl();
-  return artifacts ? artifacts.replace(/\/+$/, "") + "/api/skill-store" : "";
-}
-
-function artifactsUrl() {
-  return (
-    (typeof process !== "undefined" &&
-      process.env &&
-      process.env.ARTIFACTS_URL) ||
-    ""
-  );
+  if (!env.PORT) return "";
+  return `http://127.0.0.1:${env.PORT}/api/skill-store`;
 }
 
 /** Tokens mint for 1h; re-mint at 50 minutes to stay clear of the expiry. */
@@ -1514,7 +1510,10 @@ function createRuntimeContext(opts) {
     },
     /** Remote copy only - does not touch local files. */
     async list() {
-      const base = artifactsUrl();
+      // Same mount the mirror writes to (skill-store fix): the previous target
+      // (`${ARTIFACTS_URL}/api/tool-executor/skill-store/...`) was a route no
+      // service mounts, so every listing came back empty.
+      const base = skillStoreMirrorBase();
       if (!base) return [];
       try {
         const controller =
@@ -1523,10 +1522,15 @@ function createRuntimeContext(opts) {
           ? setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS)
           : null;
         const res = await fetch(
-          `${base}/api/tool-executor/skill-store/${encodeURIComponent(collection)}`,
+          `${base}/${encodeURIComponent(collectionFromKey(collection))}`,
           {
             method: "GET",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              ...(currentRunUserId
+                ? { "x-stage7-user-id": currentRunUserId }
+                : {}),
+            },
             signal: controller ? controller.signal : undefined,
           },
         );

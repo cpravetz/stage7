@@ -22,6 +22,7 @@
  */
 
 import * as fs from 'fs';
+import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 import { createHash } from 'crypto';
@@ -156,6 +157,41 @@ const ORIGINAL_SANDBOX_DIR = process.env.STAGE7_SANDBOX_DIR;
 const ORIGINAL_GLOBAL_STORE_DIR = process.env.STAGE7_GLOBAL_STORE_DIR;
 const tmpDirs: string[] = [];
 
+/**
+ * A real, reachable skill-store sink for tests that drive the executor's
+ * child process: the child is a separate process, so in-process `fetch` stubs
+ * never apply to its mirror calls — before the honest-output fix those runs
+ * were silently degraded (mirror unreachable) while their payloads still
+ * claimed success. POSTs are accepted; reads 404 (fresh store per test via
+ * `freshEnv`).
+ */
+let mirrorSink: http.Server | null = null;
+let mirrorSinkBase = '';
+function startMirrorSink(): Promise<void> {
+  return new Promise((resolve) => {
+    mirrorSink = http.createServer((req, res) => {
+      if (req.method === 'POST' && (req.url || '').startsWith('/api/skill-store/')) {
+        res.statusCode = 201;
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ success: true, persisted: true }));
+        return;
+      }
+      res.statusCode = 404;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ success: false }));
+    });
+    mirrorSink.listen(0, '127.0.0.1', () => {
+      const address = mirrorSink?.address() as { port: number };
+      mirrorSinkBase = `http://127.0.0.1:${address.port}`;
+      resolve();
+    });
+  });
+}
+
+beforeAll(async () => {
+  await startMirrorSink();
+});
+
 function tmpDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   tmpDirs.push(dir);
@@ -178,6 +214,7 @@ function freshEnv(): { home: string; sandbox: string } {
 }
 
 afterAll(() => {
+  mirrorSink?.close();
   if (ORIGINAL_ASSISTANT_HOME === undefined) delete process.env.ASSISTANT_HOME;
   else process.env.ASSISTANT_HOME = ORIGINAL_ASSISTANT_HOME;
   if (ORIGINAL_ARTIFACTS_URL === undefined) delete process.env.ARTIFACTS_URL;
@@ -450,6 +487,9 @@ describe('listings store shape (audit 2 F2)', () => {
 
   it('the fit-ranking run persists listings as an array and the ledger beside it', async () => {
     const { home } = freshEnv();
+    // The child process mirrors over real HTTP (in-process fetch stubs do not
+    // apply to it), so point the mirror base at the reachable sink.
+    process.env.TOOL_EXECUTOR_URL = mirrorSinkBase;
     {
       const stubDiscovery = createDeclarativeCodeSkill({
         id: 'career-job-discovery',
@@ -522,6 +562,9 @@ describe('listings store shape (audit 2 F2)', () => {
 describe('template manager update path (audit 2 F3)', () => {
   it('an update bumps the version, keeps the content fresh, and leaves a `_rev` in place', async () => {
     const { home } = freshEnv();
+    // The child process mirrors over real HTTP (in-process fetch stubs do not
+    // apply to it), so point the mirror base at the reachable sink.
+    process.env.TOOL_EXECUTOR_URL = mirrorSinkBase;
     {
       const registry = new Map<string, Tool>([[RESUME_TEMPLATE_MANAGER.id, RESUME_TEMPLATE_MANAGER]]);
       const executor = new ToolExecutor(registry);

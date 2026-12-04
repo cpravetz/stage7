@@ -354,6 +354,56 @@ export function storeWriteFailureText(writes: StoreWrite[]): string {
   return `store write failed (${parts.join('; ')})`;
 }
 
+/**
+ * The Skill's own output payload, rewritten so a run whose writes did not land
+ * can no longer claim success (OD-25 D4 completion).
+ *
+ * The write log's `ok`/`error` outcome settles after the Skill handler has
+ * already returned — the remote mirror is deliberately not awaited by the
+ * synchronous `save` — so no handler can report the mirror outcome itself.
+ * The executor reads the settled log from the sidecar and marks the run
+ * degraded, but the handler's payload used to pass through untouched: the
+ * response said `success: true` and rendered a success card ("Template
+ * Saved") right next to `storeWrites` entries that said the write never
+ * landed. This rewrites the payload: success flipped, the failure text
+ * attached, success-styled present cards replaced with the failure, and
+ * declared events withdrawn (the executor already refuses to dispatch them).
+ *
+ * `skillOutput` is the code executor's `output` field — its `output` member is
+ * the stringified handler result. Returns the input unchanged when it is not
+ * that shape, so non-code executors and unparseable payloads stay as they are.
+ */
+export function skillOutputWithFailedWrites(
+  skillOutput: unknown,
+  failureText: string,
+): unknown {
+  if (!skillOutput || typeof skillOutput !== 'object') return skillOutput;
+  const envelope = skillOutput as { output?: unknown };
+  if (typeof envelope.output !== 'string') return skillOutput;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(envelope.output);
+  } catch {
+    return skillOutput;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return skillOutput;
+
+  const honest = parsed as Record<string, unknown>;
+  honest.success = false;
+  honest.status = 'error';
+  honest.error = failureText;
+  honest.emittedEvents = [];
+  honest.present = [
+    {
+      id: 'store-write-failed',
+      kind: 'text',
+      title: 'Save did not complete',
+      body: `${failureText}. The data was not persisted remotely — please retry; if it keeps failing, contact support.`,
+    },
+  ];
+  return { ...(skillOutput as Record<string, unknown>), output: JSON.stringify(honest) };
+}
+
 export type EventKind = 'declared' | 'derived';
 
 /** What happened to the run that produced this event. */

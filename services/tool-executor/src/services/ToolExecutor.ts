@@ -17,7 +17,7 @@ import { allWorkflows } from '../data/skills';
 import type { AssistantWorkflow } from '../adk/workflow-common';
 import { AssistantWorkspaceManager } from './AssistantWorkspaceManager';
 import type { StoreWrite, EventOrigin } from '../adk/events';
-import { failedStoreWrites, storeWriteFailureText } from '../adk/events';
+import { failedStoreWrites, storeWriteFailureText, skillOutputWithFailedWrites } from '../adk/events';
 import { MAX_EVENT_LOOP_DEPTH } from '../adk/events';
 import { createPendingApproval } from '../adk/approvals';
 import { pendingApprovalStore as defaultPendingApprovalStore, type PendingApprovalStore } from './PendingApprovalStore';
@@ -724,6 +724,13 @@ export class ToolExecutor {
       // A degraded run's failure text names the writes that did not land, so
       // the record shows why a completed run's change never happened.
       const writeFailureText = degraded ? storeWriteFailureText(failedWrites) : undefined;
+      // The Skill's own payload must not claim success either: its handler
+      // returned before the mirror settled, so its `success: true` and success
+      // present card predate the write log's verdict. Rewrite it honestly
+      // (OD-25 D4) — the response can never say "saved" over a failed write.
+      const finalOutput = degraded
+        ? skillOutputWithFailedWrites(mergedOutput, writeFailureText ?? 'store write failed')
+        : mergedOutput;
       const failureText = executionFailed
         ? String((mergedOutput as any)?.error ?? output?.error)
         : degraded
@@ -748,7 +755,7 @@ export class ToolExecutor {
         toolId: tool.id,
         toolName: tool.name,
         input,
-        output: mergedOutput as any,
+        output: finalOutput as any,
         ...(failureText !== undefined ? { error: failureText } : {}),
         status: executionFailed ? 'failed' : 'completed',
         workflowState: this.getWorkflowState(executionId),
@@ -943,6 +950,13 @@ export class ToolExecutor {
       // A degraded run's failure text names the writes that did not land, so
       // the record shows why a completed run's change never happened.
       const writeFailureText = degraded ? storeWriteFailureText(failedWrites) : undefined;
+      // The Skill's own payload must not claim success either: its handler
+      // returned before the mirror settled, so its `success: true` and success
+      // present card predate the write log's verdict. Rewrite it honestly
+      // (OD-25 D4) — the response can never say "saved" over a failed write.
+      const finalOutput = degraded
+        ? skillOutputWithFailedWrites(mergedOutput, writeFailureText ?? 'store write failed')
+        : mergedOutput;
       const failureText = executionFailed
         ? String((mergedOutput as any)?.error ?? output?.error)
         : degraded
@@ -967,7 +981,7 @@ export class ToolExecutor {
         toolId: tool.id,
         toolName: tool.name,
         input,
-        output: mergedOutput as any,
+        output: finalOutput as any,
         ...(failureText !== undefined ? { error: failureText } : {}),
         status: executionFailed ? 'failed' : 'completed',
         workflowState: this.getWorkflowState(executionId),

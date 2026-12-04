@@ -62,8 +62,13 @@ const CAREER_ADD_TEMPLATE = createDeclarativeCodeSkill({
       const profileId = input.profileId || 'default';
 
       if (!content) {
-
-      return;
+        return {
+          success: false,
+          status: 'error',
+          error: 'Template content is required',
+          data: null,
+          present: [ctx.render.text('save-error', 'Cannot Save Template', 'Provide the template content to save.')],
+        };
       }
 
       const outPath = 'career-templates/' + (kind === 'cover_letter' || kind === 'cover-letter' ? 'cover_letters' : 'resumes') + '/' + name + '.json';
@@ -79,8 +84,29 @@ const CAREER_ADD_TEMPLATE = createDeclarativeCodeSkill({
       updatedAt: new Date().toISOString(),
       version: 1,
       };
-      ctx.store.save('outPath', template);
-      return { success: true, data: { template, outPath, totalTemplates: 1 } };
+      // Save into the 'templates' collection the Template & Resume Manager and
+      // the reference pickers read. The previous write used the literal key
+      // 'outPath' — an address no reader opens — so a template registered here
+      // was invisible to every select and list even though the save reported
+      // success.
+      const canonicalKind = template.kind;
+      const existing = ctx.store.load('templates', []);
+      const list = Array.isArray(existing) ? existing.slice() : [];
+      const existingIdx = list.findIndex((t) => t && t.id === template.id);
+      if (existingIdx >= 0) {
+        const prior = list[existingIdx];
+        list[existingIdx] = {
+          ...template,
+          kind: canonicalKind,
+          createdAt: prior.createdAt || template.createdAt,
+          version: (prior.version || 1) + 1,
+          ...(prior._rev ? { _rev: prior._rev } : {}),
+        };
+      } else {
+        list.push({ ...template, kind: canonicalKind });
+      }
+      ctx.store.save('templates', list);
+      return { success: true, data: { template, outPath, totalTemplates: list.length } };
     }
   });
 CAREER_ADD_TEMPLATE.configSchema = CAREER_BASE_CONFIG_SCHEMA;
