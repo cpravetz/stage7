@@ -1,3 +1,5 @@
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 /**
@@ -46,21 +48,46 @@ function sanitizeUserIdSegment(userId: string): string {
 }
 
 /**
- * The effective data root, resolved exactly as the env-injection points have
- * always resolved it (research §2): ASSISTANT_HOME wins, then the Skill's
- * declared persistence variable, then the host fallback. The fallback default
- * itself is Deliverable D3's concern; D2 only centralizes the expression so D3
- * has one place to change.
+ * The effective data root — the one default-resolution rule (OD-25 D3),
+ * implemented here so the per-user scoping and the base-root policy cannot
+ * drift apart:
+ *
+ * 1. Explicit env wins — ASSISTANT_HOME, then the skill's own
+ *    persistenceEnvVar (e.g. CAREER_HOME) when it differs.
+ * 2. Compose/docker: /var/lib/stage7/tool-executor/assistant-home, which rides
+ *    the tool_executor_data volume docker-compose.yaml already mounts.
+ * 3. Native dev (no container): ~/.stage7/assistant-home — user-writable and
+ *    non-ephemeral.
+ * 4. /tmp/stage7 as a last resort only; the tool-executor boot check warns
+ *    loudly when the resolved root lands there.
  */
+export const COMPOSE_ASSISTANT_HOME = '/var/lib/stage7/tool-executor/assistant-home';
+/** Last-resort fallback for ephemeral runs; never the intended default. */
+export const TMP_ASSISTANT_HOME = '/tmp/stage7';
+
+function inContainer(): boolean {
+  try {
+    return fs.existsSync('/.dockerenv');
+  } catch {
+    return false;
+  }
+}
+
 export function resolveDataRoot(
   persistenceEnvVar?: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  return (
-    env.ASSISTANT_HOME ||
-    (persistenceEnvVar ? env[persistenceEnvVar] : undefined) ||
-    `/var/data/stage7/${(persistenceEnvVar || 'assistant').toLowerCase()}`
-  );
+  const domainVar =
+    persistenceEnvVar && persistenceEnvVar !== 'ASSISTANT_HOME' ? persistenceEnvVar : undefined;
+  const configured =
+    env.ASSISTANT_HOME || (domainVar ? env[domainVar] : undefined);
+  if (configured) return configured;
+  if (inContainer()) return COMPOSE_ASSISTANT_HOME;
+  // process.env.HOME first: os.homedir() can ignore a pinned HOME (observed in
+  // jest workers), and tests pin HOME to keep the native fallback ephemeral.
+  const home = env.HOME || os.homedir();
+  if (home) return path.join(home, '.stage7', 'assistant-home');
+  return TMP_ASSISTANT_HOME;
 }
 
 /**

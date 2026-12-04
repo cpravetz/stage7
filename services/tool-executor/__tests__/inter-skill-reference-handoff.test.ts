@@ -10,7 +10,17 @@ describe('Inter-skill reference data handoff', () => {
   app.use(express.json());
   app.use('/', toolsRouter);
 
-  const careerHome = process.env.CAREER_HOME || '/tmp/career';
+  // Pin the root the endpoint resolves (utils/persistenceRoot.ts): the old
+  // /tmp/career fallback was a coincidence this test relied on — nothing in
+  // the resolution rule points there anymore.
+  const careerHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-handoff-career-'));
+  beforeAll(() => {
+    process.env.ASSISTANT_HOME = careerHome;
+  });
+  afterAll(() => {
+    delete process.env.ASSISTANT_HOME;
+    fs.rmSync(careerHome, { recursive: true, force: true });
+  });
   const listingsPath = path.join(careerHome, 'listings', 'default.json');
 
   beforeEach(() => {

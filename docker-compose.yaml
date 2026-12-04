@@ -201,6 +201,9 @@ services:
       - TOOL_STORE_DIR=/var/lib/stage7/tool-executor/tools
       - PLUGIN_DEPLOY_DIR=/var/lib/stage7/tool-executor/plugins
       - EXECUTION_RECORD_DIR=/var/lib/stage7/tool-executor/executions
+      # Assistant persistence rides the tool_executor_data volume mounted
+      # below. Set explicitly so the executors' resolution never falls back.
+      - ASSISTANT_HOME=/var/lib/stage7/tool-executor/assistant-home
     # Generated plugins are validated in an isolated bubblewrap sandbox that
     # calls unshare(CLONE_NEWUSER/CLONE_NEWNET/CLONE_NEWPID). Docker Desktop's
     # LinuxKit kernel suppresses unprivileged user namespaces, and the default

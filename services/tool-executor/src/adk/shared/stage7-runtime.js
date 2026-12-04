@@ -36,10 +36,36 @@
 
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const crypto = require("crypto");
 
 /** Fallback directory for the inter-skill collection store when no env dir is set. */
-const GLOBAL_STORE_DIR = "/tmp/stage7-store";
+const GLOBAL_STORE_DIR =
+  (typeof process !== "undefined" && process.env && process.env.STAGE7_GLOBAL_STORE_DIR) ||
+  "/tmp/stage7-store";
+/** Compose default: rides the volume mounted at /var/lib/stage7/tool-executor. */
+const COMPOSE_ASSISTANT_HOME = "/var/lib/stage7/tool-executor/assistant-home";
+/** Last-resort fallback for ephemeral runs; never the intended default. */
+const TMP_ASSISTANT_HOME = "/tmp/stage7";
+
+/**
+ * The unset-env default, mirroring the host resolver
+ * (tool-executor src/utils/persistenceRoot.ts): the compose volume path inside
+ * a container, ~/.stage7/assistant-home natively (process.env.HOME first —
+ * os.homedir() can ignore a pinned HOME), /tmp only as a last resort.
+ */
+function defaultAssistantHome() {
+  try {
+    if (fs.existsSync("/.dockerenv")) return COMPOSE_ASSISTANT_HOME;
+    const home =
+      (typeof process !== "undefined" && process.env && process.env.HOME) ||
+      (typeof os !== "undefined" && os.homedir && os.homedir());
+    return home ? path.join(home, ".stage7", "assistant-home") : TMP_ASSISTANT_HOME;
+  } catch {
+    return TMP_ASSISTANT_HOME;
+  }
+}
+
 /** Sentinel for "the legacy key has no store", so a default of [] stays distinguishable. */
 const MIGRATION_ABSENT = {};
 /** Remote skill-store calls are best-effort; never let them stall a skill past this. */
@@ -548,11 +574,15 @@ function createRuntimeContext(opts) {
   }
 
   const persistenceEnvVar = options.persistenceEnvVar || "ASSISTANT_HOME";
+  // Same resolution rule as the host (tool-executor src/utils/persistenceRoot.ts):
+  // explicit env, then the compose volume path, then ~/.stage7, then /tmp as a
+  // last resort. In practice CodeExecutor always injects a resolved value, so
+  // this fallback only fires for a runtime run outside the executor.
   const baseDir =
     (typeof process !== "undefined" &&
       process.env &&
       (process.env.ASSISTANT_HOME || process.env[persistenceEnvVar])) ||
-    "/tmp/stage7";
+    defaultAssistantHome();
   const collection = deriveCollection(
     process.env.ASSISTANT_HOME ? "ASSISTANT_HOME" : persistenceEnvVar,
   );

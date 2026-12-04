@@ -25,6 +25,11 @@ module.exports = {
   // Resolve the Docker-only `mongo` service name to a locally reachable Mongo
   // when one is available, so integration suites run without compose.
   globalSetup: '<rootDir>/tests/setup.ts',
+  // Fresh ASSISTANT_HOME per test file: skills that declare
+  // persistenceEnvVar must never read or write the developer's real
+  // assistant home (~/.stage7/assistant-home) when a suite does not pin
+  // the variable itself.
+  setupFiles: ['<rootDir>/services/tool-executor/jest.setup-env.js'],
   transform: {
     '^.+\\.ts$': 'ts-jest',
   },

@@ -12,6 +12,7 @@ import { join, basename } from 'path'
 import { mcpToolExecutive } from '../services/MCPToolExecutive'
 import { renderPermissionPrompt } from '../services/ToolPermissionService'
 import { listVaultSecretNames } from '../services/PluginGenerator'
+import { resolvePersistenceRoot } from '../utils/persistenceRoot'
 
 const router: Router = Router()
 router.use(requireTenantContext());
@@ -456,13 +457,19 @@ router.get(
     const { sourceId } = req.params
     const safeSourceId = basename(sourceId).replace(/[^a-zA-Z0-9_-]/g, '')
     const workspaceId = req.query.workspaceId as string | undefined
-    // Per-user storage scoping (OD-25 D2): the shared resolver appends the same
-    // users/<userId> segment the runtime env injection uses, so a picker reads
-    // the bytes its own user's runs wrote. With a user on the request, the
-    // deployment-scoped probe paths below are skipped entirely — they hold
-    // cross-user data and returning any of it would break isolation.
+    // Base root: same resolution rule as the executors (utils/persistenceRoot.ts)
+    // from D3 — the old /tmp/career fallback pointed at a directory nothing
+    // ever wrote. Per-user storage scoping (OD-25 D2): the shared resolver
+    // appends the same users/<userId> segment the runtime env injection uses,
+    // so a picker reads the bytes its own user's runs wrote. With a user on
+    // the request, the deployment-scoped probe paths below are skipped
+    // entirely — they hold cross-user data and returning any of it would
+    // break isolation.
     const owner = requestUserId(req)
-    const careerHome = userScopedRoot(process.env.ASSISTANT_HOME || '/tmp/career', owner)
+    const careerHome = userScopedRoot(
+      process.env.ASSISTANT_HOME || resolvePersistenceRoot(),
+      owner,
+    )
 
     if (!safeSourceId) {
       res.json({
