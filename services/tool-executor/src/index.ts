@@ -18,6 +18,7 @@ import { toolRegistry, toolStore, triggerScheduler } from './utils/sharedInstanc
 import logger from './utils/logger';
 import { healthRouter, requestId } from '@stage7/shared';
 import { toolExecutorErrorMiddleware } from './utils/errorMiddleware';
+import { runUserRootMigration } from './utils/userRootMigration';
 import { PluginGenerator } from './services/PluginGenerator';
 import { buildDefaultTools } from './defaultTools';
 import { checkPersistenceRoot } from './utils/persistenceRoot';
@@ -200,6 +201,14 @@ if (require.main === module) {
   app.listen(PORT, () => {
     logger.info({ port: PORT, tools: toolRegistry.list().length }, 'Tool Executor service listening');
   });
+
+  // One-time claim of ownerless store files into per-user roots (OD-25 D2,
+  // Decision 2). Non-blocking: boot and the trigger scheduler never wait on
+  // it, and a per-file conflict aborts that file's claim, not the boot. A
+  // second boot finds nothing in the scanned locations — idempotent by design.
+  void runUserRootMigration().catch((err) =>
+    logger.error({ err: err instanceof Error ? err.message : String(err) }, 'User-root migration failed at boot'),
+  );
 
   // Load persisted adaptations before the first tick, so a "run this every
   // Monday" created yesterday is honoured on the first interval rather than the

@@ -1,6 +1,13 @@
 export interface PersistenceDocument {
   id: string;
   tenantId: string;
+  /**
+   * The user this document belongs to (OD-25 D2). Absent/null on documents
+   * written before user scoping existed — legacy data, reachable only through
+   * ownerless (service/admin) calls. A user-scoped read filters on this field
+   * and can never return another user's document.
+   */
+  userId?: string | null;
   collection: string;
   data: Record<string, unknown>;
   createdAt: Date;
@@ -10,6 +17,8 @@ export interface PersistenceDocument {
 
 export interface PersistenceQuery {
   collection: string;
+  /** Restrict results to one user's documents (OD-25 D2). Absent = no owner filter. */
+  userId?: string;
   filter?: Record<string, unknown>;
   limit?: number;
   offset?: number;

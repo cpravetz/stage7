@@ -1,42 +1,11 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
-import { logger } from '@stage7/shared';
+import { COMPOSE_ASSISTANT_HOME, resolveDataRoot, TMP_ASSISTANT_HOME, logger } from '@stage7/shared';
 
-/**
- * The one default-resolution rule for assistant persistence roots (OD-25 D3).
- *
- * Before this module there were three divergent fallbacks picked by whichever
- * layer resolved first: the host executors fell back to the unmounted
- * /var/data/stage7 (silent data loss outside Docker), the sandbox runtime fell
- * back to /tmp/stage7 (ephemeral), and the reference-data endpoint fell back to
- * /tmp/career (nothing ever writes there). Every reader and writer now goes
- * through here:
- *
- * 1. Explicit env wins — ASSISTANT_HOME, then the skill's own
- *    persistenceEnvVar (e.g. CAREER_HOME) when it differs.
- * 2. Compose/docker: /var/lib/stage7/tool-executor/assistant-home, which rides
- *    the tool_executor_data volume docker-compose.yaml already mounts.
- * 3. Native dev (no container): ~/.stage7/assistant-home — user-writable and
- *    non-ephemeral.
- * 4. /tmp/stage7 as a last resort only; the boot check warns loudly when the
- *    resolved root lands there.
- */
-
-/** Compose default: rides the volume mounted at /var/lib/stage7/tool-executor. */
-export const COMPOSE_ASSISTANT_HOME = '/var/lib/stage7/tool-executor/assistant-home';
-/** Last-resort fallback for ephemeral runs; never the intended default. */
-export const TMP_ASSISTANT_HOME = '/tmp/stage7';
-/** Sentinel file Linux Docker/Podman create in the container's root. */
-const CONTAINER_MARKER = '/.dockerenv';
-
-function inContainer(): boolean {
-  try {
-    return fs.existsSync(CONTAINER_MARKER);
-  } catch {
-    return false;
-  }
-}
+// The one default-resolution rule lives in shared (userScopedRoot.ts) so the
+// per-user scoping and the base-root policy cannot drift apart. This module
+// keeps tool-executor's boot/run check machinery on top of it.
+export { COMPOSE_ASSISTANT_HOME, TMP_ASSISTANT_HOME };
 
 /**
  * Resolve the effective persistence root for a run. `persistenceEnvVar` is the
@@ -44,19 +13,8 @@ function inContainer(): boolean {
  * ASSISTANT_HOME still wins so one deployment-wide setting covers every skill.
  */
 export function resolvePersistenceRoot(persistenceEnvVar?: string): string {
-  const domainVar =
-    persistenceEnvVar && persistenceEnvVar !== 'ASSISTANT_HOME' ? persistenceEnvVar : undefined;
-  const configured =
-    process.env.ASSISTANT_HOME || (domainVar ? process.env[domainVar] : undefined);
-  if (configured) return configured;
-  if (inContainer()) return COMPOSE_ASSISTANT_HOME;
-  // process.env.HOME first: os.homedir() can ignore a pinned HOME (observed in
-  // jest workers), and tests pin HOME to keep the native fallback ephemeral.
-  const home = process.env.HOME || os.homedir();
-  if (home) return path.join(home, '.stage7', 'assistant-home');
-  return TMP_ASSISTANT_HOME;
+  return resolveDataRoot(persistenceEnvVar);
 }
-
 /** Whether the resolved root is the ephemeral last resort. */
 export function isEphemeralRoot(root: string): boolean {
   return root === TMP_ASSISTANT_HOME;
