@@ -11,6 +11,7 @@ import {
   sfGetReferenceValueField,
   sfIsReferenceSchema,
   sfReferenceItemsFrom,
+  sfReferenceRetryConfig,
   SchemaFields,
   type SchemaRecord,
 } from './SchemaFields';
@@ -725,6 +726,7 @@ describe('converted record-ID selects (OD-24 D1)', () => {
 
 describe('reference picker empty and failure states', () => {
   const onChange = vi.fn();
+  const retryDefaults = { ...sfReferenceRetryConfig, delaysMs: [...sfReferenceRetryConfig.delaysMs] };
   const schema: SchemaRecord = {
     type: 'object',
     properties: {
@@ -738,11 +740,17 @@ describe('reference picker empty and failure states', () => {
 
   beforeEach(() => {
     sfClearReferenceCache();
+    // Zero the retry schedule by default so failure tests terminate immediately;
+    // the recovery tests below restore short delays to exercise the retry loop.
+    sfReferenceRetryConfig.delaysMs = [];
+    sfReferenceRetryConfig.pollMs = 0;
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+    sfReferenceRetryConfig.delaysMs = [...retryDefaults.delaysMs];
+    sfReferenceRetryConfig.pollMs = retryDefaults.pollMs;
   });
 
   it('says there are no saved records yet when the source has none — never "not connected"', async () => {
@@ -767,6 +775,7 @@ describe('reference picker empty and failure states', () => {
     await waitFor(() => {
       expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain("Couldn't load options");
     });
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain('retrying');
     expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain('Not connected');
 
     // The failure must not poison the cache: a remount retries the fetch, so a
@@ -795,5 +804,55 @@ describe('reference picker empty and failure states', () => {
     await waitFor(() => {
       expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toBe('1 available from Some Source.');
     });
+  });
+
+  it('recovers on its own when the source comes back — no user action required', async () => {
+    // Two transient failures, then the backend heals. The picker must retry by
+    // itself (zero-width delays here) and populate without any interaction.
+    sfReferenceRetryConfig.delaysMs = [0, 0];
+    sfReferenceRetryConfig.pollMs = 0;
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new Error('transient 1'))
+      .mockRejectedValueOnce(new Error('transient 2'))
+      .mockResolvedValue({ ok: true, json: async () => ({ success: true, data: { listings: [{ id: 'a', title: 'A' }] } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(<SchemaFields schema={schema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toBe('1 available from Some Source.');
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain("Couldn't load");
+  });
+
+  it('keeps polling in the background after backoff is exhausted', async () => {
+    // Backoff attempts spent, the steady poll continues until the source answers.
+    sfReferenceRetryConfig.delaysMs = [0];
+    sfReferenceRetryConfig.pollMs = 0;
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new Error('still down'))
+      .mockResolvedValue({ ok: true, json: async () => ({ success: true, data: { listings: [{ id: 'a', title: 'A' }] } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(<SchemaFields schema={schema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toBe('1 available from Some Source.');
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('says it is retrying during the backoff wait instead of pretending to load', async () => {
+    // A long first backoff delay: the failure must be visible immediately, with
+    // recovery continuing in the background — never an indefinite "Loading...".
+    sfReferenceRetryConfig.delaysMs = [60000];
+    sfReferenceRetryConfig.pollMs = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }));
+    const { container } = render(<SchemaFields schema={schema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain("Couldn't load options");
+    });
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain('retrying');
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain('Loading');
   });
 });
