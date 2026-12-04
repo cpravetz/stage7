@@ -135,6 +135,7 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
         audience: input.audience || 'general',
         targetDuration: input.targetDuration || 0,
         pageTarget: input.pageTarget || 110,
+        scriptId: scriptId,
       });
       if (pacingData) results.narrativeArcPacing = pacingData;
 
@@ -146,6 +147,7 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
         targetDuration: input.targetDuration || 5,
         logline: input.logline || '',
         save: false,
+        scriptId: scriptId,
       });
       if (copilotData) results.sceneBeatDialogue = copilotData;
 

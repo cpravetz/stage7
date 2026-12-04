@@ -38,6 +38,12 @@ const authGate = (req: Request, res: Response, next: NextFunction): void => {
     if (req.serviceTokenPayload?.orgId) {
       req.headers['x-stage7-org-id'] = req.serviceTokenPayload.orgId;
     }
+    // The verified `sub` is the user identity downstream services scope storage
+    // by (OD-25 D1). Forwarded under a dedicated header so a caller cannot
+    // forge it: it is overwritten from the token, never trusted from the wire.
+    if (req.serviceTokenPayload?.sub) {
+      req.headers['x-stage7-user-id'] = req.serviceTokenPayload.sub;
+    }
     next();
   });
 };

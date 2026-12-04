@@ -328,7 +328,7 @@ export const NARRATIVE_ARC_PACING_EVALUATOR = createDeclarativeCodeSkill({
         .map(function (r) { return String((r && (r.name || r.id)) || '').trim(); })
         .filter(Boolean);
 
-      const pacingFlags: any[] = [];
+      const pacingFlags: Array<{ severity: string; code: string; message: string; sceneNumber: number | null }> = [];
       function flag(severity: string, code: string, message: string, sceneRef?: number) {
         pacingFlags.push({ severity: severity, code: code, message: message, sceneNumber: sceneRef || null });
       }
