@@ -23,8 +23,6 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
-import path from 'path';
-import { createHash } from 'node:crypto';
 import {
   requireTenantContext,
   requestUserId,
@@ -40,6 +38,8 @@ import {
   resolveSkillStoreLocalPath,
   skillStoreDocumentId,
   skillStoreMirrorRoot,
+  writeSkillStoreMirrorFile,
+  writeSkillStoreRecord,
 } from '../services/skillStoreRecords';
 import logger from '../utils/logger';
 
@@ -131,13 +131,10 @@ function ownerOf(req: Request): string | undefined {
 
 /** The read-side helpers (documentId, path resolution, mirror root, loadRecord)
  * live in `services/skillStoreRecords.ts` now, so the reference-data endpoint
- * reads the exact same canonical layer this API writes (OD-25 D6). Only the
- * write-side pieces remain here. */
-
-function writeLocal(target: string, record: Record<string, unknown>): void {
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, JSON.stringify(record, null, 2), 'utf8');
-}
+ * reads the exact same canonical layer this API writes (OD-25 D6). The write
+ * side (reconcile, wrapper record, remote + local mirror) is shared there too:
+ * `writeSkillStoreRecord` keeps host-side callers — event-run staging — landing
+ * records identical to this API's. */
 
 /**
  * Persist an updated record back to both layers. The remote write is a PUT
@@ -154,93 +151,11 @@ async function saveRecord(collection: string, key: string, record: Record<string
   const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
   if (target) {
     try {
-      writeLocal(target, record);
+      writeSkillStoreMirrorFile(target, record);
     } catch (err) {
       logger.error({ err: err instanceof Error ? err.message : String(err), collection, key }, 'Local skill-store item delete write failed');
     }
   }
-}
-
-/**
- * A stable identity for a record, matching the runtime's `recordId`. The
- * collection is reconciled by this value, so two runs that touch different
- * records both survive; the same record is the only thing that can conflict.
- */
-function recordId(doc: unknown): string | null {
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
-  const record = doc as Record<string, unknown>;
-  for (const field of ['id', '_id', 'key']) {
-    const value = record[field];
-    if (typeof value === 'string' && value) return value;
-    if (typeof value === 'number') return String(value);
-  }
-  return null;
-}
-
-/** Content hash that ignores the bookkeeping fields a write stamps. */
-function recordHash(doc: Record<string, unknown>): string {
-  const copy: Record<string, unknown> = {};
-  for (const key of Object.keys(doc)) {
-    if (key === '_rev' || key === '_updatedAt') continue;
-    copy[key] = doc[key];
-  }
-  return createHash('sha256').update(JSON.stringify(copy)).digest('hex').slice(0, 16);
-}
-
-interface ReconcileResult {
-  records: Record<string, unknown>[];
-  conflict?: { recordId: string; expectedRev: unknown; actualRev: unknown };
-}
-
-/**
- * Merge an incoming collection into the stored one by record id.
- *
- * `POST /:collection/:key` used to overwrite the stored array wholesale, which
- * meant a scheduled run and a user run each starting from the same snapshot
- * ended with one of them silently erased. Merging by id makes the payload a set
- * of records the caller owns: records it names are upserted, records it does not
- * name are left alone. Deletion stays explicit (`DELETE .../:itemId` or the
- * key-level delete), because "these records are gone" has to be said on purpose.
- *
- * A record carrying `_rev` is a record the caller read, so a changed stored
- * `_rev` is a real conflict and is reported rather than overwritten.
- */
-function reconcileCollection(
-  collection: string,
-  incoming: unknown,
-  current: unknown,
-): ReconcileResult {
-  const merged = new Map<string, Record<string, unknown>>();
-  for (const doc of Array.isArray(current) ? current : []) {
-    const id = recordId(doc);
-    if (id && doc && typeof doc === 'object') merged.set(id, doc as Record<string, unknown>);
-  }
-
-  const incomingDocs = Array.isArray(incoming) ? incoming : [];
-  for (const raw of incomingDocs) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-    const doc = raw as Record<string, unknown>;
-    const id = recordId(doc);
-    if (!id) continue;
-    const existing = merged.get(id);
-    const expected = doc._rev;
-    if (
-      existing &&
-      typeof expected === 'string' &&
-      typeof existing._rev === 'string' &&
-      existing._rev !== expected &&
-      recordHash(existing) !== recordHash(doc)
-    ) {
-      return {
-        records: [...merged.values()],
-        conflict: { recordId: id, expectedRev: expected, actualRev: existing._rev },
-      };
-    }
-    merged.set(id, existing ? { ...existing, ...doc } : doc);
-  }
-
-  void collection;
-  return { records: [...merged.values()] };
 }
 
 router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
@@ -257,68 +172,32 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
   // saw. A client that sends a full array (the ~60 `ctx.store.save` call sites)
   // and a client that sends one record both land here and mean the same thing:
   // upsert these records.
-  let stored: unknown;
-  if (body.reconcile !== false) {
-    const existing = await loadSkillStoreRecord(collection, key, owner);
-    const result = reconcileCollection(collection, data, existing ? existing.data : null);
-    if (result.conflict) {
-      res.status(409).json({
-        success: false,
-        error: 'Store conflict: the record changed since it was read',
-        conflict: result.conflict,
-        collection,
-        key,
-      });
-      return;
-    }
-    stored = result.records;
-  } else {
-    stored = data;
-  }
-
-  // The wrapper record carries its owner so a document query can filter on it
-  // without parsing the id (OD-25 D2).
-  const record = {
-    key,
+  const result = await writeSkillStoreRecord({
     collection,
-    ...(owner ? { owner } : {}),
-    data: stored,
-    persistedAt: body.persistedAt || new Date().toISOString(),
-    source: body.source || 'skill-store-api',
-    updatedAt: new Date().toISOString(),
-  };
-
-  const remote = await artifactsDocumentsFetch(owner, '', {
-    method: 'POST',
-    body: JSON.stringify({
-      id: skillStoreDocumentId(collection, key, owner),
-      tenantId: 'stage7',
-      collection,
-      data: record,
-    }),
+    key,
+    data,
+    owner,
+    ...(body.source ? { source: body.source } : {}),
+    ...(body.persistedAt ? { persistedAt: body.persistedAt } : {}),
+    ...(body.reconcile === false ? { reconcile: false } : {}),
   });
 
-  // Always mirror locally, even when the remote write succeeded: a later read
-  // that loses the artifacts service should still find the value. A mirror
-  // failure rides in the response (OD-25 D4) instead of surfacing only in the
-  // service log — the caller can then tell a fully persisted write from one
-  // that lives only in this service's local mirror.
-  let mirrorError: string | undefined;
-  const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
-  if (target) {
-    try {
-      writeLocal(target, record);
-    } catch (err) {
-      mirrorError = err instanceof Error ? err.message : String(err);
-      logger.error({ err: mirrorError, collection, key }, 'Local skill-store write failed');
-    }
+  if (result.conflict) {
+    res.status(409).json({
+      success: false,
+      error: 'Store conflict: the record changed since it was read',
+      conflict: result.conflict,
+      collection,
+      key,
+    });
+    return;
   }
 
   res.status(201).json({
     success: true,
-    persisted: remote !== null,
-    ...(mirrorError ? { mirrorError } : {}),
-    ...record,
+    persisted: result.persisted,
+    ...(result.mirrorError ? { mirrorError: result.mirrorError } : {}),
+    ...result.record,
   });
 });
 

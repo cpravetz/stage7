@@ -16,6 +16,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { createHash } from 'node:crypto';
 import { httpRequest, userScopedRoot } from '@stage7/shared';
 import logger from '../utils/logger';
 
@@ -194,4 +195,164 @@ export async function listSkillStoreKeys(collection: string, owner?: string, pre
   return [...keys]
     .filter((key) => (prefix ? key.startsWith(prefix) : true))
     .sort();
+}
+
+/** The caller-scoped local mirror write every store write shares. */
+export function writeSkillStoreMirrorFile(target: string, record: Record<string, unknown>): void {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, JSON.stringify(record, null, 2), 'utf8');
+}
+
+/** The record id an array element carries, by the fields the store merges on. */
+export function recordId(doc: unknown): string | null {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
+  const record = doc as Record<string, unknown>;
+  for (const field of ['id', '_id', 'key']) {
+    const value = record[field];
+    if (typeof value === 'string' && value) return value;
+    if (typeof value === 'number') return String(value);
+  }
+  return null;
+}
+
+/** Content hash that ignores the bookkeeping fields a write stamps. */
+function recordHash(doc: Record<string, unknown>): string {
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(doc)) {
+    if (key === '_rev' || key === '_updatedAt') continue;
+    copy[key] = doc[key];
+  }
+  return createHash('sha256').update(JSON.stringify(copy)).digest('hex').slice(0, 16);
+}
+
+export interface ReconcileResult {
+  records: Record<string, unknown>[];
+  conflict?: { recordId: string; expectedRev: unknown; actualRev: unknown };
+}
+
+/**
+ * Merge an incoming collection into the stored one by record id.
+ *
+ * `POST /:collection/:key` used to overwrite the stored array wholesale, which
+ * meant a scheduled run and a user run each starting from the same snapshot
+ * ended with one of them silently erased. Merging by id makes the payload a set
+ * of records the caller owns: records it names are upserted, records it does not
+ * name are left alone. Deletion stays explicit (`DELETE .../:itemId` or the
+ * key-level delete), because "these records are gone" has to be said on purpose.
+ *
+ * A record carrying `_rev` is a record the caller read, so a changed stored
+ * `_rev` is a real conflict and is reported rather than overwritten.
+ */
+export function reconcileCollection(
+  collection: string,
+  incoming: unknown,
+  current: unknown,
+): ReconcileResult {
+  const merged = new Map<string, Record<string, unknown>>();
+  for (const doc of Array.isArray(current) ? current : []) {
+    const id = recordId(doc);
+    if (id && doc && typeof doc === 'object') merged.set(id, doc as Record<string, unknown>);
+  }
+
+  const incomingDocs = Array.isArray(incoming) ? incoming : [];
+  for (const raw of incomingDocs) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const doc = raw as Record<string, unknown>;
+    const id = recordId(doc);
+    if (!id) continue;
+    const existing = merged.get(id);
+    const expected = doc._rev;
+    if (
+      existing &&
+      typeof expected === 'string' &&
+      typeof existing._rev === 'string' &&
+      existing._rev !== expected &&
+      recordHash(existing) !== recordHash(doc)
+    ) {
+      return {
+        records: [...merged.values()],
+        conflict: { recordId: id, expectedRev: expected, actualRev: existing._rev },
+      };
+    }
+    merged.set(id, existing ? { ...existing, ...doc } : doc);
+  }
+
+  void collection;
+  return { records: [...merged.values()] };
+}
+
+/** What one store write did: the record, whether Mongo kept it, whether the mirror kept it. */
+export interface SkillStoreWriteResult {
+  record: Record<string, unknown>;
+  /** The artifacts (Mongo) copy accepted the write. False when unreachable. */
+  persisted: boolean;
+  /** Set when the local mirror write failed. */
+  mirrorError?: string;
+  conflict?: { recordId: string; expectedRev: unknown; actualRev: unknown };
+}
+
+/**
+ * The canonical write both the skill-store API and host-side callers (event-run
+ * staging) share: reconcile by record id, stamp the wrapper record, mirror to
+ * the artifacts document API, and always write the local copy — the same
+ * layered persistence the API's POST handler documents. Never throws; callers
+ * that treat a write as best-effort read `persisted` / `mirrorError` instead.
+ */
+export async function writeSkillStoreRecord(opts: {
+  collection: string;
+  key: string;
+  data: unknown;
+  owner?: string;
+  source?: string;
+  persistedAt?: string;
+  /** Merge `data` into the stored collection by record id (the API default). */
+  reconcile?: boolean;
+}): Promise<SkillStoreWriteResult> {
+  const { collection, key, owner } = opts;
+  let stored: unknown;
+  if (opts.reconcile !== false) {
+    const existing = await loadSkillStoreRecord(collection, key, owner);
+    const result = reconcileCollection(collection, opts.data, existing ? existing.data : null);
+    if (result.conflict) {
+      return { record: {}, persisted: false, conflict: result.conflict };
+    }
+    stored = result.records;
+  } else {
+    stored = opts.data;
+  }
+
+  const record = {
+    key,
+    collection,
+    ...(owner ? { owner } : {}),
+    data: stored,
+    persistedAt: opts.persistedAt || new Date().toISOString(),
+    source: opts.source || 'skill-store-api',
+    updatedAt: new Date().toISOString(),
+  };
+
+  const remote = await artifactsDocumentsFetch(owner, '', {
+    method: 'POST',
+    body: JSON.stringify({
+      id: skillStoreDocumentId(collection, key, owner),
+      tenantId: 'stage7',
+      collection,
+      data: record,
+    }),
+  });
+
+  // Always mirror locally, even when the remote write succeeded: a later read
+  // that loses the artifacts service should still find the value.
+  let mirrorError: string | undefined;
+  const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
+  if (target) {
+    try {
+      writeSkillStoreMirrorFile(target, record);
+    } catch (err) {
+      mirrorError = err instanceof Error ? err.message : String(err);
+      logger.error({ err: mirrorError, collection, key }, 'Local skill-store write failed');
+    }
+  }
+
+  return { record, persisted: remote !== null, ...(mirrorError ? { mirrorError } : {}) };
 }

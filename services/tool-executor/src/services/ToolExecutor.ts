@@ -163,8 +163,8 @@ export class ToolExecutor {
     return this.events.findDownstreamEventTriggers(eventId, emitterId);
   }
 
-  dispatchEventTrigger(tool: Tool, upstreamData: unknown, workspaceId?: string, loop?: EventOrigin, userId?: string): Promise<void> {
-    return this.events.dispatchEventTrigger(tool, upstreamData, workspaceId, loop, userId);
+  dispatchEventTrigger(tool: Tool, upstreamData: unknown, workspaceId?: string, loop?: EventOrigin, userId?: string, eventId?: string): Promise<void> {
+    return this.events.dispatchEventTrigger(tool, upstreamData, workspaceId, loop, userId, eventId);
   }
 
   /**

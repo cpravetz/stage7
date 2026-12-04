@@ -3,6 +3,7 @@ import logger from '../utils/logger';
 import { allWorkflows } from '../data/skills';
 import { TriggerExecutionEngine } from './TriggerExecutionEngine';
 import { resolveRecordOwner } from '../adk/triggers';
+import { classifyRunOutcome, recordEventRunOutcome, stageEventEnvelope } from './EventRunStaging';
 import {
   announcedEventIds,
   buildCompletionEvents,
@@ -76,7 +77,7 @@ export class ToolEventDispatcher {
     if (!tool) return;
     const eventId = trigger.kind === 'event' ? trigger.eventId : undefined;
     const payload = eventId ? this.recentEventPayloads.get(eventId) : undefined;
-    await this.dispatchEventTrigger(tool, payload);
+    await this.dispatchEventTrigger(tool, payload, undefined, undefined, undefined, eventId);
   }
 
   /** Every event id a tool announces on completion. Never empty: a run with no
@@ -131,6 +132,7 @@ export class ToolEventDispatcher {
     workspaceId?: string,
     loop?: EventOrigin,
     userId?: string,
+    eventId?: string,
   ): Promise<void> {
     // Keyed on the tool alone: a nested re-entry of the same Skill is a cycle
     // whatever ids are involved.
@@ -148,6 +150,12 @@ export class ToolEventDispatcher {
     }
 
     this.eventDispatchChain.add(chainKey);
+    // Staged BEFORE the run (Audit 1 Fix A): the envelope the Skill is about to
+    // receive is durably recorded under its own staging key, so a crashed,
+    // gated, or not-connected run still leaves its payload readable. Best
+    // effort by contract — a staging failure must never block the run.
+    const owner = resolveRecordOwner(userId);
+    const runId = await stageEventEnvelope({ skillId: tool.id, eventId, upstreamData, owner });
     try {
       // `__stage7Loop` is how the depth survives into the callee: the nested
       // executor strips it off the input and continues the chain, so a Skill that
@@ -157,14 +165,23 @@ export class ToolEventDispatcher {
       // `__stage7User` carries the upstream run's identity into the callee's
       // context, so an event-fired run scopes its storage to the same user (OD-25
       // D1). An event with no user — an ownerless or legacy run — resolves to the
-      // system bucket rather than leaking into any user's scope.
-      nestedInput.__stage7User = resolveRecordOwner(userId);
+      // system bucket rather than leaking into any user's scope. The staging
+      // record scopes to the same owner, so the trace and the run's own data
+      // stay in the same store.
+      nestedInput.__stage7User = owner;
       const result = await this.nestedExecutor(tool.id, nestedInput);
-      if (result && result.success === false) {
-        logger.warn({ toolId: tool.id, error: result.error }, 'Downstream event-triggered skill reported failure');
+      // Persist the outcome after the run (Audit 1 Fix A), so a Skill that does
+      // not save its own result still lands a durable copy of it — and a failed
+      // or gated run is marked as such instead of vanishing.
+      const { outcome, error } = classifyRunOutcome(result);
+      await recordEventRunOutcome({ skillId: tool.id, runId, outcome, result, error, owner });
+      if (outcome !== 'success') {
+        logger.warn({ toolId: tool.id, outcome, error }, 'Downstream event-triggered skill reported failure');
       }
     } catch (err) {
-      logger.error({ toolId: tool.id, err: err instanceof Error ? err.message : String(err) }, 'Downstream event dispatch threw');
+      const message = err instanceof Error ? err.message : String(err);
+      await recordEventRunOutcome({ skillId: tool.id, runId, outcome: 'failed', error: message, owner });
+      logger.error({ toolId: tool.id, err: message }, 'Downstream event dispatch threw');
     } finally {
       this.eventDispatchChain.delete(chainKey);
     }
@@ -214,7 +231,7 @@ export class ToolEventDispatcher {
       'Dispatching outcome event to downstream skills',
     );
     for (const target of downstream) {
-      void this.dispatchEventTrigger(target, { status, error, skillId: tool.id }, workspaceId, loop);
+      void this.dispatchEventTrigger(target, { status, error, skillId: tool.id }, workspaceId, loop, undefined, event.id);
     }
   }
 
@@ -297,7 +314,7 @@ export class ToolEventDispatcher {
         // Two declared ids can share a subscriber; run it once for this execution.
         if (dispatched.has(target.id)) continue;
         dispatched.add(target.id);
-        void this.dispatchEventTrigger(target, output, workspaceId, loop, userId);
+        void this.dispatchEventTrigger(target, output, workspaceId, loop, userId, event.id);
       }
     }
   }
