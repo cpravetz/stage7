@@ -199,7 +199,7 @@ export const sfReferenceItemsFrom = (payload: unknown, valueField = 'id'): SfRef
   return items;
 };
 
-export const sfFetchReferenceItems = async (sourceId: string, valueField = 'id', filter?: string): Promise<SfReferenceItem[]> => {
+export const sfFetchReferenceItems = async (sourceId: string, valueField = 'id', filter?: string): Promise<SfReferenceItem[] | null> => {
   const cacheKey = sourceId + '::' + valueField + '::' + (filter || '');
   const cached = sfReferenceCache.get(cacheKey);
   if (cached) return cached;
@@ -212,15 +212,16 @@ export const sfFetchReferenceItems = async (sourceId: string, valueField = 'id',
         ? `/api/tool-executor/tools/reference-data/${encodeURIComponent(sourceId)}?filter=${encodeURIComponent(filter)}`
         : `/api/tool-executor/tools/reference-data/${encodeURIComponent(sourceId)}`;
       const response = await fetch(url, withAuthHeaders());
-      if (!response.ok) return [];
+      if (!response.ok) return null;
       const items = sfReferenceItemsFrom(await response.json(), valueField);
       sfReferenceCache.set(cacheKey, items);
       return items;
     } catch {
       // A picker that cannot load its options still renders: it falls back to manual entry
-      // rather than blocking the whole form.
-      sfReferenceCache.set(cacheKey, []);
-      return [];
+      // rather than blocking the whole form. The failure is reported (null) and NOT cached,
+      // so a transient backend error does not leave the picker empty until a full reload —
+      // the next mount retries.
+      return null;
     } finally {
       sfReferencePending.delete(cacheKey);
     }
@@ -305,9 +306,9 @@ export interface SchemaFieldsProps {
   namePrefix?: string;
 }
 
-type SfReferenceState = { loading: boolean; items: SfReferenceItem[] };
+type SfReferenceState = { loading: boolean; items: SfReferenceItem[]; failed: boolean };
 
-const sfEmptyReferenceState: SfReferenceState = { loading: false, items: [] };
+const sfEmptyReferenceState: SfReferenceState = { loading: false, items: [], failed: false };
 
 interface SfReferencePickerProps {
   fieldId: string;
@@ -343,9 +344,9 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
       setState(sfEmptyReferenceState);
       return () => { active = false; };
     }
-    setState({ loading: true, items: [] });
+    setState({ loading: true, items: [], failed: false });
     void sfFetchReferenceItems(sourceId, valueField, referenceFilter).then((items) => {
-      if (active) setState({ loading: false, items });
+      if (active) setState(items ? { loading: false, items, failed: false } : { loading: false, items: [], failed: true });
     });
     return () => { active = false; };
   }, [sourceId, valueField, referenceFilter]);
@@ -356,9 +357,11 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
 
   const hint = state.loading
     ? `Loading ${sourceLabel ? `options from ${sourceLabel}` : 'options'}...`
-    : state.items.length
-      ? `${state.items.length} available from ${sourceLabel || sourceId}.`
-      : `Not connected to ${sourceLabel || 'a source system'}. Connect it to choose from a list here.`;
+    : state.failed
+      ? `Couldn't load options${sourceLabel ? ` from ${sourceLabel}` : ''} — reopen this form to retry.`
+      : state.items.length
+        ? `${state.items.length} available from ${sourceLabel || sourceId}.`
+        : `No saved ${sourceLabel || 'records'} yet — save one and it will appear here.`;
 
   const toggle = (itemValue: string) => {
     if (!multiple) {
@@ -375,7 +378,7 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
     <div className="skill-reference-picker__options">
       {state.items.length === 0 ? (
         <span className="skill-reference-picker__empty">
-          {state.loading ? 'Loading...' : 'No options yet.'}
+          {state.loading ? 'Loading...' : state.failed ? "Couldn't load options." : 'No saved records yet.'}
         </span>
       ) : (
         state.items.map((item) => (
@@ -415,7 +418,7 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
           onChange={(e) => onChange(e.target.value)}
         >
           <option value="">
-            {state.items.length === 0 ? 'No options available yet' : 'Select an option'}
+            {state.items.length === 0 ? 'No saved records yet' : 'Select an option'}
           </option>
           {state.items.map((item) => (
             <option key={item.value} value={item.value}>{item.label}</option>
