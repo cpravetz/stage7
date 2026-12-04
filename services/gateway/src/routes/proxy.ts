@@ -32,20 +32,29 @@ const authGate = (req: Request, res: Response, next: NextFunction): void => {
     return;
   }
   requireToken(req, res, () => {
-    if (req.serviceTokenPayload?.tenantId) {
-      req.headers['x-stage7-tenant-id'] = req.serviceTokenPayload.tenantId;
-    }
-    if (req.serviceTokenPayload?.orgId) {
-      req.headers['x-stage7-org-id'] = req.serviceTokenPayload.orgId;
-    }
-    // The verified `sub` is the user identity downstream services scope storage
-    // by (OD-25 D1). Forwarded under a dedicated header so a caller cannot
-    // forge it: it is overwritten from the token, never trusted from the wire.
-    if (req.serviceTokenPayload?.sub) {
-      req.headers['x-stage7-user-id'] = req.serviceTokenPayload.sub;
-    }
+    stampIdentityHeaders(req);
     next();
   });
+};
+
+/**
+ * Copy the verified token's identity onto the gateway-stamped headers
+ * downstream services scope storage by (OD-25 D1). Shared by every gateway
+ * proxy path — the generic service proxy and the workers proxy alike — so a
+ * request reaches backend services with the same identity headers no matter
+ * which route proxied it. Headers are overwritten from the token, never
+ * trusted from the wire: a caller cannot forge them.
+ */
+export const stampIdentityHeaders = (req: Request): void => {
+  if (req.serviceTokenPayload?.tenantId) {
+    req.headers['x-stage7-tenant-id'] = req.serviceTokenPayload.tenantId;
+  }
+  if (req.serviceTokenPayload?.orgId) {
+    req.headers['x-stage7-org-id'] = req.serviceTokenPayload.orgId;
+  }
+  if (req.serviceTokenPayload?.sub) {
+    req.headers['x-stage7-user-id'] = req.serviceTokenPayload.sub;
+  }
 };
 
 /**
