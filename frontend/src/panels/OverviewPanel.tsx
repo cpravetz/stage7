@@ -13,6 +13,7 @@ import type { MissionScheduleRow } from '../stores/missionsStore';
 import { describeMissionSchedule } from '../utils/missionSchedule';
 import { Link } from 'react-router-dom';
 import { withAuthHeaders } from '../utils/api';
+import { deriveMemoryEntries } from '../lib/memoryEntries';
 
 const isConfigValueMissing = (value: unknown): boolean =>
   value === undefined
@@ -151,7 +152,8 @@ export const OverviewPanel = ({
           <div><strong>Skills Bound:</strong> {enabledTools.length}</div>
           <div><strong>Knowledge Entries:</strong> {knowledgeEntries.length}</div>
           <div><strong>Behavior Rules:</strong> {transactionGuidanceEntries.length}</div>
-          <div><strong>Memory Entries:</strong> {Object.keys(memoryContext).length}</div>
+          {/* Same shared derivation as MemoryPanel: one entry = one key inside memory.context. */}
+          <div><strong>Memory Entries:</strong> {deriveMemoryEntries(memoryContext).entries.length}</div>
         </div>
       </div>
 

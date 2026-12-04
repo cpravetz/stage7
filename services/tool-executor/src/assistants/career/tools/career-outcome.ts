@@ -83,25 +83,18 @@ const CAREER_OUTCOME = createDeclarativeCodeSkill({
       else tracking.push(entry);
       ctx.store.save('applications/tracking', tracking);
 
-      // Update profile stats
-      const profileKey = 'profilePath/' + profileId;
-      let profile = ctx.store.load(profileKey, null);
-      let legacyProfileKey = '';
-      if (!profile || Object.keys(profile).length === 0) {
-        const legacyProfile = ctx.store.load('profilePath', null);
-        if (legacyProfile && Object.keys(legacyProfile).length > 0) {
-          profile = legacyProfile;
-          legacyProfileKey = 'profilePath';
-        }
-      }
-      if (profile) {
+      // Update profile stats. Canonical profile key (OD-24 D2); the runtime
+      // migrates the legacy bare profilePath store read-through, so the old
+      // dual-write that kept the legacy key in sync is gone.
+      const profileKey = 'profiles/' + profileId;
+      const profile = ctx.store.load(profileKey, null);
+      if (profile && Object.keys(profile).length > 0) {
       profile.jobSearch = profile.jobSearch || {};
       if (status === 'offer') profile.jobSearch.offersReceived = (profile.jobSearch.offersReceived || 0) + 1;
       if (status === 'rejection') profile.jobSearch.rejectionsReceived = (profile.jobSearch.rejectionsReceived || 0) + 1;
       if (status === 'interview' || status === 'screening') profile.jobSearch.interviewsScheduled = (profile.jobSearch.interviewsScheduled || 0) + 1;
       profile.jobSearch.updatedAt = new Date().toISOString();
       ctx.store.save(profileKey, profile);
-      if (legacyProfileKey) ctx.store.save(legacyProfileKey, profile);
       }
 
       // Outcome log

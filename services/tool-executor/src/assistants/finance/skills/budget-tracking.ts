@@ -47,7 +47,7 @@ const budgetTrackingSkill = createDeclarativeCodeSkill({
   inputSchema: budgetTrackingInputSchema,
   outputSchema: budgetTrackingOutputSchema,
   triggers: [
-    { kind: 'schedule', cadence: 'periodic budget-vs-actual monitoring' },
+    { kind: 'schedule', cron: '0 7 * * *' }, // OD-24 D3: was 'periodic budget-vs-actual monitoring' — checked daily.
   ],
   isSkill: true,
   manifest: {

@@ -50,7 +50,7 @@ const reportingDataOpsSkill = createDeclarativeCodeSkill({
   inputSchema: reportingDataOpsInputSchema,
   outputSchema: reportingDataOpsOutputSchema,
   triggers: [
-    { kind: 'schedule', cadence: 'periodic reporting' },
+    { kind: 'schedule', cron: '0 6 * * *' }, // OD-24 D3: was 'periodic reporting' — reports run daily.
   ],
   isSkill: true,
   manifest: {

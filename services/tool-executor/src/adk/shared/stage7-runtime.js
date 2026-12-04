@@ -36,10 +36,46 @@
 
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 const crypto = require("crypto");
 
-/** Fallback directory for the inter-skill collection store when no env dir is set. */
-const GLOBAL_STORE_DIR = "/tmp/stage7-store";
+/**
+ * Fallback directory for the inter-skill collection store when no env dir is
+ * set. The shared store is a mirror of each user's domain-dir data (OD-25 D2),
+ * so its layout is per user: `users/<userId>/<key>.json`, with ownerless
+ * data at the top level. `userStoreDir()` scopes every read and write; the
+ * raw path is only ever the root those segments live under.
+ */
+const GLOBAL_STORE_DIR =
+  (typeof process !== "undefined" && process.env && process.env.STAGE7_GLOBAL_STORE_DIR) ||
+  "/tmp/stage7-store";
+/** The owner bucket for a run with no user (ownerless / identity-less runs). */
+const SYSTEM_USER_ID = "_system";
+/** Compose default: rides the volume mounted at /var/lib/stage7/tool-executor. */
+const COMPOSE_ASSISTANT_HOME = "/var/lib/stage7/tool-executor/assistant-home";
+/** Last-resort fallback for ephemeral runs; never the intended default. */
+const TMP_ASSISTANT_HOME = "/tmp/stage7";
+
+/**
+ * The unset-env default, mirroring the host resolver
+ * (tool-executor src/utils/persistenceRoot.ts): the compose volume path inside
+ * a container, ~/.stage7/assistant-home natively (process.env.HOME first —
+ * os.homedir() can ignore a pinned HOME), /tmp only as a last resort.
+ */
+function defaultAssistantHome() {
+  try {
+    if (fs.existsSync("/.dockerenv")) return COMPOSE_ASSISTANT_HOME;
+    const home =
+      (typeof process !== "undefined" && process.env && process.env.HOME) ||
+      (typeof os !== "undefined" && os.homedir && os.homedir());
+    return home ? path.join(home, ".stage7", "assistant-home") : TMP_ASSISTANT_HOME;
+  } catch {
+    return TMP_ASSISTANT_HOME;
+  }
+}
+
+/** Sentinel for "the legacy key has no store", so a default of [] stays distinguishable. */
+const MIGRATION_ABSENT = {};
 /** Remote skill-store calls are best-effort; never let them stall a skill past this. */
 const REMOTE_TIMEOUT_MS = 2000;
 /** LLM completions are long; the port waits as long as the skill budget allows. */
@@ -108,12 +144,82 @@ function flushWriteLog() {
   }
 }
 
-function recordWrite(key, existed) {
-  writeLog.push({ key: key, operation: existed ? "updated" : "created" });
+function recordWrite(key, existed, outcome) {
+  // After the attempt, not before (OD-25 D4): the entry carries what actually
+  // happened — `ok: false` with the reason when the write was swallowed — so a
+  // log entry is evidence, not intent.
+  const entry = {
+    key: key,
+    operation: existed ? "updated" : "created",
+    ok: !outcome || outcome.ok !== false,
+  };
+  if (outcome && outcome.error) entry.error = outcome.error;
+  writeLog.push(entry);
   // Also flushed per write rather than only on exit: a Skill that calls
   // `process.exit()` from inside a handler skips the `exit` handler, and a run that
   // wrote real data would then be announced as having written none.
   flushWriteLog();
+}
+
+/**
+ * Fold a remote-mirror outcome into the write-log entry it belongs to (OD-25 D4).
+ *
+ * Only a failure is folded in — a mirror success changes nothing the entry does
+ * not already say, and a mirror success must never upgrade a local failure to
+ * `ok: true`. The last matching entry wins because a run may write the same
+ * key twice; a retried write's earlier entry describes the earlier attempt.
+ */
+function markWriteOutcome(key, operation, ok, error) {
+  for (let i = writeLog.length - 1; i >= 0; i--) {
+    const entry = writeLog[i];
+    if (entry.key !== key || entry.operation !== operation) continue;
+    if (!ok && entry.ok !== false) {
+      entry.ok = false;
+      entry.error = error;
+    }
+    break;
+  }
+  // Flushed here so the sidecar carries the mirror outcome even when the run
+  // exits right after the in-flight request settles.
+  flushWriteLog();
+}
+
+/**
+ * Mirror one save/put/update/delete to the remote skill-store and record how it
+ * went (OD-25 D4).
+ *
+ * The mirror is still not awaited by the write itself — `save` is sync by
+ * contract — but the result is no longer dropped: the fire-and-forget fetch
+ * keeps the event loop alive, so the `.then` below always runs before exit, and
+ * it marks the key's write-log entry `ok: false` with the status when the remote
+ * copy did not land. An unreachable or rejecting artifacts service records the
+ * same way, with a status-less reason.
+ */
+function mirrorRemoteOutcome(key, operation, pending) {
+  void pending.then(function (res) {
+    if (!res) return; // No artifacts service configured: the local file is the whole store.
+    if (!res.ok) {
+      markWriteOutcome(
+        key,
+        operation,
+        false,
+        res.status
+          ? `remote mirror failed with status ${res.status}`
+          : "remote mirror unreachable",
+      );
+      return;
+    }
+    if (res.body && res.body.persisted === false) {
+      // The skill-store API mirrored locally but could not persist to Mongo —
+      // its `persisted` flag is the only honest account of that (OD-25 D4).
+      markWriteOutcome(
+        key,
+        operation,
+        false,
+        `remote mirror not persisted to Mongo (status ${res.status})`,
+      );
+    }
+  });
 }
 /**
  * Record the dispatch chain this run belongs to, for the executor to read back
@@ -141,6 +247,33 @@ if (typeof process !== "undefined" && typeof process.on === "function") {
   process.on("exit", flushWriteLog);
 }
 
+/**
+ * The base URL of the skill-store API this run mirrors saves to (OD-25 D5
+ * fix 2), resolved once per context creation like `currentRunUserId`.
+ *
+ * The API is mounted at `/api/skill-store` on the tool-executor service
+ * (src/index.ts) — the address skill processes have always been told to use —
+ * so the mirror targets that mount: `TOOL_EXECUTOR_URL` when set (compose
+ * sets it to the executor service itself), `STAGE7_SKILL_STORE_URL` as the
+ * explicit override, and `ARTIFACTS_URL` + `/api/skill-store` as the last
+ * resort for callers that front the executor's API through another base.
+ * The artifacts service itself mounts no skill-store route (its table is
+ * `/api/artifacts/*`), so the old `${ARTIFACTS_URL}/api/tool-executor/skill-store`
+ * target was a route that could not exist — every mirror landed `ok:false`.
+ */
+let currentStoreBase = null;
+
+function skillStoreMirrorBase() {
+  if (currentStoreBase) return currentStoreBase;
+  const env = (typeof process !== "undefined" && process.env) || {};
+  const explicit = env.STAGE7_SKILL_STORE_URL;
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const executorBase = env.TOOL_EXECUTOR_URL;
+  if (executorBase) return executorBase.replace(/\/+$/, "") + "/api/skill-store";
+  const artifacts = artifactsUrl();
+  return artifacts ? artifacts.replace(/\/+$/, "") + "/api/skill-store" : "";
+}
+
 function artifactsUrl() {
   return (
     (typeof process !== "undefined" &&
@@ -157,6 +290,41 @@ function collectionFromKey(key) {
 }
 
 /**
+ * The run's user (OD-25 D1/D2), set by `createRuntimeContext` and forwarded on
+ * every skill-store request so the API scopes Mongo documents and its local
+ * mirror to the same user whose home root the host injected. A skill process
+ * has exactly one run context, so a module-level value cannot leak across
+ * identities.
+ */
+/**
+ * The shared-store directory this run may touch (OD-25 D5 fix 1).
+ *
+ * Every global-store read and write goes through this: a run with a user
+ * stays inside `users/<userId>`, an ownerless run inside `users/_system`.
+ * Before the fix the whole root was shared, so one user's cold read (the
+ * domain-dir miss falling back to the global copy) surfaced another user's
+ * flat-key records (`templates`) and their save reconciled them in.
+ *
+ * Legacy layout: files a pre-fix runtime synced to the root top level are
+ * outside every run's scope, so no run reads them back — old cross-user
+ * copies stop leaking the first time each user's own segment is written.
+ * The `_legacy` bucket only receives writes from a run whose user id is
+ * unusable as a path segment (it collapses there rather than escaping).
+ */
+function userStoreDir(userId) {
+  const safe = String(userId).replace(/[^A-Za-z0-9._-]/g, "_");
+  if (!safe || /^\.+$/.test(safe)) return path.join(GLOBAL_STORE_DIR, "users", "_legacy");
+  return path.join(GLOBAL_STORE_DIR, "users", safe);
+}
+
+/** Global-store path for one key, inside this run's own scope. */
+function userStorePath(key, userId) {
+  return path.join(userStoreDir(userId || SYSTEM_USER_ID), `${key}.json`);
+}
+
+let currentRunUserId = null;
+
+/**
  * Fire-and-forget remote call against the artifacts skill-store API.
  *
  * Never rejects: persistence is an optimization layered on top of the local
@@ -166,8 +334,7 @@ function collectionFromKey(key) {
  * of exiting mid-write.
  */
 function remoteCall(method, key, body) {
-  const base = artifactsUrl();
-  if (!base) return Promise.resolve(null);
+  if (!skillStoreMirrorBase()) return Promise.resolve(null);
   return skillStoreRequest(method, key, body);
 }
 
@@ -176,7 +343,7 @@ function remoteCall(method, key, body) {
  * decides whether the write was accepted or reconciled.
  */
 async function skillStoreRequest(method, key, body) {
-  const base = artifactsUrl();
+  const base = skillStoreMirrorBase();
   if (!base) return null;
   const controller =
     typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -185,10 +352,14 @@ async function skillStoreRequest(method, key, body) {
     : null;
   try {
     const res = await fetch(
-      `${base}/api/tool-executor/skill-store/${encodeURIComponent(collectionFromKey(key))}/${encodeURIComponent(key)}`,
+      `${base}/${encodeURIComponent(collectionFromKey(key))}/${encodeURIComponent(key)}`,
       {
         method,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          // Scope the remote mirror to the run's user (OD-25 D2).
+          ...(currentRunUserId ? { "x-stage7-user-id": currentRunUserId } : {}),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller ? controller.signal : undefined,
       },
@@ -491,6 +662,23 @@ function systemPromptFor(schema) {
 
 function createRuntimeContext(opts) {
   const options = opts || {};
+  // The run's user (OD-25 D1/D2): forwarded on remote skill-store calls so the
+  // API scopes persistence to the same user whose home root the host injected.
+  currentRunUserId =
+    typeof options.userId === "string" && options.userId.trim()
+      ? options.userId.trim()
+      : null;
+  // The mirror target (OD-25 D5 fix 2): a run-configured executor endpoint
+  // wins, then the environment's — resolved once so every mirror call in this
+  // run addresses the same mount.
+  const configuredExecutorUrl =
+    typeof options.endpoints?.toolExecutorUrl === "string" &&
+    options.endpoints.toolExecutorUrl.trim()
+      ? options.endpoints.toolExecutorUrl.trim().replace(/\/+$/, "")
+      : null;
+  currentStoreBase = configuredExecutorUrl
+    ? `${configuredExecutorUrl}/api/skill-store`
+    : null;
   const input = typeof __tool_input !== "undefined" ? __tool_input : {};
   // Prefer the values the caller passes in. The globals are only a fallback for
   // direct in-module use: this file is pulled in with require(), so it has a
@@ -527,22 +715,27 @@ function createRuntimeContext(opts) {
   }
 
   const persistenceEnvVar = options.persistenceEnvVar || "ASSISTANT_HOME";
+  // Same resolution rule as the host (tool-executor src/utils/persistenceRoot.ts):
+  // explicit env, then the compose volume path, then ~/.stage7, then /tmp as a
+  // last resort. In practice CodeExecutor always injects a resolved value, so
+  // this fallback only fires for a runtime run outside the executor.
   const baseDir =
     (typeof process !== "undefined" &&
       process.env &&
       (process.env.ASSISTANT_HOME || process.env[persistenceEnvVar])) ||
-    "/tmp/stage7";
+    defaultAssistantHome();
   const collection = deriveCollection(
     process.env.ASSISTANT_HOME ? "ASSISTANT_HOME" : persistenceEnvVar,
   );
 
   function readLocal(key, defaultValue) {
     const fallback = defaultValue === undefined ? [] : defaultValue;
-    // Check the domain dir first, then the shared collection store, so a value
+    // Check the domain dir first, then the run's own segment of the shared
+    // collection store (OD-25 D5 fix 1 — never another user's), so a value
     // another skill wrote globally is still visible when this domain dir is cold.
     for (const filePath of [
       path.join(baseDir, `${key}.json`),
-      path.join(GLOBAL_STORE_DIR, `${key}.json`),
+      userStorePath(key, currentRunUserId),
     ]) {
       try {
         if (fs.existsSync(filePath)) {
@@ -555,7 +748,142 @@ function createRuntimeContext(opts) {
     return fallback;
   }
 
+  /**
+   * Legacy store keys each canonical key migrates from, read-through (OD-24 D2).
+   *
+   * Career listings and profiles used to be scattered across per-skill keys
+   * (`listPath`, bare `profilePath`, `profilePath/<id>`); every writer and reader
+   * now converges on the canonical keys. The bare `profilePath` key held the one
+   * default profile, so it migrates only for `profiles/default` — for any other
+   * profile id there is no legacy data to mean.
+   */
+  function legacyKeysFor(key) {
+    if (key === "listings/default") return ["listPath"];
+    const match = /^profiles\/(.+)$/.exec(key);
+    if (match) {
+      const legacy = ["profilePath/" + match[1]];
+      if (match[1] === "default") legacy.push("profilePath");
+      return legacy;
+    }
+    return null;
+  }
+
+  /** Whether a store value holds nothing worth migrating. */
+  function isEmptyStore(data) {
+    if (data === null || data === undefined) return true;
+    if (Array.isArray(data)) return data.length === 0;
+    if (typeof data === "object") return Object.keys(data).length === 0;
+    return false;
+  }
+
+  function localHasKey(key) {
+    return existedBefore([
+      path.join(baseDir, key + ".json"),
+      userStorePath(key, currentRunUserId),
+    ]);
+  }
+
+  function mirrorMigrationRemote(key, data, legacyKey) {
+    void (async function () {
+      try {
+        // Never overwrite a canonical copy another run already wrote remotely:
+        // read it first, and only seed the canonical key when it is empty. The
+        // skill-store reconciles arrays by record id, so `_rev` travels with
+        // each record instead of being reset.
+        const existing = await readRemote(key);
+        if (!isEmptyStore(existing)) return;
+        const res = await remoteCall("POST", key, {
+          data: data,
+          persistedAt: new Date().toISOString(),
+          source: "skill:migration",
+          reconcile: Array.isArray(data),
+        });
+        await retireLegacyRemote(legacyKey, res);
+      } catch (e) {
+        // Best effort: the local copy stands, and the next remote-first read
+        // retries the mirror.
+      }
+    })();
+  }
+
+  /**
+   * Retire one legacy source after a successful migration copy, so a later
+   * canonical delete cannot be resurrected by the next read-through migration.
+   *
+   * The remote legacy document is only deleted once the canonical copy is
+   * confirmed written (`res.ok`) — a failed mirror must never destroy the only
+   * remote copy of the data. A failed retirement is benign: the legacy copy
+   * lingers, but the migration guards keep it from shadowing a live canonical
+   * store, and the retirement is retried on the next migration read.
+   */
+  async function retireLegacyRemote(legacyKey, res) {
+    if (!legacyKey || !res || !res.ok) return;
+    await remoteCall("DELETE", legacyKey);
+  }
+
+  /**
+   * Read-through migration, local half (OD-24 D2): on a read of a canonical key
+   * whose store is empty, copy the first legacy key that has data into the
+   * canonical key before returning it. Deliberately not recorded in the write
+   * log — a migration is the runtime moving a store to its canonical address,
+   * not a change the run made, so it announces no derived event. That stays
+   * true now that ordinary writes report outcomes (`ok`/`error` on StoreWrite,
+   * OD-25 D4): migration writes are absent from the log entirely, by decision,
+   * not because their outcome was dropped.
+   *
+   * The legacy source is retired once the canonical copy exists, so a later
+   * canonical delete stays deleted instead of being resurrected by the next
+   * read-through migration.
+   */
+  function migrateLegacyLocal(key) {
+    const legacyKeys = legacyKeysFor(key);
+    if (!legacyKeys || localHasKey(key)) return;
+    for (const legacyKey of legacyKeys) {
+      const data = readLocal(legacyKey, MIGRATION_ABSENT);
+      if (data === MIGRATION_ABSENT || isEmptyStore(data)) continue;
+      writeLocal(key, data);
+      mirrorMigrationRemote(key, data, legacyKey);
+      // The local canonical copy is written; the local legacy files can go now.
+      removeLocalStore(legacyKey);
+      return;
+    }
+  }
+
+  /**
+   * Read-through migration, remote half: when the Mongo-backed canonical store
+   * has no data for the key, copy the first legacy key that does. The local
+   * guard mirrors {@link migrateLegacyLocal} so an older legacy copy is never
+   * allowed to shadow a newer local canonical file.
+   */
+  async function migrateLegacyRemote(key) {
+    const legacyKeys = legacyKeysFor(key);
+    if (!legacyKeys || localHasKey(key)) return null;
+    for (const legacyKey of legacyKeys) {
+      const data = await readRemote(legacyKey);
+      if (isEmptyStore(data)) continue;
+      const res = await remoteCall("POST", key, {
+        data: data,
+        persistedAt: new Date().toISOString(),
+        source: "skill:migration",
+        reconcile: Array.isArray(data),
+      });
+      await retireLegacyRemote(legacyKey, res);
+      return data;
+    }
+    return null;
+  }
+
+  /**
+   * Write the local halves of one store key and report what actually happened
+   * (OD-25 D4): `{ ok: true }` when the primary (domain-dir) write landed,
+   * `{ ok: false, error }` when it did not — never a silent swallow. A failure
+   * of the best-effort global-collection sync is reported in `error` without
+   * failing the write: the domain dir is the store, the global copy a mirror
+   * for inter-skill access.
+   */
   function writeLocal(key, data) {
+    let primaryOk = true;
+    let error;
     try {
       // mkdir on the FILE's dirname, not on baseDir: a key carrying a path
       // segment ('listings/default') resolves to a subdirectory that a bare
@@ -565,19 +893,51 @@ function createRuntimeContext(opts) {
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
       fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
     } catch (e) {
-      // Best effort save
+      primaryOk = false;
+      error = `local write failed: ${e && e.message ? e.message : String(e)}`;
     }
-    // Also sync to the global persistent collection store for inter-skill access.
+    // Also sync to this run's own segment of the global persistent collection
+    // store for inter-skill access (OD-25 D5 fix 1 — the segment is per user,
+    // so a cold read in another user's run can never merge these records).
     try {
-      fs.mkdirSync(GLOBAL_STORE_DIR, { recursive: true });
+      const globalPath = userStorePath(key, currentRunUserId);
+      fs.mkdirSync(path.dirname(globalPath), { recursive: true });
       fs.writeFileSync(
-        path.join(GLOBAL_STORE_DIR, `${key}.json`),
+        globalPath,
         JSON.stringify(data, null, 2),
         "utf8",
       );
     } catch (e) {
-      // Best effort sync
+      // Best effort sync, but not silent: the run's write log says the mirror
+      // half failed even when the primary write landed.
+      const message = `global store sync failed: ${
+        e && e.message ? e.message : String(e)
+      }`;
+      error = error ? `${error}; ${message}` : message;
     }
+    return { ok: primaryOk, ...(error ? { error } : {}) };
+  }
+
+  /**
+   * Remove the local files for a store key: the domain-dir copy and the shared
+   * global collection store. Best effort — the remote Mongo copy, when there is
+   * one, is deleted separately by the store's `delete`.
+   */
+  function removeLocalStore(key) {
+    let ok = true;
+    for (const filePath of [
+      path.join(baseDir, `${key}.json`),
+      userStorePath(key, currentRunUserId),
+    ]) {
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch (e) {
+        // Best effort delete, but reported: the key's `deleted` log entry
+        // carries ok:false when a file would not go.
+        ok = false;
+      }
+    }
+    return ok;
   }
 
   /** Run a collection through its registered adapter chain (§5). */
@@ -661,6 +1021,7 @@ function createRuntimeContext(opts) {
      * can await and wants the Mongo copy first.
      */
     load(key, defaultValue) {
+      migrateLegacyLocal(key);
       return hydrate(key, readLocal(key, defaultValue));
     },
     /**
@@ -673,6 +1034,11 @@ function createRuntimeContext(opts) {
         // Refresh the local mirror so later synchronous loads stay consistent.
         writeLocal(key, remote);
         return hydrate(key, remote);
+      }
+      const migrated = await migrateLegacyRemote(key);
+      if (migrated !== null) {
+        writeLocal(key, migrated);
+        return hydrate(key, migrated);
       }
       return hydrate(key, readLocal(key, defaultValue));
     },
@@ -691,21 +1057,30 @@ function createRuntimeContext(opts) {
     save(key, data) {
       const existed = existedBefore([
         path.join(baseDir, key + ".json"),
-        path.join(GLOBAL_STORE_DIR, key + ".json"),
+        userStorePath(key, currentRunUserId),
       ]);
+      // Saves always write canonical (OD-24 D2), but a save without a prior load
+      // would otherwise shadow legacy data under the new key: migrate first so
+      // the reconcile below merges the legacy records in rather than hiding them.
+      migrateLegacyLocal(key);
 
       if (!Array.isArray(data)) {
         // A document, not a collection. Written as given: no reconciliation (there
         // is no per-record identity to reconcile) and no stamping (the shape
         // belongs to the handler).
-        recordWrite(key, existed);
-        writeLocal(key, data);
-        void remoteCall("POST", key, {
-          data: data,
-          persistedAt: new Date().toISOString(),
-          source: `skill:${key}`,
-          reconcile: false,
-        });
+        // After the attempt (OD-25 D4): the log entry says whether the write landed.
+        const outcome = writeLocal(key, data);
+        recordWrite(key, existed, outcome);
+        mirrorRemoteOutcome(
+          key,
+          existed ? "updated" : "created",
+          remoteCall("POST", key, {
+            data: data,
+            persistedAt: new Date().toISOString(),
+            source: `skill:${key}`,
+            reconcile: false,
+          }),
+        );
         return undefined;
       }
 
@@ -724,15 +1099,22 @@ function createRuntimeContext(opts) {
           });
         return touched ? stampForWrite(doc, schemaVersion) : doc;
       });
-      recordWrite(key, existed);
-      writeLocal(key, stamped);
-      // Mirror to Mongo. Intentionally not awaited: `save` is sync by contract.
-      void remoteCall("POST", key, {
-        data: stamped,
-        persistedAt: new Date().toISOString(),
-        source: `skill:${key}`,
-        reconcile: true,
-      });
+      // After the attempt (OD-25 D4): the log entry says whether the write landed.
+      const outcome = writeLocal(key, stamped);
+      recordWrite(key, existed, outcome);
+      // Mirror to Mongo. Intentionally not awaited: `save` is sync by contract —
+      // but the mirror outcome is recorded on the log entry once the request
+      // settles, so a failed mirror is not silently lost.
+      mirrorRemoteOutcome(
+        key,
+        existed ? "updated" : "created",
+        remoteCall("POST", key, {
+          data: stamped,
+          persistedAt: new Date().toISOString(),
+          source: `skill:${key}`,
+          reconcile: true,
+        }),
+      );
       return undefined;
     },
     /**
@@ -745,6 +1127,7 @@ function createRuntimeContext(opts) {
         throw new Error(
           `ctx.store.put("${key}", doc) requires a record with an "id", "_id" or "key" field`,
         );
+      migrateLegacyLocal(key);
       const current = readCurrent(key, []);
       const currentDocs = Array.isArray(current) ? current : [];
       if (
@@ -765,14 +1148,19 @@ function createRuntimeContext(opts) {
       }
       const stamped = stampForWrite(doc, schemaVersion);
       const next = currentDocs.concat([stamped]);
-      recordWrite(key, false);
-      writeLocal(key, next);
-      void remoteCall("POST", key, {
-        data: next,
-        persistedAt: new Date().toISOString(),
-        source: `skill:${key}`,
-        reconcile: true,
-      });
+      // After the attempt (OD-25 D4).
+      const outcome = writeLocal(key, next);
+      recordWrite(key, false, outcome);
+      mirrorRemoteOutcome(
+        key,
+        "created",
+        remoteCall("POST", key, {
+          data: next,
+          persistedAt: new Date().toISOString(),
+          source: `skill:${key}`,
+          reconcile: true,
+        }),
+      );
       return stamped;
     },
     /**
@@ -799,14 +1187,19 @@ function createRuntimeContext(opts) {
       );
       const next = currentDocs.slice();
       next[index] = stamped;
-      recordWrite(key, true);
-      writeLocal(key, next);
-      void remoteCall("POST", key, {
-        data: next,
-        persistedAt: new Date().toISOString(),
-        source: `skill:${key}`,
-        reconcile: true,
-      });
+      // After the attempt (OD-25 D4).
+      const outcome = writeLocal(key, next);
+      recordWrite(key, true, outcome);
+      mirrorRemoteOutcome(
+        key,
+        "updated",
+        remoteCall("POST", key, {
+          data: next,
+          persistedAt: new Date().toISOString(),
+          source: `skill:${key}`,
+          reconcile: true,
+        }),
+      );
       return stamped;
     },
     /** Remove one record by id. Returns whether it was there. */
@@ -818,33 +1211,42 @@ function createRuntimeContext(opts) {
       });
       const removed = next.length !== currentDocs.length;
       if (removed) {
-        writeLog.push({ key: key, operation: "deleted" });
+        // After the attempt (OD-25 D4): the delete's log entry carries the
+        // local rewrite's outcome, and the mirror outcome is folded in later.
+        const outcome = writeLocal(key, next);
+        const entry = {
+          key: key,
+          operation: "deleted",
+          ok: outcome.ok !== false,
+        };
+        if (outcome.error) entry.error = outcome.error;
+        writeLog.push(entry);
         flushWriteLog();
-        writeLocal(key, next);
-        void remoteCall("POST", key, {
-          data: next,
-          persistedAt: new Date().toISOString(),
-          source: `skill:${key}`,
-          reconcile: true,
-        });
+        mirrorRemoteOutcome(
+          key,
+          "deleted",
+          remoteCall("POST", key, {
+            data: next,
+            persistedAt: new Date().toISOString(),
+            source: `skill:${key}`,
+            reconcile: true,
+          }),
+        );
       }
       return removed;
     },
     /** Remove both the local files and the remote Mongo copy. Best effort. */
     delete(key) {
-      writeLog.push({ key: key, operation: "deleted" });
-      flushWriteLog();
-      for (const filePath of [
-        path.join(baseDir, `${key}.json`),
-        path.join(GLOBAL_STORE_DIR, `${key}.json`),
-      ]) {
-        try {
-          if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-        } catch (e) {
-          // Best effort delete
-        }
+      const removed = removeLocalStore(key);
+      // After the attempt (OD-25 D4): a failed local removal is reported, not
+      // swallowed, and the remote delete's outcome is folded in when it settles.
+      const entry = { key: key, operation: "deleted", ok: removed !== false };
+      if (removed === false) {
+        entry.error = "local removal failed";
       }
-      void remoteCall("DELETE", key);
+      writeLog.push(entry);
+      flushWriteLog();
+      mirrorRemoteOutcome(key, "deleted", remoteCall("DELETE", key));
     },
     /** Remote copy only - does not touch local files. */
     async list() {

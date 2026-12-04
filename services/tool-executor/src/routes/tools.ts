@@ -4,14 +4,20 @@ import { z } from 'zod'
 import { Tool, PluginGenerationRequest, PluginGenerationResult, CredentialRequiredError, ConfirmationRequiredError, ApprovalSummary } from '../types'
 import { createToolSchema } from '../types/manifest'
 import { ToolNotFoundError, ValidationError } from '../utils/errors'
-import { asyncHandler, requireTenantContext } from '@stage7/shared'
+import { asyncHandler, requireTenantContext, requestUserId, userScopedRoot } from '@stage7/shared'
 import logger from '../utils/logger'
 import { toolRegistry as registry, executor, pluginGenerator as generator } from '../utils/sharedInstance'
-import { readFile } from 'fs/promises'
+import { readFile, readdir } from 'fs/promises'
 import { join, basename } from 'path'
 import { mcpToolExecutive } from '../services/MCPToolExecutive'
 import { renderPermissionPrompt } from '../services/ToolPermissionService'
 import { listVaultSecretNames } from '../services/PluginGenerator'
+import { resolvePersistenceRoot } from '../utils/persistenceRoot'
+import {
+  loadSkillStoreRecord,
+  listSkillStoreKeys,
+  SKILL_STORE_COLLECTION,
+} from '../services/skillStoreRecords'
 
 const router: Router = Router()
 router.use(requireTenantContext());
@@ -106,6 +112,11 @@ router.post(
 
     try {
       const executionId = getRequestedExecutionId(req, req.body || {});
+      // The run's user comes from the gateway-verified header, never from the
+      // body: a client cannot choose whose storage it writes to (OD-25 D2).
+      const bodyContext = { ...((req.body?.context ?? {}) as Record<string, unknown>) };
+      delete bodyContext.userId;
+      const verifiedUserId = requestUserId(req);
       const execution = await executor.executeOrRequestCredentials(
         tool,
         req.body.input || {},
@@ -113,7 +124,10 @@ router.post(
         {
           workspaceId: req.body.workspaceId,
           assistantId: req.body.assistantId || req.header('x-assistant-id'),
-          context: req.body.context,
+          context: {
+            ...bodyContext,
+            ...(verifiedUserId ? { userId: verifiedUserId } : {}),
+          },
           executionId,
           idempotencyKey: executionId,
           requestId: executionId,
@@ -221,6 +235,13 @@ router.post(
 
     try {
       const executionId = getRequestedExecutionId(req, body);
+      // The run's user comes from the gateway-verified header, never from the
+      // body — same rule as the per-tool route above (OD-25 D1, review F2):
+      // chat-driven dispatches land here, and without this they executed
+      // ownerless even when the acting user was on the wire.
+      const bodyContext = { ...((req.body?.context ?? {}) as Record<string, unknown>) };
+      delete bodyContext.userId;
+      const verifiedUserId = requestUserId(req);
       const execution = await executor.executeOrRequestCredentials(
         fullTool,
         input,
@@ -228,7 +249,10 @@ router.post(
         {
           workspaceId: req.body.workspaceId,
           assistantId: req.body.assistantId || req.header('x-assistant-id'),
-          context: req.body.context,
+          context: {
+            ...bodyContext,
+            ...(verifiedUserId ? { userId: verifiedUserId } : {}),
+          },
           executionId,
           idempotencyKey: executionId,
           requestId: executionId,
@@ -448,7 +472,19 @@ router.get(
     const { sourceId } = req.params
     const safeSourceId = basename(sourceId).replace(/[^a-zA-Z0-9_-]/g, '')
     const workspaceId = req.query.workspaceId as string | undefined
-    const careerHome = process.env.ASSISTANT_HOME || '/tmp/career'
+    // Base root: same resolution rule as the executors (utils/persistenceRoot.ts)
+    // from D3 — the old /tmp/career fallback pointed at a directory nothing
+    // ever wrote. Per-user storage scoping (OD-25 D2): the shared resolver
+    // appends the same users/<userId> segment the runtime env injection uses,
+    // so a picker reads the bytes its own user's runs wrote. With a user on
+    // the request, the deployment-scoped probe paths below are skipped
+    // entirely — they hold cross-user data and returning any of it would
+    // break isolation.
+    const owner = requestUserId(req)
+    const careerHome = userScopedRoot(
+      process.env.ASSISTANT_HOME || resolvePersistenceRoot(),
+      owner,
+    )
 
     if (!safeSourceId) {
       res.json({
@@ -462,23 +498,43 @@ router.get(
       return
     }
 
+    // OD-25 D6: the canonical read comes from the skill-store layer first (the
+    // Mongo-backed copy via its API shape, local mirror second), so the
+    // save-then-select round-trip needs no special-case seeding. The raw-file
+    // probes below are demoted to a last-resort fallback for stores that were
+    // only ever written as bare files.
     if (safeSourceId === 'career-resume-template-manager') {
-      const templatePaths = [
-        join(careerHome, 'templates.json'),
-        join('/tmp', 'stage7-store', 'templates.json'),
-        join('/tmp', 'career', 'templates.json'),
-      ]
       let templates: unknown[] = []
-      for (const tp of templatePaths) {
-        try {
-          const fileContent = await readFile(tp, 'utf-8')
-          const data = JSON.parse(fileContent)
-          if (Array.isArray(data)) templates = data
-          else if (data && typeof data === 'object') templates = (data as any).templates || (data as any).items || []
-          if (templates.length > 0) break
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-            logger.warn({ err, sourceId, path: tp }, 'Failed to read template store')
+      const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, 'templates', owner)
+      const canonicalData = canonical ? canonical.data : undefined
+      if (Array.isArray(canonicalData) && canonicalData.length > 0) {
+        templates = canonicalData
+      } else if (canonicalData && typeof canonicalData === 'object') {
+        const wrapped = canonicalData as Record<string, unknown>
+        const unwrapped = wrapped.templates ?? wrapped.items ?? []
+        if (Array.isArray(unwrapped) && unwrapped.length > 0) templates = unwrapped
+      }
+      if (templates.length === 0) {
+        const templatePaths = [
+          join(careerHome, 'templates.json'),
+          // Shared probes only for ownerless (service) callers — never for a
+          // user-scoped read, which must not see cross-user data.
+          ...(owner ? [] : [
+            join('/tmp', 'stage7-store', 'templates.json'),
+            join('/tmp', 'career', 'templates.json'),
+          ]),
+        ]
+        for (const tp of templatePaths) {
+          try {
+            const fileContent = await readFile(tp, 'utf-8')
+            const data = JSON.parse(fileContent)
+            if (Array.isArray(data)) templates = data
+            else if (data && typeof data === 'object') templates = (data as any).templates || (data as any).items || []
+            if (templates.length > 0) break
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+              logger.warn({ err, sourceId, path: tp }, 'Failed to read template store')
+            }
           }
         }
       }
@@ -502,30 +558,184 @@ router.get(
       return
     }
 
-    const candidatePaths = [
-      join(careerHome, 'listings', 'default.json'),
-      join('/tmp', safeSourceId, 'data.json'),
-      join('/tmp', 'stage7-store', `${safeSourceId}.json`),
-      join('/tmp', `${safeSourceId}.json`),
-      join(process.cwd(), 'store', `${safeSourceId}.json`),
-    ]
+    // Career profiles (OD-24 D1): the canonical profiles/<profileId> store written by
+    // Profile Intake and migrated read-through from the legacy profilePath keys. Each
+    // saved profile becomes one option: value is the profileId the skills submit, the
+    // label is the person (personal.name) or the headline when the name is absent.
+    // OD-25 D6: the canonical read goes through the skill-store layer; the raw
+    // per-id file probes are the last-resort fallback.
+    if (safeSourceId === 'career-profiles') {
+      const seenProfileIds = new Set<string>()
+      const profiles: Array<{ value: string; label: string }> = []
 
-    let listings: unknown[] = []
-    for (const path of candidatePaths) {
-      try {
-        const fileContent = await readFile(path, 'utf-8')
-        const data = JSON.parse(fileContent)
-        if (Array.isArray(data)) {
-          listings = data
-        } else if (data && typeof data === 'object') {
-          listings = (data as any).listings || (data as any).items || (data as any).ranked || (data as any).results || (data as any).data || []
+      // Canonical: list keys under profiles/ and load each wrapper record.
+      const profileKeys = await listSkillStoreKeys(SKILL_STORE_COLLECTION, owner, 'profiles/')
+      for (const storeKey of profileKeys) {
+        const profileId = storeKey.slice('profiles/'.length)
+        if (!profileId || seenProfileIds.has(profileId)) continue
+        const record = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, owner)
+        const data = record ? record.data : undefined
+        if (!data || typeof data !== 'object' || Array.isArray(data)) continue
+        const personal = (data as { personal?: { name?: unknown; headline?: unknown } }).personal
+        const name = typeof personal?.name === 'string' ? personal.name.trim() : ''
+        const headline = typeof personal?.headline === 'string' ? personal.headline.trim() : ''
+        const label = name || headline || profileId
+        seenProfileIds.add(profileId)
+        profiles.push({ value: profileId, label })
+      }
+
+      // Last-resort fallback: the raw per-id files under the user's home.
+      if (profiles.length === 0) {
+        const profilePaths = [
+          join(careerHome, 'profiles'),
+          // Ownerless (service) callers only — see the template probes above.
+          ...(owner ? [] : [join('/tmp', 'stage7-store', 'profiles')]),
+        ]
+        for (const dirPath of profilePaths) {
+          let entries: string[]
+          try {
+            entries = (await readdir(dirPath))
+              .filter((f) => f.endsWith('.json'))
+              .sort()
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+              logger.warn({ err, sourceId, path: dirPath }, 'Failed to read profiles store directory')
+            }
+            continue
+          }
+          for (const entry of entries) {
+            const profileId = entry.replace(/\.json$/, '')
+            if (seenProfileIds.has(profileId)) continue
+            try {
+              const data = JSON.parse(await readFile(join(dirPath, entry), 'utf-8'))
+              if (!data || typeof data !== 'object' || Array.isArray(data)) continue
+              const personal = (data as { personal?: { name?: unknown; headline?: unknown } }).personal
+              const name = typeof personal?.name === 'string' ? personal.name.trim() : ''
+              const headline = typeof personal?.headline === 'string' ? personal.headline.trim() : ''
+              const label = name || headline || profileId
+              seenProfileIds.add(profileId)
+              profiles.push({ value: profileId, label })
+            } catch (err) {
+              logger.warn({ err, sourceId, path: join(dirPath, entry) }, 'Failed to read profile store file')
+            }
+          }
+          // The ASSISTANT_HOME copy is authoritative; only fall through to the shared
+          // collection store when it yielded nothing.
+          if (profiles.length > 0) break
         }
-        if (Array.isArray(listings) && listings.length > 0) {
+      }
+      res.json({ success: true, data: { listings: profiles, source: sourceId, workspaceId } })
+      return
+    }
+
+    // Scriptwriting cast (OD-24 D1): the shared characters/<scriptId> rosters written by
+    // the Scene, Beat & Dialogue Copilot on save. Each saved character record is one
+    // option, valued by name so a picked name is the cue the dialogue writer uses.
+    // OD-25 D6: the picker now declares its script via x-referenceFilterField and
+    // arrives here as ?filter=scriptId=<id>, so this source reads exactly the one
+    // roster the picker asked for — the cross-script aggregation is gone on purpose
+    // (reversed, per the spec): a cast list is per-script data, and pooling every
+    // script's roster offered characters the active script never had. Without a
+    // declared script the source returns an empty list. The canonical read goes
+    // through the skill-store layer; the raw roster-file probe is the last-resort
+    // fallback.
+    if (safeSourceId === 'scriptwriting-characters') {
+      const characters: Array<{ value: string; label: string }> = []
+      const filter = (req.query.filter as string | undefined) || ''
+      const filterMatch = /^scriptId=([A-Za-z0-9._-]+)$/.exec(filter)
+      const filterScriptId = filterMatch ? filterMatch[1] : ''
+
+      if (filterScriptId) {
+        const rosterKey = `characters/${filterScriptId}`
+        const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, rosterKey, owner)
+        const roster = canonical && Array.isArray(canonical.data) ? canonical.data : []
+        for (const record of roster) {
+          if (!record || typeof record !== 'object') continue
+          const recordName = (record as { name?: unknown }).name
+          const name = typeof recordName === 'string' ? recordName.trim() : ''
+          if (!name) continue
+          characters.push({ value: name, label: name })
+        }
+
+        // Last-resort fallback: the raw per-script roster file in the user's home.
+        if (characters.length === 0) {
+          try {
+            const data = JSON.parse(await readFile(join(careerHome, 'characters', `${filterScriptId}.json`), 'utf-8'))
+            if (Array.isArray(data)) {
+              for (const record of data) {
+                if (!record || typeof record !== 'object') continue
+                const recordName = (record as { name?: unknown }).name
+                const name = typeof recordName === 'string' ? recordName.trim() : ''
+                if (!name) continue
+                characters.push({ value: name, label: name })
+              }
+            }
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+              logger.warn({ err, sourceId, path: filterScriptId }, 'Failed to read characters store file')
+            }
+          }
+        }
+      }
+
+      res.json({ success: true, data: { listings: characters, source: sourceId, workspaceId } })
+      return
+    }
+
+    // OD-25 D6: the canonical read goes through the skill-store layer first —
+    // the flat `listings/default` key the career skills write, then the source
+    // id itself — and the raw-file probes are demoted to last-resort fallback.
+    let listings: unknown[] = []
+    const canonicalKeys = ['listings/default', safeSourceId]
+    for (const storeKey of canonicalKeys) {
+      if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(storeKey)) continue
+      const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, owner)
+      const canonicalData = canonical ? canonical.data : undefined
+      if (Array.isArray(canonicalData) && canonicalData.length > 0) {
+        listings = canonicalData
+        break
+      }
+      if (canonicalData && typeof canonicalData === 'object') {
+        const wrapped = canonicalData as Record<string, unknown>
+        const unwrapped =
+          wrapped.listings ?? wrapped.items ??
+          wrapped.ranked ?? wrapped.results ?? wrapped.data ?? []
+        if (Array.isArray(unwrapped) && unwrapped.length > 0) {
+          listings = unwrapped
           break
         }
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-          logger.warn({ err, sourceId, path }, 'Failed to read reference data file candidate')
+      }
+    }
+
+    if (listings.length === 0) {
+      const candidatePaths = [
+        join(careerHome, 'listings', 'default.json'),
+        // Ownerless (service) callers only: these deployment-scoped probes can
+        // hold any user's data, so a user-scoped read never touches them.
+        ...(owner ? [] : [
+          join('/tmp', safeSourceId, 'data.json'),
+          join('/tmp', 'stage7-store', `${safeSourceId}.json`),
+          join('/tmp', `${safeSourceId}.json`),
+          join(process.cwd(), 'store', `${safeSourceId}.json`),
+        ]),
+      ]
+
+      for (const path of candidatePaths) {
+        try {
+          const fileContent = await readFile(path, 'utf-8')
+          const data = JSON.parse(fileContent)
+          if (Array.isArray(data)) {
+            listings = data
+          } else if (data && typeof data === 'object') {
+            listings = (data as any).listings || (data as any).items || (data as any).ranked || (data as any).results || (data as any).data || []
+          }
+          if (Array.isArray(listings) && listings.length > 0) {
+            break
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+            logger.warn({ err, sourceId, path }, 'Failed to read reference data file candidate')
+          }
         }
       }
     }

@@ -31,7 +31,7 @@ export const BANKROLL_CO_PILOT = createDeclarativeCodeSkill({
   outputSchema: sportsResultSchema('Bankroll check result'),
   domainKnowledge: 'Bankroll management mathematics, Kelly Criterion, responsible gambling',
   triggers: [
-    { kind: 'schedule', cadence: 'Pre-bet risk check' },
+    { kind: 'schedule', cron: '0 * * * *' }, // OD-24 D3: was 'Pre-bet risk check' — risk posture is checked on the hour, whenever bets happen.
   ],
   isSkill: true,
   manifest: {},

@@ -320,6 +320,46 @@ result. Nested execution is bounded by `MAX_NESTING_DEPTH` in ToolExecutor. Foll
 Tool's permission and confirmation requirements; a Tool handler is not a substitute for the
 higher-order Skill's planning or user interaction.
 
+### Store keys and scoping
+
+Store data is **scoped per store key, globally per deployment**. The runtime hardcodes
+`tenantId: 'stage7'` for the Mongo-backed mirror, and neither the file store nor the
+skill-store API carries a user, assistant, or skill dimension. Two Skills that use the
+same key share data; two Skills that use different keys do not, even when the two keys
+mean the same thing. There is no per-user isolation — plan keys accordingly, and never
+put anything in a store you could not show every user of the deployment.
+
+Because sharing is exact-key, a **shared domain collection must agree on one canonical
+key**. The convention is a collection prefix with a record id: `collection/<id>`. The
+canonical keys in the shipped catalogue:
+
+| Key | Producer | Consumers |
+|-----|----------|-----------|
+| `listings/default` | career Job Discovery (and Fit Ranking's merge-back) | Fit Ranking, Market Positioning, Application Execution, the reference-data endpoint |
+| `profiles/<profileId>` | career Profile Intake | Fit Ranking, career-rank, career-outcome, Job Discovery, Profile Intake reloads |
+| `characters/<scriptId>` | scriptwriting Scene Beat & Dialogue Copilot (`save: true`) | Pacing evaluator and other scriptwriting Skills for the same script |
+
+Legacy per-skill keys (`listPath`, bare `profilePath`, `profilePath/<id>`) are migrated
+read-through in the runtime: reading a canonical key whose store is empty copies the
+first legacy key that has data to the canonical key before returning it, on both the
+file store and the Mongo-backed documents (record ids and `_rev`s preserved). The
+legacy source is then retired — its local files removed and its Mongo document
+deleted — once the canonical copy is confirmed written, so a later canonical delete
+stays deleted instead of being resurrected by the next read-through migration. Saves
+always write the canonical key. New Skills must not read or write the legacy keys —
+they exist only so pre-existing deployments do not lose data on upgrade.
+
+### Store-write event nouns
+
+A run's writes announce `assistant.<noun>.<operation>` events. The noun for a store
+key is resolved in `COLLECTION_NOUNS` (`src/adk/events.ts`) with a two-step lookup:
+an **exact key** entry first (`listings/default` → `job-listing`), then a **bare
+collection name** entry matched against the key's first path segment (`profiles` →
+`profile`, so `profiles/<profileId>` writes announce `career.profile.*`). Both shapes
+exist side by side on purpose: use the exact-key form when one canonical key needs a
+noun its prefix would get wrong, and the bare form when every key under a collection
+prefix should share one noun. An unmapped key falls back to a slug of the key itself.
+
 ## Options
 
 | Option              | Type                                          | Description                                                    |

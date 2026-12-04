@@ -62,7 +62,9 @@ const CAREER_PROFILE_INTAKE = createDeclarativeCodeSkill({
   },
   handler: async function handler(input, ctx) {
       const profileId = input.profileId || 'default';
-      const storageKey = 'profilePath/' + profileId;
+      // Canonical profile key (OD-24 D2): every career reader and writer converges
+      // on profiles/<profileId>; legacy profilePath stores migrate read-through.
+      const storageKey = 'profiles/' + profileId;
       const existing = ctx.store.load(storageKey, {});
       const profile = Object.assign({
       id: profileId,

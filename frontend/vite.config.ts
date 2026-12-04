@@ -43,7 +43,10 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/api/tool-executor': {
-        target: 'http://localhost:3500',
+        // Through the gateway, as in production (nginx.conf): the gateway
+        // verifies the bearer token and stamps x-stage7-user-id — the owner
+        // identity that user-scoped stores and reference-data reads require.
+        target: 'http://localhost:3000',
         changeOrigin: true,
       },
       '/api': {

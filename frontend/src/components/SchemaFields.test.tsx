@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 
 import {
   sfClearReferenceCache,
+  sfGetReferenceFilterField,
   sfGetReferenceLabel,
   sfGetReferenceSource,
   sfGetReferenceSourceLabel,
@@ -244,6 +245,97 @@ const LISTINGS_PAYLOAD = {
   },
 };
 
+describe('sfGetReferenceFilterField', () => {
+  it('is unset when the picker declares no sibling filter field', () => {
+    expect(sfGetReferenceFilterField({})).toBeUndefined();
+    expect(sfGetReferenceFilterField(undefined)).toBeUndefined();
+    expect(sfGetReferenceFilterField({ 'x-referenceFilter': 'type=resume' })).toBeUndefined();
+  });
+
+  it('names the sibling field whose value narrows the source (OD-25 D6)', () => {
+    expect(sfGetReferenceFilterField({ 'x-referenceFilterField': 'scriptId' })).toBe('scriptId');
+  });
+});
+
+describe('per-script reference filtering (x-referenceFilterField, OD-25 D6)', () => {
+  beforeEach(() => {
+    sfClearReferenceCache();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  const charactersSchema = (): SchemaRecord => ({
+    type: 'object',
+    properties: {
+      scriptId: { type: 'string' },
+      characters: {
+        type: 'array',
+        format: 'reference',
+        'x-referenceSource': 'scriptwriting-characters',
+        'x-referenceValueField': 'name',
+        'x-referenceFilterField': 'scriptId',
+      },
+    },
+  });
+
+  it('fetches options with the sibling field’s live value as the filter', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, data: { listings: [{ value: 'VERA', label: 'VERA' }] } }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { rerender } = render(
+      <SchemaFields schema={charactersSchema()} values={{ scriptId: 'pilot' }} onChange={vi.fn()} />,
+    );
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain('/api/tool-executor/tools/reference-data/scriptwriting-characters');
+    expect(url).toContain(`filter=${encodeURIComponent('scriptId=pilot')}`);
+
+    // Changing the sibling re-fetches: the picker follows the form, so a cast
+    // picker moves with the script the form is for.
+    rerender(
+      <SchemaFields schema={charactersSchema()} values={{ scriptId: 'quiet-house' }} onChange={vi.fn()} />,
+    );
+    await waitFor(() => {
+      expect(String(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0])).toContain(
+        `filter=${encodeURIComponent('scriptId=quiet-house')}`,
+      );
+    });
+  });
+
+  it('ignores the static x-referenceFilter while a sibling filter field is declared', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { listings: [] } }) }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const schema: SchemaRecord = {
+      type: 'object',
+      properties: {
+        scriptId: { type: 'string' },
+        characters: {
+          type: 'array',
+          format: 'reference',
+          'x-referenceSource': 'scriptwriting-characters',
+          'x-referenceFilter': 'scriptId=stale',
+          'x-referenceFilterField': 'scriptId',
+        },
+      },
+    };
+    render(<SchemaFields schema={schema} values={{ scriptId: 'pilot' }} onChange={vi.fn()} />);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    expect(String(fetchMock.mock.calls[0][0])).toContain(`filter=${encodeURIComponent('scriptId=pilot')}`);
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain('stale');
+  });
+});
+
 describe('sfReferenceItemsFrom', () => {
   it('turns stored postings into options carrying a value, a label and the posting link', () => {
     const items = sfReferenceItemsFrom(LISTINGS_PAYLOAD);
@@ -450,5 +542,182 @@ describe('enum option labels', () => {
     const { container } = render(<SchemaFields schema={schema} values={{}} onChange={vi.fn()} />);
     const options = Array.from(container.querySelectorAll('option')) as HTMLOptionElement[];
     expect(options.map((o) => o.textContent)).toContain('Us East');
+  });
+});
+
+// OD-24 D1: the three record-ID inputs that used to be bare textboxes now render as
+// reference selects bound to their collections — document names for the template
+// manager's id, profile names for both profileId fields, and character names for the
+// scriptwriting cast. What is submitted stays the record identifier.
+describe('converted record-ID selects (OD-24 D1)', () => {
+  const onChange = vi.fn();
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  const resumeManagerSchema: SchemaRecord = {
+    type: 'object',
+    properties: {
+      id: {
+        type: 'string',
+        description: 'Template ID (required for get/delete, optional for save to update existing)',
+        format: 'reference',
+        'x-referenceSource': 'career-resume-template-manager',
+        'x-referenceLabel': 'your saved resumes and templates',
+      },
+    },
+  };
+
+  const TEMPLATES_PAYLOAD = {
+    success: true,
+    data: {
+      listings: [
+        { value: 'senior-eng-resume', label: 'Senior Engineer Resume', type: 'resume' },
+        { value: 'cover-letter-generic', label: 'Cover Letter — Generic', type: 'cover-letter' },
+      ],
+      source: 'career-resume-template-manager',
+    },
+  };
+
+  it('renders the template-manager id as a select of document names, not a text input', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => TEMPLATES_PAYLOAD })));
+    sfClearReferenceCache();
+    const { container } = render(<SchemaFields schema={resumeManagerSchema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect((container.querySelector('select') as HTMLSelectElement | null)?.options.length).toBe(3);
+    });
+    // No plain textbox for the id any more.
+    expect(container.querySelector('input[type="text"]')).toBeNull();
+
+    const options = Array.from(container.querySelectorAll('option')) as HTMLOptionElement[];
+    expect(options.map((o) => o.textContent)).toContain('Senior Engineer Resume');
+    expect(options.map((o) => o.textContent)).toContain('Cover Letter — Generic');
+
+    // The submitted value is the record id, not the display name.
+    const select = container.querySelector('select') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'senior-eng-resume' } });
+    expect(onChange).toHaveBeenCalledWith('id', 'senior-eng-resume');
+  });
+
+  it('shows the declared source label while the template options load', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => TEMPLATES_PAYLOAD })));
+    sfClearReferenceCache();
+    const { container } = render(<SchemaFields schema={resumeManagerSchema} values={{}} onChange={onChange} />);
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain(
+      'your saved resumes and templates',
+    );
+  });
+
+  const PROFILES_PAYLOAD = {
+    success: true,
+    data: {
+      listings: [
+        { value: 'default', label: 'Ada Lovelace' },
+        { value: 'second', label: 'Grace Hopper' },
+      ],
+      source: 'career-profiles',
+    },
+  };
+
+  const profileIdSchema: SchemaRecord = {
+    type: 'object',
+    properties: {
+      profileId: {
+        type: 'string',
+        default: 'default',
+        description: 'Profile ID to use for preferences and target roles',
+        format: 'reference',
+        'x-referenceSource': 'career-profiles',
+        'x-referenceLabel': 'your saved profiles',
+      },
+    },
+  };
+
+  it('renders each profileId field as a select populated from the profiles source, submitting the profile id', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => PROFILES_PAYLOAD })));
+    sfClearReferenceCache();
+    const { container } = render(<SchemaFields schema={profileIdSchema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect((container.querySelector('select') as HTMLSelectElement | null)?.options.length).toBe(3);
+    });
+    const options = Array.from(container.querySelectorAll('option')) as HTMLOptionElement[];
+    expect(options.map((o) => o.textContent)).toContain('Ada Lovelace');
+    expect(options.map((o) => o.textContent)).not.toContain('default');
+
+    const select = container.querySelector('select') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'second' } });
+    expect(onChange).toHaveBeenCalledWith('profileId', 'second');
+  });
+
+  it('renders an empty select with no manual entry when the profiles store is empty, so the default applies', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, data: { listings: [], source: 'career-profiles' } }),
+    })));
+    sfClearReferenceCache();
+    const { container } = render(<SchemaFields schema={profileIdSchema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => expect(container.querySelector('.skill-reference-picker__empty')).not.toBeNull());
+    expect(container.querySelector('input[type="text"]')).toBeNull();
+    // Nothing to pick: the schema's `default: 'default'` keeps the run working.
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  const CAST_PAYLOAD = {
+    success: true,
+    data: {
+      listings: [
+        { value: 'SARAH', label: 'SARAH' },
+        { value: 'MARCUS', label: 'MARCUS' },
+        { value: 'THE ALLY', label: 'THE ALLY' },
+      ],
+      source: 'scriptwriting-characters',
+    },
+  };
+
+  const charactersSchema: SchemaRecord = {
+    type: 'object',
+    properties: {
+      characters: {
+        type: 'array',
+        items: { type: 'string' },
+        format: 'reference',
+        'x-referenceSource': 'scriptwriting-characters',
+        'x-referenceValueField': 'name',
+        title: 'Characters',
+        description: 'Character names that appear in the generated scenes',
+      },
+    },
+  };
+
+  it('renders the scriptwriting cast as a multi-select of saved character names, submitting names', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => CAST_PAYLOAD })));
+    sfClearReferenceCache();
+    const { container } = render(<SchemaFields schema={charactersSchema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('.skill-reference-picker__option input')).toHaveLength(3);
+    });
+    const labels = Array.from(container.querySelectorAll('.skill-reference-picker__option label')).map(
+      (l) => l.textContent,
+    );
+    expect(labels).toEqual(['SARAH', 'MARCUS', 'THE ALLY']);
+
+    // Array reference: checkboxes accumulate into the submitted value.
+    (container.querySelectorAll('.skill-reference-picker__option input')[0] as HTMLInputElement).click();
+    expect(onChange).toHaveBeenCalledWith('characters', ['SARAH']);
+
+    // The picker derives the selection from the field value, so the accumulating
+    // click happens on a form state that already carries the first pick.
+    const updated = render(<SchemaFields schema={charactersSchema} values={{ characters: ['SARAH'] }} onChange={onChange} />);
+    await waitFor(() => {
+      expect(updated.container.querySelectorAll('.skill-reference-picker__option input')).toHaveLength(3);
+    });
+    (updated.container.querySelectorAll('.skill-reference-picker__option input')[1] as HTMLInputElement).click();
+    expect(onChange).toHaveBeenLastCalledWith('characters', ['SARAH', 'MARCUS']);
   });
 });

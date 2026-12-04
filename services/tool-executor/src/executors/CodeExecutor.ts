@@ -1,4 +1,4 @@
-import { logger } from '@stage7/shared';
+import { logger, resolveUserScopedRoot } from '@stage7/shared';
 import { getServiceToken } from '../utils/serviceToken';
 import { ToolCredentials, NamedCredentialSource } from '../services/CredentialProvider';
 import fs from 'fs';
@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import { spawn } from 'child_process';
 import { STORE_WRITE_LOG, LOOP_MARKER } from '../adk/events';
 import type { StoreWrite } from '../adk/events';
+import { probePersistenceRoot } from '../utils/persistenceRoot';
 
 export interface CodeExecutionOptions {
   language: 'javascript' | 'typescript' | 'python';
@@ -61,6 +62,12 @@ export interface SandboxRuntimeOptions {
   executionId?: string;
   assistantId?: string;
   tenantId?: string;
+  /**
+   * The run's user, threaded from the API context, the trigger record's owner,
+   * or an event-fired parent (OD-25 D1). Consumed by per-user storage scoping
+   * in D2; D1 only carries it.
+   */
+  userId?: string;
   /** The Skill's declared record version; stamped on every write. */
   schemaVersion?: number;
   /** `{ collectionName: adapter[] }`, each adapter `{ toVersion, upgrade }`. */
@@ -530,6 +537,11 @@ const code = options.code;
       executionId: options.runtime?.executionId,
       assistantId: options.runtime?.assistantId,
       tenantId: options.runtime?.tenantId,
+      // The run's user (OD-25 D1/D2) travels into the sandbox too: the runtime
+      // forwards it as x-stage7-user-id on remote skill-store calls, so the
+      // API scopes the mirrored record to the same owner whose home root the
+      // host injected. Without it the mirror request arrived identity-less.
+      userId: options.runtime?.userId,
       endpoints: options.runtime?.endpoints,
       loop: options.runtime?.loop,
     }) + ';\n' +
@@ -581,12 +593,26 @@ async function __execute_tool(toolId, input) {
         };
 
         if (options.persistenceEnvVar) {
-          try {
-            const dir = process.env.ASSISTANT_HOME || process.env[options.persistenceEnvVar] || `/var/data/stage7/${(options.persistenceEnvVar || 'assistant').toLowerCase()}`;
-            env[options.persistenceEnvVar || 'ASSISTANT_HOME'] = dir;
-            env['ASSISTANT_HOME'] = dir;
-          } catch (_) {
-            // Ignore failures when the optional persistence variable is unavailable.
+          // Per-user storage scoping (OD-25 D2): the shared resolver resolves
+          // today's effective root, then appends users/<userId> for runs with
+          // an owner. Ownerless scheduled/event runs arrive as _system (D1);
+          // identity-less internal runs keep the deployment-scoped root.
+          const dir = resolveUserScopedRoot(options.persistenceEnvVar, options.runtime?.userId);
+          env[options.persistenceEnvVar || 'ASSISTANT_HOME'] = dir;
+          env['ASSISTANT_HOME'] = dir;
+          // The root can differ per persistenceEnvVar and per user, so prove
+          // it per run: a bad root fails this run loudly (the executor's
+          // catch turns the throw into a failed result) instead of every
+          // store write silently succeeding while persisting nothing.
+          const probe = probePersistenceRoot(dir);
+          if (!probe.ok) {
+            const envVar = options.persistenceEnvVar || 'ASSISTANT_HOME';
+            throw new Error(
+              // Name the variable so the fix is actionable, not just a path
+              // (D3's boot-check tests pin this shape).
+              `Set ${envVar} to a writable root: assistant persistence root ${dir} `
+                + `is not writable (${probe.error}).`,
+            );
           }
         }
 
@@ -842,12 +868,22 @@ async def __execute_tool(tool_id, input):
         };
 
         if (options.persistenceEnvVar) {
-          try {
-            const dir = process.env.ASSISTANT_HOME || process.env[options.persistenceEnvVar] || `/var/data/stage7/${(options.persistenceEnvVar || 'assistant').toLowerCase()}`;
-            env[options.persistenceEnvVar || 'ASSISTANT_HOME'] = dir;
-            env['ASSISTANT_HOME'] = dir;
-          } catch (_) {
-            // Ignore failures when the optional persistence variable is unavailable.
+          // Per-user storage scoping (OD-25 D2) — same shared resolver as the
+          // JavaScript executor above; the segment logic must not drift.
+          const dir = resolveUserScopedRoot(options.persistenceEnvVar, options.runtime?.userId);
+          env[options.persistenceEnvVar || 'ASSISTANT_HOME'] = dir;
+          env['ASSISTANT_HOME'] = dir;
+          // Same per-run proof as the JavaScript path: the root can differ per
+          // persistenceEnvVar and per user, and a bad root must fail this run
+          // loudly rather than let every store write silently vanish.
+          const probe = probePersistenceRoot(dir);
+          if (!probe.ok) {
+            const envVar = options.persistenceEnvVar || 'ASSISTANT_HOME';
+            throw new Error(
+              // Same actionable shape as the JavaScript path above.
+              `Set ${envVar} to a writable root: assistant persistence root ${dir} `
+                + `is not writable (${probe.error}).`,
+            );
           }
         }
 
@@ -973,11 +1009,13 @@ function cleanupAndResolve(
 ): void {
   try {
     // Read the sidecar before cleanup: it is the only record of what the run wrote,
-    // and it lives in the directory about to be deleted. Read on failure too — the
-    // caller decides whether a failed run's writes are worth announcing, not this
-    // function, and dropping them here would make that decision unrecoverable.
+    // and it lives in the directory about to be deleted. Failed runs keep their
+    // write records too (OD-25 D4): the entries carry their own `ok`/`error`
+    // outcome, so the caller sees which writes landed and which did not — a
+    // failed run's writes used to vanish here, and with them the evidence that
+    // the silent loss ever happened.
     const writes = readWriteLog(sandboxDir);
-    if (writes && result.success) {
+    if (writes) {
       result.storeWrites = writes;
     }
     const loop = readLoopMarker(sandboxDir);

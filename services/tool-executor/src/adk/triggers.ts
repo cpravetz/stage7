@@ -20,6 +20,22 @@ export type TriggerKind = SkillTrigger['kind'];
 
 export const TRIGGER_KINDS: TriggerKind[] = ['user', 'schedule', 'event'];
 
+/**
+ * The synthetic owner bucket for trigger records and runs that have no creating
+ * user: legacy records written before the owner field existed, and schedules
+ * created by internal callers that never carried an identity (OD-25 D1).
+ */
+// Single source of truth in shared (OD-25 D2): the trigger owner and the
+// user-scoped-root resolver must agree on the `_system` segment.
+import { SYSTEM_USER_ID as SYSTEM_TRIGGER_OWNER } from '@stage7/shared';
+export { SYSTEM_TRIGGER_OWNER };
+
+/** The user a record or run belongs to: the captured owner, or the system bucket. */
+export function resolveRecordOwner(owner?: string): string {
+  const trimmed = typeof owner === 'string' ? owner.trim() : '';
+  return trimmed || SYSTEM_TRIGGER_OWNER;
+}
+
 export interface DynamicTriggerRecord {
   recordType?: 'dynamic-trigger';
   /** Stable identifier for the persisted record. */
@@ -38,6 +54,8 @@ export interface DynamicTriggerRecord {
   lastFiredAt?: string;
   /** Free-form provenance, e.g. the chat message that requested it. */
   origin?: string;
+  /** User id captured from the request that created the record. Absent on legacy records. */
+  owner?: string;
 }
 
 export interface MissionScheduleRecord {
@@ -54,6 +72,8 @@ export interface MissionScheduleRecord {
   metadata?: Record<string, unknown>;
   contextChunks?: Array<{ content: string; tokens: number; priority: number }>;
   origin?: string;
+  /** User id captured from the request that created the record. Absent on legacy records. */
+  owner?: string;
 }
 
 export type PersistedTriggerRecord = DynamicTriggerRecord | MissionScheduleRecord;
@@ -132,6 +152,8 @@ export interface CreateDynamicTriggerInput {
   input?: Record<string, unknown>;
   confirmBeforeSend: boolean;
   origin?: string;
+  /** Creating user's id; defaults to the system bucket when the caller has none. */
+  owner?: string;
   now?: Date;
 }
 
@@ -156,6 +178,7 @@ export function createDynamicTriggerRecord(input: CreateDynamicTriggerInput): Dy
     enabled: true,
     createdAt: now,
     updatedAt: now,
+    owner: resolveRecordOwner(input.owner),
     ...(input.origin ? { origin: input.origin } : {}),
   };
 }

@@ -79,6 +79,15 @@ function checkedVectorMeta(meta: VectorUpsertMeta | undefined): Record<string, u
 }
 
 type VectorDoc = { _id: string; vector: number[] } & VectorUpsertMeta;
+
+/**
+ * A document lookup scoped to its owner when the caller carries one (OD-25 D2).
+ * `owner === undefined` is the ownerless legacy path and applies no filter.
+ */
+function idQuery(id: string, owner?: string): Record<string, unknown> {
+  return owner ? { id, userId: owner } : { id };
+}
+
 type StoredBrainLogRecord = BrainLogRecord & { _id?: ObjectId };
 type StoredBrainPerformanceMetric = BrainPerformanceMetric & { _id?: string };
 
@@ -127,7 +136,13 @@ export class MongoStore extends MongoBaseStore {
     this.missionTasks = db.collection<any>('missionTasks');
     this.missionEvents = db.collection<any>('missionEvents');
 
-    await this.documents.createIndex({ id: 1 }, { unique: true });
+    // User-scoped uniqueness (OD-25 D2): the same key may exist once per user,
+    // so the unique index moves from the bare id to the tenant/user-scoped key.
+    // The old { id: 1 } unique index is dropped by name — it never allowed
+    // duplicate ids, so dropping it cannot admit duplicates the compound index
+    // would then miss (legacy documents carry userId: null, still one row each).
+    await this.documents.dropIndex('id_1').catch(() => undefined);
+    await this.documents.createIndex({ tenantId: 1, userId: 1, collection: 1, id: 1 }, { unique: true });
     await this.brainLogs.createIndex({ timestamp: -1, _id: -1 });
     await this.missions.createIndex({ missionId: 1 }, { unique: true });
     await this.missionRecoveryLeases.createIndex({ missionId: 1 }, { unique: true });
@@ -162,28 +177,34 @@ export class MongoStore extends MongoBaseStore {
     return document;
   }
 
-  async getDocument(id: string): Promise<PersistenceDocument | undefined> {
-    const result = await this.documents.findOne({ id } as any);
+  async getDocument(id: string, owner?: string): Promise<PersistenceDocument | undefined> {
+    // A user-scoped read (OD-25 D2) filters on the owner, so an id guessed or
+    // replayed from another user's session finds nothing. Ownerless callers —
+    // service-to-service consumers of pre-identity documents — keep the plain
+    // id lookup, which is exactly the legacy read path.
+    const result = await this.documents.findOne(idQuery(id, owner) as any);
     return result ?? undefined;
   }
 
-  async updateDocument(id: string, updates: Partial<PersistenceDocument>): Promise<PersistenceDocument | undefined> {
-    const existing = await this.documents.findOne({ id } as any);
+  async updateDocument(id: string, updates: Partial<PersistenceDocument>, owner?: string): Promise<PersistenceDocument | undefined> {
+    const existing = await this.documents.findOne(idQuery(id, owner) as any);
     if (!existing) return undefined;
 
     const updated: PersistenceDocument = {
       ...existing,
       ...updates,
       id: existing.id,
+      // Ownership is set at creation and never moved by an update.
+      userId: existing.userId,
       updatedAt: new Date(),
     };
-    await this.documents.replaceOne({ id } as any, updated);
+    await this.documents.replaceOne(idQuery(id, owner) as any, updated);
     logger.debug({ documentId: id }, 'Document updated');
     return updated;
   }
 
-  async deleteDocument(id: string): Promise<boolean> {
-    const result = await this.documents.deleteOne({ id } as any);
+  async deleteDocument(id: string, owner?: string): Promise<boolean> {
+    const result = await this.documents.deleteOne(idQuery(id, owner) as any);
     await this.vectors.deleteOne({ _id: id } as any);
     const existed = result.deletedCount > 0;
     if (existed) logger.debug({ documentId: id }, 'Document deleted');
@@ -192,6 +213,11 @@ export class MongoStore extends MongoBaseStore {
 
   async queryDocuments(query: PersistenceQuery): Promise<PersistenceResult> {
     const mongoQuery: Record<string, unknown> = { collection: query.collection };
+
+    // User-scoped queries (OD-25 D2) see only their own owner's documents.
+    if (query.userId) {
+      mongoQuery.userId = query.userId;
+    }
 
     if (query.filter) {
       for (const [key, value] of Object.entries(query.filter)) {
@@ -694,3 +720,4 @@ function missionEventFingerprint(missionId: string, event: any): string {
   ].join('|');
   return createHash('sha256').update(payload).digest('hex');
 }
+

@@ -45,6 +45,7 @@ describe('Gateway proxy authentication', () => {
   let downstream: http.Server;
   let authUrl: string;
   let downstreamHits: number;
+  let lastDownstreamHeaders: http.IncomingHttpHeaders;
   let previousAuthUrl: string | undefined;
 
   const startStub = async (handler: (req: http.IncomingMessage, res: http.ServerResponse) => void): Promise<{ server: http.Server; url: string }> => {
@@ -73,6 +74,7 @@ describe('Gateway proxy authentication', () => {
 
     ({ server: downstream } = await startStub((req, res) => {
       downstreamHits += 1;
+      lastDownstreamHeaders = req.headers;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, url: req.url }));
     }));
@@ -98,6 +100,7 @@ describe('Gateway proxy authentication', () => {
 
   beforeEach(() => {
     downstreamHits = 0;
+    lastDownstreamHeaders = {};
   });
 
   it('rejects unauthenticated proxy requests without reaching the service', async () => {
@@ -130,6 +133,25 @@ describe('Gateway proxy authentication', () => {
     expect(response.status).toBe(200);
     expect(response.body.ok).toBe(true);
     expect(downstreamHits).toBe(1);
+  });
+
+  it('forwards the verified token sub as x-stage7-user-id — the identity D1 carries end to end', async () => {
+    await request(app)
+      .get('/api/downstream/items')
+      .set('Authorization', `Bearer ${VALID_USER_TOKEN}`);
+    expect(lastDownstreamHeaders['x-stage7-user-id']).toBe('user-admin');
+    expect(lastDownstreamHeaders['x-stage7-tenant-id']).toBe('tenant-1');
+    expect(lastDownstreamHeaders['x-stage7-org-id']).toBe('org-1');
+  });
+
+  it('stamps a service token sub as x-stage7-user-id — a caller cannot forge it from the wire', async () => {
+    await request(app)
+      .get('/api/downstream/items')
+      .set('Authorization', `Bearer ${VALID_TOKEN}`)
+      // The caller tries to smuggle a different user through; the gateway
+      // overwrites it from the verified token.
+      .set('x-stage7-user-id', 'somebody-else');
+    expect(lastDownstreamHeaders['x-stage7-user-id']).toBe('service-1');
   });
 
   it('keeps token-minting auth endpoints public', async () => {

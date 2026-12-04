@@ -17,6 +17,16 @@ import { parseCron } from '../adk/cron';
 const router: Router = Router();
 router.use(requireTenantContext());
 
+/**
+ * The creating user's id, forwarded by the gateway from the verified token's
+ * `sub` (OD-25 D1). Stamped on the record so its runs inherit that identity;
+ * internal callers without the header get the system bucket at resolution.
+ */
+function creatingUser(req: Request): string | undefined {
+  const value = req.headers['x-stage7-user-id'];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
 const CreateScheduleSchema = z.object({
   skillId: z.string().min(1),
   assistantId: z.string().min(1),
@@ -82,6 +92,7 @@ router.post(
     const record = await triggerScheduler.scheduleMission({
       ...parsed.data,
       cron: cron.expression,
+      owner: creatingUser(req),
     });
     res.status(201).json({ schedule: record });
   }),
@@ -148,6 +159,7 @@ router.post(
       cron: parsed.cron,
       ...(parsed.input ? { skillInput: parsed.input } : {}),
       ...(parsed.origin ? { origin: parsed.origin } : {}),
+      owner: creatingUser(req),
     });
     res.status(201).json({ record });
   }),

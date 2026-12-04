@@ -33,6 +33,7 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
       audience: SchemaProps.text({ title: 'Audience', description: 'Intended audience or distribution platform', order: 8, hint: 'Passed through to the delegated evaluators' }),
       targetDuration: SchemaProps.number({ title: 'Target Runtime', description: 'Target runtime in minutes', order: 9, minimum: 1, hint: 'Converts to a page target for the structural evaluation' }),
       pageTarget: SchemaProps.number({ title: 'Page Target', description: 'Target page count', order: 10, minimum: 1, default: 110, hint: 'Used when no target runtime is given' }),
+      scriptId: SchemaProps.text({ title: 'Script ID', description: 'Identifier of the script this evaluation belongs to', order: 11, default: 'default', hint: 'Shared with the delegated evaluators so the per-script characters/<scriptId> cast store is read and written consistently' }),
     },
     required: ['genre'],
   },
@@ -78,6 +79,9 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
   },
   handler: async function handler(input, ctx) {
       const genre = String(input.genre || input.genreFocus || 'drama').toLowerCase();
+      // Shared per-script cast store id (OD-24 D2), passed through to the delegated
+      // evaluators so they read and write the same characters/<scriptId> roster.
+      const scriptId = String(input.scriptId || 'default').trim() || 'default';
       const marketDataSource = String(input.marketDataSource || input.trendDataSource || 'general').toLowerCase();
       const targetFormat = String(input.targetFormat || input.format || 'script');
       const genreFocus = String(input.genreFocus || genre).toLowerCase();
@@ -131,6 +135,7 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
         audience: input.audience || 'general',
         targetDuration: input.targetDuration || 0,
         pageTarget: input.pageTarget || 110,
+        scriptId: scriptId,
       });
       if (pacingData) results.narrativeArcPacing = pacingData;
 
@@ -142,6 +147,7 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
         targetDuration: input.targetDuration || 5,
         logline: input.logline || '',
         save: false,
+        scriptId: scriptId,
       });
       if (copilotData) results.sceneBeatDialogue = copilotData;
 

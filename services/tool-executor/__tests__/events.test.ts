@@ -1,5 +1,6 @@
 import {
   altersData,
+  announcedEventIds,
   buildCompletionEvents,
   completionEventId,
   emittedEventId,
@@ -11,6 +12,7 @@ import {
 import { createInMemoryEventLog } from '../src/services/EventLog';
 import { ToolExecutor } from '../src/services/ToolExecutor';
 import { declaresEmitEvent } from '../src/adk/validate';
+import { RESUME_TEMPLATE_MANAGER, JOB_MARKET_POSITIONING_EVALUATOR } from '../src/assistants/career';
 import type { Tool } from '../src/types';
 
 /**
@@ -207,5 +209,60 @@ describe('ToolExecutor event emission', () => {
     await emit(writer, { wrote: 1 }, 'ws_42', 'event', 'exec_42');
 
     expect(log.entries[0]).toMatchObject({ workspaceId: 'ws_42', executionId: 'exec_42', assistantId: 'event' });
+  });
+});
+
+describe('OD-24 D3: the resume upload event narrows per run', () => {
+  // The Resume & Template Manager declares `career.resume.uploaded`, and its
+  // handler reports `emittedEvents` per run: a save that produced a resume
+  // record announces the upload, everything else reports an explicitly empty
+  // set so it announces only the generic completion event. The narrowing is
+  // what keeps the Advisor from firing on reads, gets, deletes and cover-letter
+  // saves; these cases run the real shipped manifest, not a fixture.
+
+  const manager = RESUME_TEMPLATE_MANAGER;
+
+  it('announces career.resume.uploaded for a resume-type save', () => {
+    const output = { success: true, emittedEvents: ['career.resume.uploaded'], data: { template: { id: 'jane-doe', type: 'resume' } } };
+    const { ids, rejected } = announcedEventIds(manager, 'career', output);
+    expect(ids).toEqual(['career.resume.uploaded']);
+    expect(rejected).toEqual([]);
+  });
+
+  it('does not announce the upload event for a cover-letter save', () => {
+    const output = { success: true, emittedEvents: [], data: { template: { id: 'cl-1', type: 'cover-letter' } } };
+    const { ids, rejected } = announcedEventIds(manager, 'career', output);
+    // An explicitly empty reported set means "this run announced no business
+    // outcome" — the completion event only.
+    expect(ids).toEqual([]);
+    expect(rejected).toEqual([]);
+  });
+
+  it('does not announce the upload event for a list run', () => {
+    const output = { success: true, emittedEvents: [], data: { templates: [], totalTemplates: 0 } };
+    const { ids } = announcedEventIds(manager, 'career', output);
+    expect(ids).toEqual([]);
+  });
+
+  it('builds the declared event, not the completion id, for a resume save', () => {
+    const output = { success: true, emittedEvents: ['career.resume.uploaded'], data: { template: { id: 'jane-doe', type: 'resume' } } };
+    const events = buildCompletionEvents({
+      tool: manager,
+      assistantId: 'career',
+      data: output,
+      emittedAt: AT,
+      ids: announcedEventIds(manager, 'career', output).ids,
+    });
+    expect(events.map((event) => event.id)).toEqual(['career.resume.uploaded']);
+    expect(events[0].kind).toBe('declared');
+  });
+
+  it('subscribes the Advisor to exactly that id, with no self-subscription', () => {
+    const advisor = JOB_MARKET_POSITIONING_EVALUATOR;
+    const triggers = advisor.triggers ?? [];
+    const eventTrigger = triggers.find((candidate) => candidate.kind === 'event');
+    expect(eventTrigger).toMatchObject({ eventSource: 'career', eventId: 'career.resume.uploaded' });
+    // The declared producer of the subscribed id is the manager, not the Advisor.
+    expect(emittedEventIds(advisor, 'career')).not.toContain('career.resume.uploaded');
   });
 });

@@ -98,6 +98,18 @@ export const sfGetReferenceFilter = (schema?: SchemaRecord): string | undefined 
   return filter && typeof filter === 'string' ? filter : undefined;
 };
 
+/**
+ * The sibling field whose current value narrows the fetched set, e.g.
+ * `x-referenceFilterField: 'scriptId'` (OD-25 D6). Where `x-referenceFilter` is a
+ * fixed string, this makes the filter follow the form: the picker requests
+ * `<field>=<current value>` and re-fetches when the sibling changes, so a
+ * characters picker shows only the cast saved for the script the form is for.
+ */
+export const sfGetReferenceFilterField = (schema?: SchemaRecord): string | undefined => {
+  const field = schema?.['x-referenceFilterField'];
+  return field && typeof field === 'string' ? field : undefined;
+};
+
 export interface SfReferenceItem {
   value: string;
   label: string;
@@ -302,6 +314,10 @@ interface SfReferencePickerProps {
   schema: SchemaRecord;
   multiple: boolean;
   value: unknown;
+  /** The `?filter=` for this fetch — static from `x-referenceFilter`, or computed
+   * from the sibling named by `x-referenceFilterField` (OD-25 D6). Changing it
+   * re-fetches, so the picker follows the form. */
+  filter?: string;
   onChange: (value: unknown) => void;
 }
 
@@ -315,10 +331,9 @@ interface SfReferencePickerProps {
  * selectable, and selecting stays a plain value write so the consuming skill needs no
  * special handling.
  */
-const SfReferencePicker = ({ fieldId, schema, multiple, value, onChange }: SfReferencePickerProps) => {
+const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: referenceFilter, onChange }: SfReferencePickerProps) => {
   const sourceId = sfGetReferenceSource(schema);
   const valueField = sfGetReferenceValueField(schema);
-  const referenceFilter = sfGetReferenceFilter(schema);
   const sourceLabel = sfGetReferenceSourceLabel(schema);
   const [state, setState] = useState<SfReferenceState>(sfEmptyReferenceState);
 
@@ -476,12 +491,22 @@ export const SchemaFields = ({ schema, values, onChange, namePrefix = 'skill-fie
             </select>
           );
         } else if (sfIsReferenceSchema(fieldSchema)) {
+          // `x-referenceFilterField` (OD-25 D6): the filter follows a sibling
+          // field's live value — the characters picker narrows to the cast of
+          // the script the form is for and re-fetches when that script
+          // changes. The static `x-referenceFilter` applies when no sibling is
+          // declared.
+          const filterField = sfGetReferenceFilterField(fieldSchema);
+          const filter = filterField
+            ? `${filterField}=${sfFormatTextValue(values[filterField])}`
+            : sfGetReferenceFilter(fieldSchema);
           control = (
             <SfReferencePicker
               fieldId={fieldId}
               schema={fieldSchema}
               multiple={fieldSchema.type === 'array'}
               value={value}
+              filter={filter}
               onChange={(next) => onChange(key, next)}
             />
           );

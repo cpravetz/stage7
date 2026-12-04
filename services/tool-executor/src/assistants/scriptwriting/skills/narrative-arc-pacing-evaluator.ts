@@ -9,6 +9,7 @@ const NARRATIVE_ARC_PACING_INPUT = {
     audience: SchemaProps.text({ title: 'Audience', description: 'Intended audience', order: 4, hint: 'Recorded on the report for review' }),
     targetDuration: SchemaProps.number({ title: 'Target Runtime', description: 'Target runtime in minutes', order: 5, minimum: 1, hint: 'Converts to a page target at 8 minutes per page' }),
     pageTarget: SchemaProps.number({ title: 'Page Target', description: 'Target page count used when no runtime is given', order: 6, minimum: 1, default: 110, hint: 'Standard feature screenplay length' }),
+    scriptId: SchemaProps.text({ title: 'Script ID', description: 'Identifier of the script this evaluation belongs to', order: 7, hint: 'Loads the shared characters/<scriptId> cast the Scene Copilot persists, so the report can flag roster members the script never speaks' }),
   },
   required: ['script'],
 };
@@ -312,9 +313,30 @@ export const NARRATIVE_ARC_PACING_EVALUATOR = createDeclarativeCodeSkill({
         };
       }).sort(function (a, b) { return b.words - a.words; });
 
-      const pacingFlags: any[] = [];
+      // Shared per-script cast (OD-24 D2): when the run names a script, load the
+      // roster the Scene Copilot persists under characters/<scriptId> and check
+      // who actually speaks. Names compare case-insensitively against the parsed
+      // cues, which are uppercased.
+      const scriptId = String(input.scriptId || '').trim();
+      const storedRoster: any[] = scriptId
+        ? (function () {
+            const r = ctx.store.load('characters/' + scriptId, []);
+            return Array.isArray(r) ? r : [];
+          })()
+        : [];
+      const rosterNames = storedRoster
+        .map(function (r) { return String((r && (r.name || r.id)) || '').trim(); })
+        .filter(Boolean);
+
+      const pacingFlags: Array<{ severity: string; code: string; message: string; sceneNumber: number | null }> = [];
       function flag(severity: string, code: string, message: string, sceneRef?: number) {
         pacingFlags.push({ severity: severity, code: code, message: message, sceneNumber: sceneRef || null });
+      }
+
+      const spokenNames = new Set(Object.keys(characterTotals).map(function (name) { return name.toUpperCase(); }));
+      const unheardCast = rosterNames.filter(function (name) { return !spokenNames.has(name.toUpperCase()); });
+      if (unheardCast.length) {
+        flag('info', 'unspoken-cast', 'Shared cast member(s) ' + unheardCast.join(', ') + ' never speak in this script. Give them a line, or drop them from the Script ID ' + scriptId + ' cast.');
       }
 
       scenes.forEach(function (s) {
@@ -471,6 +493,10 @@ export const NARRATIVE_ARC_PACING_EVALUATOR = createDeclarativeCodeSkill({
         pacing: pacing,
         arc: arc,
         scenes: scenes,
+        scriptId: scriptId || null,
+        castFromStore: scriptId
+          ? { roster: rosterNames, notInScript: unheardCast }
+          : null,
         characterPresence: characterPresence,
         pacingFlags: pacingFlags,
         recommendations: recommendations,

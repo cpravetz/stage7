@@ -2,6 +2,7 @@ import type { Tool, SkillTrigger } from '../types';
 import logger from '../utils/logger';
 import { allWorkflows } from '../data/skills';
 import { TriggerExecutionEngine } from './TriggerExecutionEngine';
+import { resolveRecordOwner } from '../adk/triggers';
 import {
   announcedEventIds,
   buildCompletionEvents,
@@ -129,6 +130,7 @@ export class ToolEventDispatcher {
     upstreamData: unknown,
     workspaceId?: string,
     loop?: EventOrigin,
+    userId?: string,
   ): Promise<void> {
     // Keyed on the tool alone: a nested re-entry of the same Skill is a cycle
     // whatever ids are involved.
@@ -152,6 +154,11 @@ export class ToolEventDispatcher {
       // triggers itself three times over stops on the fourth rather than forever.
       const nestedInput: Record<string, unknown> = { upstreamData, workspaceId };
       if (loop) nestedInput.__stage7Loop = { origin: loop.origin, depth: loop.depth + 1 };
+      // `__stage7User` carries the upstream run's identity into the callee's
+      // context, so an event-fired run scopes its storage to the same user (OD-25
+      // D1). An event with no user — an ownerless or legacy run — resolves to the
+      // system bucket rather than leaking into any user's scope.
+      nestedInput.__stage7User = resolveRecordOwner(userId);
       const result = await this.nestedExecutor(tool.id, nestedInput);
       if (result && result.success === false) {
         logger.warn({ toolId: tool.id, error: result.error }, 'Downstream event-triggered skill reported failure');
@@ -237,6 +244,7 @@ export class ToolEventDispatcher {
     input?: Record<string, unknown>,
     writes?: StoreWrite[],
     loop?: EventOrigin,
+    userId?: string,
   ): void {
     const owningAssistant = this.owningAssistantId(tool, assistantId);
     const dryRun = isDryRun(input, output);
@@ -289,7 +297,7 @@ export class ToolEventDispatcher {
         // Two declared ids can share a subscriber; run it once for this execution.
         if (dispatched.has(target.id)) continue;
         dispatched.add(target.id);
-        void this.dispatchEventTrigger(target, output, workspaceId, loop);
+        void this.dispatchEventTrigger(target, output, workspaceId, loop, userId);
       }
     }
   }

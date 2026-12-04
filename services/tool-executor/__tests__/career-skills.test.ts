@@ -814,3 +814,47 @@ describe('Career Coach skills emit user-facing output', () => {
   });
 
 });
+
+describe('canonical shared store keys (OD-24 D2)', () => {
+  // Listings and profiles are shared stores: every writer and reader must hit the
+  // same key or skills silently stop seeing each other's data. Legacy per-skill
+  // keys (`listPath`, bare `profilePath`, `profilePath/<id>`) migrate read-through
+  // in the runtime, but no source may read or write them any more. This audits the
+  // sources directly — the manifest compiler embeds them verbatim, so the string
+  // a handler runs is the string in the file.
+  const careerDir = path.join(__dirname, '..', 'src', 'assistants', 'career');
+
+  function sourceOf(relative: string): string {
+    return fs.readFileSync(path.join(careerDir, relative), 'utf8');
+  }
+
+  it('reads and writes listings only through the shared listings/default key', () => {
+    const files = [
+      'skills/career-job-discovery-fit-ranking.ts',
+      'skills/career-job-market-positioning-evaluator.ts',
+      'tools/career-application-execution.ts',
+      'tools/career-job-discovery.ts',
+    ];
+    for (const file of files) {
+      const src = sourceOf(file);
+      expect(src).toContain("'listings/default'");
+      expect(src).not.toContain("'listPath'");
+    }
+  });
+
+  it('reads and writes profiles only through the canonical profiles/<profileId> key', () => {
+    const files = [
+      'skills/career-job-discovery-fit-ranking.ts',
+      'tools/career-base-tools.ts',
+      'tools/career-rank.ts',
+      'tools/career-outcome.ts',
+      'tools/career-job-discovery.ts',
+    ];
+    for (const file of files) {
+      const src = sourceOf(file);
+      expect(src).toContain("'profiles/'");
+      // No bare profilePath reads, no profilePath/<id> composite keys.
+      expect(src).not.toMatch(/'profilePath/);
+    }
+  });
+});

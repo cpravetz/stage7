@@ -41,7 +41,7 @@ const SPORTS_INGAME_PREDICTIVE_MODELING_SCHEDULED = createDeclarativeCodeSkill({
     additionalProperties: false,
   },
   triggers: [
-    { kind: 'schedule', cadence: 'Every 5 minutes during configured windows' },
+    { kind: 'schedule', cron: '*/5 * * * *' }, // OD-24 D3: was 'Every 5 minutes during configured windows' — the interval is the intent; the skill reads its own configured windows.
   ],
   isSkill: true,
   manifest: {},

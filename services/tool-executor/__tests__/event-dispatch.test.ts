@@ -5,6 +5,9 @@ import * as path from 'path';
 import { createDeclarativeCodeSkill, createCodeSkill, createSchemaRecord, SchemaProps } from '../src/data/skills/code-skill-factory';
 import { ToolExecutor } from '../src/services/ToolExecutor';
 import { TriggerExecutionEngine } from '../src/services/TriggerExecutionEngine';
+import { buildCatalog } from '../src/adk/bootstrap';
+import { allBlueprintSkills } from '../src/adk/types';
+import { RESUME_TEMPLATE_MANAGER, JOB_MARKET_POSITIONING_EVALUATOR } from '../src/assistants/career';
 import { Tool } from '../src/types';
 
 function textSchema(): ReturnType<typeof createSchemaRecord> {
@@ -231,6 +234,125 @@ describe('Phase 1b event dispatch wiring', () => {
     } finally {
       delete process.env.EVENT_DISPATCH_RECORD_PATH;
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 60000);
+});
+
+describe('OD-24 D3: a resume upload reaches the Market Positioning Advisor', () => {
+  /**
+   * Executor over real shipped Skills with a real event log, so emission, log
+   * write, subscriber lookup and dispatch are all the real implementation. Only
+   * the downstream Skill's *execution* is captured: what matters here is that the
+   * dispatch happens with the right event id and the right payload, not that the
+   * Advisor re-runs its own (already covered) analysis logic.
+   */
+  function executorFor(log: import('../src/services/EventLog').EventLog): {
+    executor: ToolExecutor;
+    downstreamCalls: Array<{ toolId: string; input: Record<string, unknown> }>;
+  } {
+    const registry = new Map<string, Tool>([
+      [RESUME_TEMPLATE_MANAGER.id, RESUME_TEMPLATE_MANAGER],
+      [JOB_MARKET_POSITIONING_EVALUATOR.id, JOB_MARKET_POSITIONING_EVALUATOR],
+    ]);
+    const executor = new ToolExecutor(registry, undefined, log);
+    const downstreamCalls: Array<{ toolId: string; input: Record<string, unknown> }> = [];
+    const nested = async (toolId: string, input: Record<string, unknown>) => {
+      downstreamCalls.push({ toolId, input });
+      return { success: true };
+    };
+    (executor as unknown as { events: Record<string, unknown> }).events.nestedExecutor = nested;
+    return { executor, downstreamCalls };
+  }
+
+  it('wires the real catalogue edge: the manager publishes, only the Advisor subscribes', () => {
+    const catalog = buildCatalog();
+    const registry = new Map<string, Tool>();
+    for (const id of catalog.order) {
+      const blueprint = catalog.blueprints.get(id);
+      if (!blueprint) continue;
+      for (const skill of allBlueprintSkills(blueprint)) registry.set(skill.id, skill);
+    }
+    const executor = new ToolExecutor(registry);
+
+    const downstream = executor.findDownstreamEventTriggers('career.resume.uploaded');
+    expect(downstream.map((tool) => tool.id)).toEqual(['career-job-market-positioning-evaluator']);
+  });
+
+  it('dispatches the Advisor once with the upload as upstream data on a resume save', async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'od24-resume-trigger-'));
+    const priorHome = process.env.ASSISTANT_HOME;
+    process.env.ASSISTANT_HOME = tmpHome;
+    try {
+      const { createInMemoryEventLog } = await import('../src/services/EventLog');
+      const log = createInMemoryEventLog();
+      const { executor, downstreamCalls } = executorFor(log);
+
+      const execution = await executor.execute(RESUME_TEMPLATE_MANAGER, {
+        save: true,
+        name: 'Jane Doe Resume',
+        type: 'resume',
+        content: 'Jane Doe\nSenior Engineer\nExperience: 5 years at TechCo',
+      });
+      expect(execution.status).toBe('completed');
+
+      // Dispatch is fire-and-forget; wait for the downstream run to land.
+      const deadline = Date.now() + 20000;
+      while (downstreamCalls.length === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+
+      // Exactly one subscriber ran, and it was the Advisor.
+      expect(downstreamCalls.map((call) => call.toolId)).toEqual(['career-job-market-positioning-evaluator']);
+
+      // The event the log holds is the declared upload id — declared wins, so
+      // the derived career.template.created never appears alongside it.
+      const events = await log.recent();
+      const completed = events.filter((event) => event.status === 'completed');
+      expect(completed.map((event) => event.id)).toEqual(['career.resume.uploaded']);
+      expect(completed.every((event) => event.kind === 'declared')).toBe(true);
+
+      // The upstream payload is the emitting run's envelope, so the Advisor can
+      // read the uploaded record's id and type out of it.
+      const upstreamData = downstreamCalls[0].input.upstreamData as { output?: string };
+      expect(typeof upstreamData.output).toBe('string');
+      const emitted = JSON.parse(upstreamData.output as string) as { data?: { template?: { id?: string; type?: string } } };
+      expect(emitted.data?.template).toMatchObject({ type: 'resume' });
+      expect(emitted.data?.template?.id).toBeTruthy();
+    } finally {
+      if (priorHome === undefined) delete process.env.ASSISTANT_HOME;
+      else process.env.ASSISTANT_HOME = priorHome;
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  it('does not dispatch the Advisor on a cover-letter save', async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'od24-coverletter-'));
+    const priorHome = process.env.ASSISTANT_HOME;
+    process.env.ASSISTANT_HOME = tmpHome;
+    try {
+      const { createInMemoryEventLog } = await import('../src/services/EventLog');
+      const log = createInMemoryEventLog();
+      const { executor, downstreamCalls } = executorFor(log);
+
+      const execution = await executor.execute(RESUME_TEMPLATE_MANAGER, {
+        save: true,
+        name: 'Jane Doe Cover Letter',
+        type: 'cover-letter',
+        content: 'Dear Hiring Team,\nI am applying for the platform role.',
+      });
+      expect(execution.status).toBe('completed');
+
+      // Give any (wrong) dispatch ample time to land before asserting none did.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(downstreamCalls).toEqual([]);
+
+      // The save is still visible, but only as the generic completion event.
+      const events = await log.recent();
+      expect(events.map((event) => event.id)).toEqual(['career.career-resume-template-manager.completed']);
+    } finally {
+      if (priorHome === undefined) delete process.env.ASSISTANT_HOME;
+      else process.env.ASSISTANT_HOME = priorHome;
+      fs.rmSync(tmpHome, { recursive: true, force: true });
     }
   }, 60000);
 });

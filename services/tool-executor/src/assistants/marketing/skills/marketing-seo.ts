@@ -5,7 +5,7 @@ import { EXTERNAL_OUTPUT_SCHEMA } from '../marketing-contract';
 
 export const MARKETING_SEO = createExternalActionSkill({
     triggers: [
-      { kind: 'schedule', cadence: 'Periodic SEO audit' },
+      { kind: 'schedule', cron: '0 6 * * 1' }, // OD-24 D3: was 'Periodic SEO audit' — audits are weekly, Monday mornings.
     ],
     id: 'marketing-seo',
     // v9: an aid Skill assembles aids and returns a work product; it does not

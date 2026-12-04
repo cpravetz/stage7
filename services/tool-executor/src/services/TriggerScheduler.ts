@@ -41,6 +41,8 @@ import {
 import { parseCron, type CronSchedule } from '../adk/cron';
 import {
   createDynamicTriggerRecord,
+  resolveRecordOwner,
+  SYSTEM_TRIGGER_OWNER,
   type DynamicTriggerRecord,
   type MissionScheduleRecord,
   type PersistedTriggerRecord,
@@ -97,6 +99,8 @@ export interface MissionScheduleDispatch {
   assistantId: string;
   prompt: string;
   scheduledFor: string;
+  /** The schedule record's owner — the creating user, or the system bucket. */
+  userId: string;
   metadata?: Record<string, unknown>;
   contextChunks?: Array<{ content: string; tokens: number; priority: number }>;
 }
@@ -282,6 +286,7 @@ export class TriggerScheduler {
     cron: string;
     skillInput?: Record<string, unknown>;
     origin?: string;
+    owner?: string;
     id?: string;
   }): Promise<DynamicTriggerRecord> {
     const tools = this.options.getTools();
@@ -297,6 +302,7 @@ export class TriggerScheduler {
       input: input.skillInput ?? {},
       confirmBeforeSend,
       ...(input.origin ? { origin: input.origin } : {}),
+      owner: input.owner,
       now: this.options.now(),
     });
 
@@ -314,6 +320,7 @@ export class TriggerScheduler {
     metadata?: Record<string, unknown>;
     contextChunks?: Array<{ content: string; tokens: number; priority: number }>;
     origin?: string;
+    owner?: string;
   }): Promise<MissionScheduleRecord> {
     if (!input.tenantId.trim()) throw new Error('tenantId is required for a mission schedule');
     if (!input.assistantId.trim()) throw new Error('assistantId is required for a mission schedule');
@@ -336,6 +343,7 @@ export class TriggerScheduler {
       enabled: true,
       createdAt: now,
       updatedAt: now,
+      owner: resolveRecordOwner(input.owner),
       ...(input.metadata ? { metadata: input.metadata } : {}),
       ...(input.contextChunks ? { contextChunks: input.contextChunks } : {}),
       ...(input.origin ? { origin: input.origin } : {}),
@@ -500,6 +508,17 @@ export class TriggerScheduler {
     }
   }
 
+  /**
+   * The user a scheduled run belongs to: the owner of the persisted record it
+   * fires from, or the system bucket for a blueprint trigger, which no user
+   * asked for (OD-25 D1).
+   */
+  private ownerOf(trigger: ScheduledTrigger): string {
+    if (trigger.source !== 'dynamic' || !trigger.recordId) return SYSTEM_TRIGGER_OWNER;
+    const record = this.records.find((candidate) => candidate.id === trigger.recordId);
+    return resolveRecordOwner(record?.owner);
+  }
+
   private async fire(trigger: ScheduledTrigger, now: Date): Promise<ScheduledRunResult> {
     const base: Omit<ScheduledRunResult, 'status'> = {
       key: trigger.key,
@@ -521,6 +540,9 @@ export class TriggerScheduler {
           triggeredBy: 'schedule',
           triggerKey: trigger.key,
           cron: trigger.cron,
+          // The run belongs to whoever owns the trigger record, so storage the
+          // Skill writes lands in that user's scope (OD-25 D1).
+          userId: this.ownerOf(trigger),
           // A schedule is not a standing authorisation, so an approval a human
           // granted for one occurrence does not carry into the next (§7.2).
           ...(trigger.confirmBeforeSend ? { approvalTtlMs: SCHEDULE_APPROVAL_TTL_MS } : {}),
@@ -601,6 +623,7 @@ export class TriggerScheduler {
         assistantId: record.assistantId,
         prompt: record.prompt,
         scheduledFor: scheduledForIso,
+        userId: resolveRecordOwner(record.owner),
         ...(record.metadata ? { metadata: record.metadata } : {}),
         ...(record.contextChunks ? { contextChunks: record.contextChunks } : {}),
       });
