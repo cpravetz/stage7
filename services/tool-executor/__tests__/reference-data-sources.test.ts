@@ -4,31 +4,52 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// OD-24 D1: the reference-data endpoint gains two sources over the canonical shared
-// stores D2 introduced — `career-profiles` over profiles/<profileId>, and
-// `scriptwriting-characters` over the per-script characters/<scriptId> rosters.
-describe('reference-data sources for the converted record-ID fields (OD-24 D1)', () => {
+// OD-24 D1: the reference-data endpoint gained `career-profiles` over
+// profiles/<profileId> and `scriptwriting-characters` over the per-script
+// characters/<scriptId> rosters.
+// OD-25 D6: the characters source is per-script (the cross-script aggregation
+// of OD-24 is deliberately reversed — see the describe block below), reads the
+// canonical skill-store layer first, and the save-then-select round-trip works
+// without any special-case seeding.
+describe('reference-data sources for the converted record-ID fields (OD-24 D1, OD-25 D6)', () => {
   const app: Application = express();
   app.use(express.json());
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const toolsRouter = require('../src/routes/tools').default;
   app.use('/', toolsRouter);
 
+  // A second app carrying the skill-store API next to the reference-data
+  // endpoint, so a save-then-select round-trip can run against the real pair.
+  const storeApp: Application = express();
+  storeApp.use(express.json());
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const skillStoreRouter = require('../src/routes/skill-store').default;
+  storeApp.use('/skill-store', skillStoreRouter);
+  storeApp.use('/', toolsRouter);
+
   const ORIGINAL_ASSISTANT_HOME = process.env.ASSISTANT_HOME;
+  const ORIGINAL_SKILL_STORE_DIR = process.env.SKILL_STORE_DIR;
   let home = '';
+  let storeDir = '';
 
   beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-reference-home-'));
     process.env.ASSISTANT_HOME = home;
+    storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-reference-store-'));
+    process.env.SKILL_STORE_DIR = storeDir;
   });
 
   afterEach(() => {
     if (ORIGINAL_ASSISTANT_HOME === undefined) delete process.env.ASSISTANT_HOME;
     else process.env.ASSISTANT_HOME = ORIGINAL_ASSISTANT_HOME;
-    try {
-      fs.rmSync(home, { recursive: true, force: true });
-    } catch {
-      // best effort
+    if (ORIGINAL_SKILL_STORE_DIR === undefined) delete process.env.SKILL_STORE_DIR;
+    else process.env.SKILL_STORE_DIR = ORIGINAL_SKILL_STORE_DIR;
+    for (const dir of [home, storeDir]) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // best effort
+      }
     }
   });
 
@@ -92,7 +113,12 @@ describe('reference-data sources for the converted record-ID fields (OD-24 D1)',
   });
 
   describe('scriptwriting-characters source', () => {
-    it('returns one option per saved character across every script roster, valued by name', async () => {
+    // Reversed on purpose (OD-25 D6): the OD-24 tests asserted one aggregated
+    // option set across every script's roster. A cast list is per-script data,
+    // and pooling every roster offered characters the active script never had,
+    // so the source now requires the picker's declared script and returns only
+    // that roster.
+    it('returns only the declared script’s roster when the picker filters by scriptId', async () => {
       const dir = path.join(home, 'characters');
       fs.mkdirSync(dir, { recursive: true });
       // The Scene, Beat & Dialogue Copilot's save shape: records keyed by
@@ -113,44 +139,68 @@ describe('reference-data sources for the converted record-ID fields (OD-24 D1)',
 
       const response = await request(app)
         .get('/tools/reference-data/scriptwriting-characters')
+        .query({ filter: 'scriptId=pilot' })
         .expect(200);
 
       expect(response.body).toHaveProperty('success', true);
       expect(response.body.data.listings).toEqual([
-        { value: 'SARAH', label: 'SARAH' },
-        { value: 'MARCUS', label: 'MARCUS' },
         { value: 'THE ALLY', label: 'THE ALLY' },
       ]);
     });
 
-    it('de-duplicates a character who appears in more than one script roster', async () => {
+    it('returns an empty list when no script filter is declared, instead of pooling every roster', async () => {
       const dir = path.join(home, 'characters');
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(
-        path.join(dir, 'default.json'),
-        JSON.stringify([{ id: 'char_sarah', name: 'SARAH' }]),
-        'utf-8'
-      );
-      fs.writeFileSync(
         path.join(dir, 'pilot.json'),
-        JSON.stringify([{ id: 'char_sarah_2', name: 'SARAH' }]),
+        JSON.stringify([{ id: 'char_ally', name: 'THE ALLY' }]),
         'utf-8'
       );
 
-      const response = await request(app)
-        .get('/tools/reference-data/scriptwriting-characters')
-        .expect(200);
-
-      expect(response.body.data.listings).toEqual([{ value: 'SARAH', label: 'SARAH' }]);
-    });
-
-    it('returns an empty list when no cast has been saved yet', async () => {
       const response = await request(app)
         .get('/tools/reference-data/scriptwriting-characters')
         .expect(200);
 
       expect(response.body).toHaveProperty('success', true);
       expect(response.body.data.listings).toEqual([]);
+    });
+
+    it('returns an empty list for a script that has no saved cast', async () => {
+      const response = await request(app)
+        .get('/tools/reference-data/scriptwriting-characters')
+        .query({ filter: 'scriptId=pilot' })
+        .expect(200);
+
+      expect(response.body).toHaveProperty('success', true);
+      expect(response.body.data.listings).toEqual([]);
+    });
+
+    // The work order's named acceptance test for D6: save a roster through the
+    // skill-store API exactly the way the sandbox runtime does (path-encoded
+    // key, wrapper record), then ask the picker for it. Nothing in the test
+    // seeds files by hand — the record must be visible through the canonical
+    // layer on the first read.
+    it('save-then-select round-trip: a roster saved via the skill-store API is selectable with no special-case seeding', async () => {
+      // The run's user rides the x-stage7-user-id header on both legs, the way
+      // the gateway forwards it at runtime (OD-25 D2) — save and select must
+      // land in the same user-scoped slice.
+      const saved = await request(storeApp)
+        .post('/skill-store/assistant/characters%2Fpilot')
+        .set('x-stage7-user-id', 'user-1')
+        .send({ data: [{ id: 'char_ally', name: 'THE ALLY' }] });
+      expect(saved.status).toBe(201);
+      expect(saved.body).toHaveProperty('success', true);
+
+      const response = await request(storeApp)
+        .get('/tools/reference-data/scriptwriting-characters')
+        .set('x-stage7-user-id', 'user-1')
+        .query({ filter: 'scriptId=pilot' })
+        .expect(200);
+
+      expect(response.body).toHaveProperty('success', true);
+      expect(response.body.data.listings).toEqual([
+        { value: 'THE ALLY', label: 'THE ALLY' },
+      ]);
     });
   });
 });
@@ -195,5 +245,62 @@ describe('converted reference-select manifests (OD-24 D1)', () => {
     );
     expect(src).toContain("SchemaProps.referenceArray('scriptwriting-characters'");
     expect(src).toContain("'x-referenceValueField': 'name'");
+    // OD-25 D6: the picker narrows options to the cast of the script the form
+    // is for — the manifest declares which sibling field holds the script id.
+    expect(src).toContain("'x-referenceFilterField': 'scriptId'");
+  });
+});
+
+// Cast provenance (OD-25 D6): the character roster is a user-data store — it
+// exists only because a user saved a cast. A pre-built or example roster
+// shipping in the repo would surface characters the user never entered, the
+// exact complaint D6 fixes, so the audit below is encoded as a test: grep the
+// manifests, seeds, and scaffold code for any character roster committed as
+// content. (Character *names* inside generated prose or generation steering —
+// the copilot's genre fallback, for instance — are not rosters and are fine.)
+describe('no pre-built character roster ships in the repo (OD-25 D6)', () => {
+  const repoRoot = path.join(__dirname, '..', '..', '..');
+
+  // Every file that ships with the product and could carry a planted roster:
+  // skill manifests and assistant code, seed data, and anything the setup or
+  // scaffold writes into a fresh install.
+  const auditGlobs = [
+    'services/tool-executor/src/assistants/**/*.{ts,js,json}',
+    'services/tool-executor/seed/**/*',
+    'services/tool-executor/scaffold/**/*',
+    'services/tool-executor/src/scaffold/**/*',
+    'scripts/**/*',
+    'setup.sh',
+  ];
+
+  function filesFor(pattern: string): string[] {
+    // A glob star expanded by the shell is fine here: the audit is a grep over
+    // the working tree at test time, exactly the check the work order names.
+    const { execFileSync } = require('child_process') as { execFileSync: Function };
+    let out: string;
+    try {
+      out = execFileSync('bash', ['-c', `compgen -G '${pattern}' 2>/dev/null || true`], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      });
+    } catch {
+      return [];
+    }
+    return out.split('\n').filter(Boolean).filter((f) => fs.statSync(path.join(repoRoot, f)).isFile());
+  }
+
+  it('no manifest, seed, or scaffold file contains a saved character roster', () => {
+    const offenders: string[] = [];
+    for (const pattern of auditGlobs) {
+      for (const file of filesFor(pattern)) {
+        const content = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+        // A roster is an array of character records. Match a JSON/TS array
+        // literal whose entries carry a character id next to a name — the save
+        // shape `persistSubmission` writes and the reference source reads.
+        const rosterPattern = /\[\s*(?:\{\s*[^[\]]{0,400}?'char_[A-Za-z0-9-]+'\s*[^[\]]{0,400}?name\s*:|[^[\]]{0,200}name\s*:\s*['"][A-Z][^[\]]{0,200}?'char_)/;
+        if (rosterPattern.test(content)) offenders.push(file);
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });

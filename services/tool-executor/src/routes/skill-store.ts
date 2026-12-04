@@ -26,20 +26,25 @@ import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import {
-  httpRequest,
   requireTenantContext,
   requestUserId,
-  userScopedRoot,
   verifyTokenWithAuthService,
 } from '@stage7/shared';
+import {
+  artifactsDocumentsFetch,
+  isValidCollectionName,
+  isValidKeyName,
+  SAFE_ITEM_ID,
+  loadSkillStoreRecord,
+  readSkillStoreRecordFile,
+  resolveSkillStoreLocalPath,
+  skillStoreDocumentId,
+  skillStoreMirrorRoot,
+} from '../services/skillStoreRecords';
 import logger from '../utils/logger';
 
 const router: Router = Router();
 router.use(requireTenantContext());
-
-const ARTIFACTS_URL = process.env.ARTIFACTS_URL || '';
-const LOCAL_STORE_DIR = process.env.SKILL_STORE_DIR || '/tmp/stage7-store';
-const REMOTE_TIMEOUT_MS = Number(process.env.SKILL_STORE_TIMEOUT_MS) || 3000;
 
 // Rate limiting for skill-store API
 const skillStoreLimiter = rateLimit({
@@ -58,11 +63,23 @@ const skillStoreWriteLimiter = rateLimit({
   message: { success: false, error: 'Too many write requests, please try again later' },
 });
 
-/** Collection and key come straight off the URL, so they must be path-safe. */
-const SAFE_NAME = /^[A-Za-z0-9._-]{1,128}$/;
-
-function isValidName(value: unknown): value is string {
-  return typeof value === 'string' && SAFE_NAME.test(value) && !value.startsWith('.');
+/**
+ * The name a request carries in the URL. Collections stay strictly path-safe;
+ * keys may carry `/` segments (the canonical `characters/<scriptId>` shape,
+ * OD-25 D6); item ids are never a store address and stay strict.
+ */
+function requireName(value: unknown, field: string, res: Response): string | null {
+  const valid =
+    field === 'collection'
+      ? isValidCollectionName(value)
+      : field === 'key'
+        ? isValidKeyName(value)
+        : typeof value === 'string' && SAFE_ITEM_ID.test(value) && !value.startsWith('.');
+  if (!valid) {
+    res.status(400).json({ success: false, error: `Invalid ${field}` });
+    return null;
+  }
+  return value as string;
 }
 
 /**
@@ -112,119 +129,14 @@ function ownerOf(req: Request): string | undefined {
   return (req as OwnerRequest).storeOwner;
 }
 
-/**
- * The Mongo document id for a store key. User-scoped ids keep different users'
- * copies of the same key in different documents; the bare legacy shape remains
- * for ownerless (service) callers touching pre-identity data.
- */
-function documentId(collection: string, key: string, owner?: string): string {
-  return owner ? `${collection}:${owner}:${key}` : `${collection}:${key}`;
-}
-
-function localPath(root: string, collection: string, key?: string): string {
-  // Additional defense-in-depth: ensure inputs are path-safe
-  if (!SAFE_NAME.test(collection) || collection.startsWith('.')) {
-    throw new Error('Invalid collection name');
-  }
-  if (key && (!SAFE_NAME.test(key) || key.startsWith('.'))) {
-    throw new Error('Invalid key name');
-  }
-  return path.join(root, collection, key ? `${key}.json` : '');
-}
-
-/**
- * Resolve a path and confirm it stays inside the given store root. Guards
- * against traversal via a crafted `collection`/`key` even if the regex ever
- * loosens.
- */
-function resolveLocal(root: string, collection: string, key?: string): string | null {
-  // Additional defense-in-depth: ensure inputs are path-safe
-  if (!SAFE_NAME.test(collection) || collection.startsWith('.')) {
-    return null;
-  }
-  if (key && (!SAFE_NAME.test(key) || key.startsWith('.'))) {
-    return null;
-  }
-  const target = localPath(root, collection, key);
-  const resolved = path.resolve(target);
-  const scopeRoot = path.resolve(root);
-  return resolved === scopeRoot || resolved.startsWith(scopeRoot + path.sep) ? resolved : null;
-}
-
-/** The caller's scoped mirror root: shared base for ownerless, users/<id> otherwise. */
-function mirrorRoot(owner?: string): string {
-  // Same shared resolver the runtime env injection and the reference-data
-  // endpoint use — the user segment logic must not drift between readers.
-  return userScopedRoot(LOCAL_STORE_DIR, owner);
-}
+/** The read-side helpers (documentId, path resolution, mirror root, loadRecord)
+ * live in `services/skillStoreRecords.ts` now, so the reference-data endpoint
+ * reads the exact same canonical layer this API writes (OD-25 D6). Only the
+ * write-side pieces remain here. */
 
 function writeLocal(target: string, record: Record<string, unknown>): void {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, JSON.stringify(record, null, 2), 'utf8');
-}
-
-function readLocal(target: string): Record<string, unknown> | null {
-  try {
-    if (!fs.existsSync(target)) return null;
-    const parsed = JSON.parse(fs.readFileSync(target, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch (err) {
-    logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Corrupt local skill-store record');
-    return null;
-  }
-}
-
-/**
- * Forward to the artifacts service's document API, which is the Mongo-backed
- * store. Returns null on any failure so callers fall back to local files rather
- * than surfacing an outage to a skill. The owner rides along as a header so the
- * documents API scopes every read and write to the same user (OD-25 D2).
- */
-async function artifactsFetch(owner: string | undefined, route: string, init?: { method?: string; body?: string }): Promise<any | null> {
-  if (!ARTIFACTS_URL) return null;
-  try {
-    const res = await httpRequest(`${ARTIFACTS_URL}/api/artifacts/documents${route}`, {
-      headers: {
-        'Content-Type': 'application/json',
-        ...(owner ? { 'x-stage7-user-id': owner } : {}),
-      },
-      timeoutMs: REMOTE_TIMEOUT_MS,
-      ...init,
-    });
-    if (!res.ok) return null;
-    const text = await res.text();
-    return text ? JSON.parse(text) : null;
-  } catch (err) {
-    logger.warn({ err: err instanceof Error ? err.message : String(err), route }, 'Artifacts persistence unavailable');
-    return null;
-  }
-}
-
-function requireName(value: unknown, field: string, res: Response): string | null {
-  if (!isValidName(value)) {
-    res.status(400).json({ success: false, error: `Invalid ${field}` });
-    return null;
-  }
-  return value;
-}
-
-/**
- * Load the stored record for the caller's `${collection}:${key}` from whichever
- * layer has it.
- *
- * The record is the wrapper we wrote in `POST /:collection/:key` —
- * `{ key, collection, owner?, data, persistedAt, source, updatedAt }` — and the
- * skill's actual payload lives under `record.data`. Reads prefer the
- * Mongo-backed artifacts copy and fall back to the local mirror, matching the
- * GET route.
- */
-async function loadRecord(collection: string, key: string, owner?: string): Promise<Record<string, unknown> | null> {
-  const remote = await artifactsFetch(owner, `/${encodeURIComponent(documentId(collection, key, owner))}`);
-  if (remote && remote.data !== undefined && typeof remote.data === 'object') {
-    return remote.data as Record<string, unknown>;
-  }
-  const target = resolveLocal(mirrorRoot(owner), collection, key);
-  return target ? readLocal(target) : null;
 }
 
 /**
@@ -234,12 +146,12 @@ async function loadRecord(collection: string, key: string, owner?: string): Prom
  * still sees the filtered array.
  */
 async function saveRecord(collection: string, key: string, record: Record<string, unknown>, owner?: string): Promise<void> {
-  const id = documentId(collection, key, owner);
-  await artifactsFetch(owner, `/${encodeURIComponent(id)}`, {
+  const id = skillStoreDocumentId(collection, key, owner);
+  await artifactsDocumentsFetch(owner, `/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: JSON.stringify({ data: record }),
   });
-  const target = resolveLocal(mirrorRoot(owner), collection, key);
+  const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
   if (target) {
     try {
       writeLocal(target, record);
@@ -347,7 +259,7 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
   // upsert these records.
   let stored: unknown;
   if (body.reconcile !== false) {
-    const existing = await loadRecord(collection, key, owner);
+    const existing = await loadSkillStoreRecord(collection, key, owner);
     const result = reconcileCollection(collection, data, existing ? existing.data : null);
     if (result.conflict) {
       res.status(409).json({
@@ -376,10 +288,10 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
     updatedAt: new Date().toISOString(),
   };
 
-  const remote = await artifactsFetch(owner, '', {
+  const remote = await artifactsDocumentsFetch(owner, '', {
     method: 'POST',
     body: JSON.stringify({
-      id: documentId(collection, key, owner),
+      id: skillStoreDocumentId(collection, key, owner),
       tenantId: 'stage7',
       collection,
       data: record,
@@ -392,7 +304,7 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
   // service log — the caller can then tell a fully persisted write from one
   // that lives only in this service's local mirror.
   let mirrorError: string | undefined;
-  const target = resolveLocal(mirrorRoot(owner), collection, key);
+  const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
   if (target) {
     try {
       writeLocal(target, record);
@@ -417,13 +329,13 @@ router.get('/:collection/:key', skillStoreLimiter, async (req, res) => {
   const key = requireName(req.params.key, 'key', res);
   if (!key) return;
 
-  const remote = await artifactsFetch(owner, `/${encodeURIComponent(documentId(collection, key, owner))}`);
+  const remote = await artifactsDocumentsFetch(owner, `/${encodeURIComponent(skillStoreDocumentId(collection, key, owner))}`);
   if (remote && remote.data !== undefined) {
     return res.json({ success: true, source: 'artifacts', ...remote });
   }
 
-  const target = resolveLocal(mirrorRoot(owner), collection, key);
-  const local = target ? readLocal(target) : null;
+  const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
+  const local = target ? readSkillStoreRecordFile(target) : null;
   if (!local) {
     return res.status(404).json({ success: false, error: 'Key not found' });
   }
@@ -443,7 +355,7 @@ router.delete('/:collection/:key/:itemId', skillStoreWriteLimiter, async (req, r
   const itemId = requireName(req.params.itemId, 'itemId', res);
   if (!itemId) return;
 
-  const record = await loadRecord(collection, key, owner);
+  const record = await loadSkillStoreRecord(collection, key, owner);
   if (!record || !Array.isArray(record.data)) {
     // Nothing to filter: the key either doesn't exist or doesn't hold an array.
     // Report success — delete is idempotent and the UX must not surface a 404.
@@ -476,9 +388,9 @@ router.delete('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
   const key = requireName(req.params.key, 'key', res);
   if (!key) return;
 
-  await artifactsFetch(owner, `/${encodeURIComponent(documentId(collection, key, owner))}`, { method: 'DELETE' });
+  await artifactsDocumentsFetch(owner, `/${encodeURIComponent(skillStoreDocumentId(collection, key, owner))}`, { method: 'DELETE' });
 
-  const target = resolveLocal(mirrorRoot(owner), collection, key);
+  const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
   let removedLocal = false;
   if (target) {
     try {
@@ -504,7 +416,7 @@ router.get('/:collection', skillStoreLimiter, async (req, res) => {
   const keys = new Set<string>();
   // A user-scoped listing queries only that user's documents (OD-25 D2); an
   // ownerless service caller keeps the legacy whole-collection listing.
-  const remote = await artifactsFetch(owner, '/search', {
+  const remote = await artifactsDocumentsFetch(owner, '/search', {
     method: 'POST',
     body: JSON.stringify({ collection, limit: 1000, ...(owner ? { userId: owner } : {}) }),
   });
@@ -516,7 +428,7 @@ router.get('/:collection', skillStoreLimiter, async (req, res) => {
     }
   }
 
-  const dir = resolveLocal(mirrorRoot(owner), collection);
+  const dir = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection);
   if (dir) {
     try {
       if (fs.existsSync(dir)) {
