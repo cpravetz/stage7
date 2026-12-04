@@ -73,7 +73,27 @@ export const healthcareClinicalPracticeWorkflowEvaluator = createDeclarativeCode
         };
       }
 
-      const rows = Array.isArray(input.locationMetrics) ? input.locationMetrics : [];
+      // Audit 1 Fix C: on the healthcare events the workflow records arrive as
+      // `upstreamData` and the previous handler read only the flat
+      // `locationMetrics` input — so every event-triggered run returned
+      // not-connected and the arriving records died with the run. The envelope
+      // is the emitting run's result or the external payload directly, or an
+      // executor envelope whose `output` is its JSON.
+      const upstream = (function resolveUpstreamEnvelope() {
+        let envelope = input && input.upstreamData;
+        if (!envelope || typeof envelope !== 'object') return null;
+        if (typeof envelope.output === 'string') {
+          try { envelope = JSON.parse(envelope.output); } catch { return null; }
+        }
+        return envelope && typeof envelope === 'object' ? envelope : null;
+      })();
+      const upstreamData = upstream ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : upstream) : {};
+
+      const rows = Array.isArray(input.locationMetrics) && input.locationMetrics.length
+        ? input.locationMetrics
+        : (Array.isArray(upstreamData.locationMetrics) ? upstreamData.locationMetrics
+          : (Array.isArray(upstreamData.rows) ? upstreamData.rows
+            : (Array.isArray(upstreamData.metrics) ? upstreamData.metrics : [])));
       if (!rows.length) {
         return fail('not-connected', 'Not connected: no workflow records were supplied', 'Input required');
       }
@@ -133,6 +153,24 @@ export const healthcareClinicalPracticeWorkflowEvaluator = createDeclarativeCode
       lines.push('Thresholds: access wait > ' + accessThreshold + ' min, billing delay > ' + billingThreshold + ' day(s), no-show rate > 15%.');
       lines.push('');
       lines.push(SAFETY);
+
+      // Audit 1 Fix C: the review trail survives the run — the metrics and
+      // recommendations are durable under care_reviews, appended per run
+      // (newest first, bounded), so an operational review can be compared
+      // against later ones.
+      const reviews = ctx.store.load('care_reviews', []);
+      const reviewList = Array.isArray(reviews) ? reviews : [];
+      reviewList.unshift({
+        id: 'review_' + Date.now(),
+        kind: 'workflow-review',
+        metrics: metrics,
+        recommendations: recommendations,
+        thresholds: { accessWaitMinutes: accessThreshold, billingDelayDays: billingThreshold },
+        reviewedAt: new Date().toISOString(),
+        source: upstream ? 'event' : 'manual',
+      });
+      ctx.store.save('care_reviews', reviewList.slice(0, 50));
+
       return {
     success: true,
     status: 'local',

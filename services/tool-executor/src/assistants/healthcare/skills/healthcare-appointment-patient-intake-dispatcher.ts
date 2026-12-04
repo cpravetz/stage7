@@ -90,6 +90,7 @@ const intake = createDeclarativeCodeSkill({
 
       function emit(success: boolean, status: string, opts: any) {
         const opts2 = opts || {};
+        stagePendingIntake(status, opts2.connected === true);
         return {
           success: success,
           status: status,
@@ -101,6 +102,25 @@ const intake = createDeclarativeCodeSkill({
         };
       }
 
+      // Audit 1 Fix C: on `healthcare.referral.created` or
+      // `healthcare.external.care_data.updated` the referral or care-data payload
+      // arrives as `upstreamData` and the previous handler read only the flat
+      // `input.*` fields — so an event-triggered run held an empty intake and the
+      // arriving PHI died with the run. The envelope is the external payload
+      // directly, or an executor envelope whose `output` is the payload's JSON
+      // (the same shape the career Advisor unwraps).
+      const upstream = (function resolveUpstreamEnvelope() {
+        let envelope = input && input.upstreamData;
+        if (!envelope || typeof envelope !== 'object') return null;
+        if (typeof envelope.output === 'string') {
+          try { envelope = JSON.parse(envelope.output); } catch { return null; }
+        }
+        return envelope && typeof envelope === 'object' ? envelope : null;
+      })();
+      const upstreamData = upstream
+        ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : upstream)
+        : {};
+
       const endpoint = String(input.endpointUrl || input.endpoint || String(ctx.config?.endpointUrl || ''));
       const token = String((ctx.getCredential ? (ctx.getCredential('token') || ctx.getCredential('accessToken')) : undefined) || '');
       const dryRun = input.dryRun === true || input.dryRun === undefined || input.dryRun !== false;
@@ -108,20 +128,50 @@ const intake = createDeclarativeCodeSkill({
       const confirmationRequired = true;
       const confirmed = input.confirmation === true || input.confirmed === true;
       const payload = input.payload || {
-        providerId: input.provider || null,
-        appointmentType: input.appointmentType || null,
-        facilityId: input.facility || null,
-        startTime: input.startTime || null,
-        endTime: input.endTime || null,
-        reasonForVisit: input.reasonForVisit || null,
-        symptoms: Array.isArray(input.symptoms) ? input.symptoms : [],
-        urgency: input.urgency || 'unknown',
+        providerId: input.provider || upstreamData.providerId || null,
+        patientId: input.patient || (upstreamData.patient && typeof upstreamData.patient === 'object' ? (upstreamData.patient.id || upstreamData.patient.identifier || null) : (upstreamData.patient || upstreamData.patientId)) || null,
+        appointmentType: input.appointmentType || upstreamData.appointmentType || null,
+        facilityId: input.facility || upstreamData.facilityId || null,
+        startTime: input.startTime || upstreamData.startTime || upstreamData.appointmentTime || null,
+        endTime: input.endTime || upstreamData.endTime || null,
+        reasonForVisit: input.reasonForVisit || upstreamData.reasonForVisit || upstreamData.reason || null,
+        symptoms: Array.isArray(input.symptoms) ? input.symptoms : (Array.isArray(upstreamData.symptoms) ? upstreamData.symptoms : []),
+        urgency: input.urgency || upstreamData.urgency || 'unknown',
       };
       const requiredDocuments = Array.isArray(input.requiredDocuments) ? input.requiredDocuments : [];
       const suppliedDocuments = Array.isArray(input.documents) ? input.documents : [];
       const missingDocumentation = requiredDocuments.filter((document: any) => !suppliedDocuments.includes(document));
       const queuePosition = input.queuePosition === undefined ? (Array.isArray(input.pendingIntakeIds) ? input.pendingIntakeIds.length + 1 : null) : Number(input.queuePosition);
       const route = String(input.route || input.provider || input.facility || 'unassigned');
+
+      // Audit 1 Fix C: the staged intake lands in the store this Skill's own
+      // input schema already references (`healthcare-pending-intakes`), so the
+      // PHI survives the run whether or not a dispatch happens — the record a
+      // clinician reviews before confirming a live dispatch. Declared after the
+      // constants it reads and fully hoisted, so emit's earlier definition can
+      // call it on every outcome path.
+      function stagePendingIntake(statusLabel: string, connected: boolean) {
+        const hasContent = payload && typeof payload === 'object' && Object.keys(payload).some((key: string) => {
+          const value = (payload as Record<string, unknown>)[key];
+          return value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0);
+        });
+        if (!hasContent) return;
+        const records = ctx.store.load('healthcare-pending-intakes', []);
+        const list = Array.isArray(records) ? records : [];
+        list.unshift({
+          id: 'intake_' + Date.now(),
+          status: statusLabel,
+          connected: connected === true,
+          route: route,
+          queuePosition: queuePosition,
+          missingDocumentation: missingDocumentation,
+          payload: payload,
+          receivedAt: new Date().toISOString(),
+          source: upstream ? 'event' : 'manual',
+        });
+        // One record per intake arrival; the cap bounds a hot event feed.
+        ctx.store.save('healthcare-pending-intakes', list.slice(0, 50));
+      }
 
       if (!endpoint) {
         const body = 'No healthcare intake endpoint is configured. The intake was staged locally but was not sent to any system.';

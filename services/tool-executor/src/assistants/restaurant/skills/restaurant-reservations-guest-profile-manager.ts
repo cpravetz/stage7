@@ -76,16 +76,55 @@ export const RESTAURANT_RESERVATIONS_GUEST_PROFILE_MANAGER = createDeclarativeCo
         };
       }
 
-      if (!endpoint) {
-        return presentNotice('Not connected', 'Restaurant reservation endpoint is not configured in skill configuration. Reservation operations require a live endpoint. No guest profile was created or modified.');
+      // Audit 1 Fix C: on `restaurant.external.booking_request.received` the
+      // booking request arrives as `upstreamData` and the previous handler read
+      // only flat `input.*` fields — so an event-triggered run assembled a guest
+      // of 'Unknown' and the booking payload died with the run. The envelope is
+      // the external payload directly, or an executor envelope whose `output` is
+      // the payload's JSON (the shape the career Advisor unwraps).
+      const upstream = (function resolveUpstreamEnvelope() {
+        let envelope = input && input.upstreamData;
+        if (!envelope || typeof envelope !== 'object') return null;
+        if (typeof envelope.output === 'string') {
+          try { envelope = JSON.parse(envelope.output); } catch { return null; }
+        }
+        return envelope && typeof envelope === 'object' ? envelope : null;
+      })();
+      const upstreamData = upstream
+        ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : (upstream.payload && typeof upstream.payload === 'object' ? upstream.payload : upstream))
+        : {};
+
+      const guestId = input.guestId || upstreamData.guestId || ('guest_' + Date.now());
+      const name = input.name || upstreamData.name || upstreamData.guestName || 'Unknown';
+      const phone = input.phone || upstreamData.phone || '';
+      const email = input.email || upstreamData.email || '';
+      const preferences = input.preferences || upstreamData.preferences || {};
+      const profile = { id: guestId, name, phone, email, preferences };
+
+      // Audit 1 Fix C: the assembled profile is durable under guest_profiles —
+      // the record the dry-run path claims to create — reconciled by guest id, so
+      // the booking request's data survives the run and later skills can read it.
+      // Staged before the endpoint gate: a not-connected run still leaves the
+      // arriving booking staged locally instead of losing it.
+      const hasProfileData = (name && name !== 'Unknown') || phone || email || (preferences && typeof preferences === 'object' && Object.keys(preferences).length > 0);
+      if (hasProfileData) {
+        const profiles = ctx.store.load('guest_profiles', []);
+        const list = Array.isArray(profiles) ? profiles : [];
+        const stored = {
+          ...profile,
+          status: endpoint ? 'staged' : 'not-connected',
+          updatedAt: new Date().toISOString(),
+          source: upstream ? 'event' : 'manual',
+        };
+        const existingIdx = list.findIndex((p: any) => p && p.id === guestId);
+        if (existingIdx >= 0) list[existingIdx] = stored; else list.unshift(stored);
+        // Reconciled by guest id, so the cap only bounds distinct guests.
+        ctx.store.save('guest_profiles', list.slice(0, 100));
       }
 
-      const guestId = input.guestId || ('guest_' + Date.now());
-      const name = input.name || 'Unknown';
-      const phone = input.phone || '';
-      const email = input.email || '';
-      const preferences = input.preferences || {};
-      const profile = { id: guestId, name, phone, email, preferences };
+      if (!endpoint) {
+        return presentNotice('Not connected', 'Restaurant reservation endpoint is not configured in skill configuration. Reservation operations require a live endpoint. The guest details above were staged locally under guest profiles, but no reservation system was contacted and no live profile was created or modified.');
+      }
 
       if (dryRun || !confirmBeforeSend) {
         // ---- Report ------------------------------------------------------------------

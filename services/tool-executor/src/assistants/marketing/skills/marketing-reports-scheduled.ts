@@ -91,6 +91,33 @@ export const MARKETING_REPORTS_SCHEDULED = createDeclarativeCodeSkill({
     }
 
     const succeeded = reports.filter((r) => r.success === true).length;
+
+    // Audit 1 Fix C: the aggregated campaign reports are the run's durable
+    // record — the previous handler returned them and dropped them, and the
+    // delegated market-research callee is a generated external-action Skill
+    // with no store access, so a weekly sweep left no trace anywhere in the
+    // instance store. Durable under campaign-reports, one record per campaign
+    // per run (newest first, bounded), with success counts so reports can be
+    // compared across runs.
+    if (reports.length > 0) {
+      const history = ctx.store.load('campaign-reports', []);
+      const historyList = Array.isArray(history) ? history : [];
+      for (const report of reports) {
+        historyList.unshift({
+          id: 'report_' + Date.now() + '_' + report.campaignId,
+          campaignId: report.campaignId,
+          runAt: new Date().toISOString(),
+          runReason: runReason,
+          reportCadence: reportCadence,
+          success: report.success,
+          status: report.status,
+          data: report.data,
+          error: report.error,
+        });
+      }
+      ctx.store.save('campaign-reports', historyList.slice(0, 60));
+    }
+
     return {
       // A run that produced no reports at all is not a clean run, whatever the
       // call path returned.

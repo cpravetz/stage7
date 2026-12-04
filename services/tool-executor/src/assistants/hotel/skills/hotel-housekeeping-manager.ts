@@ -53,11 +53,36 @@ export const HOUSEKEEPING_MANAGER_SKILL = createDeclarativeCodeSkill({
   ],
   isSkill: true,
   async handler(input, ctx) {
+    // Audit 1 Fix C: on `hotel.room_status.updated` the room-status manager's
+    // result arrives as `upstreamData` (`data.room`), and on external events the
+    // payload itself carries the task fields. The previous handler read only
+    // flat `input.*` fields, so an event-triggered run created a task from
+    // schema defaults ('dirty', 'medium') instead of the event's data.
+    const upstream = (function resolveUpstreamEnvelope() {
+      let envelope = input && input.upstreamData;
+      if (!envelope || typeof envelope !== 'object') return null;
+      if (typeof envelope.output === 'string') {
+        try { envelope = JSON.parse(envelope.output); } catch { return null; }
+      }
+      return envelope && typeof envelope === 'object' ? envelope : null;
+    })();
+    const upstreamData = upstream
+      ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : (upstream.request && upstream.request.input ? upstream.request.input : upstream))
+      : {};
+    const eventRoom = upstreamData.room && typeof upstreamData.room === 'object' ? upstreamData.room : {};
+    const roomId = input.roomId || eventRoom.roomId || upstreamData.roomId || null;
+    const roomStatus = String(eventRoom.status || upstreamData.status || '');
+    const HOUSEKEEPING_STATUSES = ['dirty', 'clean', 'inspected', 'out-of-service'];
+    const housekeepingStatus = input.housekeepingStatus
+      || (HOUSEKEEPING_STATUSES.includes(roomStatus) ? roomStatus : null);
+
     const tasks = ctx.store.load('housekeeping_tasks');
     function resolveOperation(input: Record<string, unknown>): string {
       // v9 §1.1 item 3: no routing enum and no free-text `request` field. The
       // Skill picks the operation from which declared inputs were actually
-      // supplied, so what runs is always what the caller asked for.
+      // supplied, so what runs is always what the caller asked for. The view
+      // below carries the event-derived fields, so an event-fired run routes
+      // the same way a manual run with those fields would.
       const has = (...keys: string[]): boolean => keys.some((k) => {
         const v = (input as Record<string, unknown>)[k];
         return v != null && v !== '' && !(Array.isArray(v) && !v.length);
@@ -70,13 +95,15 @@ export const HOUSEKEEPING_MANAGER_SKILL = createDeclarativeCodeSkill({
       // Nothing the caller supplied selects anything more specific, so this runs.
       return 'create';
     }
-    const action = resolveOperation(input as Record<string, unknown>);
+    // Event-derived fields join the view the operation is picked from.
+    const effectiveInput = { ...input, ...(roomId ? { roomId } : {}), ...(housekeepingStatus ? { housekeepingStatus } : {}) };
+    const action = resolveOperation(effectiveInput);
     if (action === 'create' || action === 'update' || action === 'assign') {
       const newTask = {
         taskId: input.taskId || `task_${Date.now()}`,
-        roomId: input.roomId,
+        roomId: roomId,
         staffId: input.staffId,
-        status: input.housekeepingStatus || 'dirty',
+        status: housekeepingStatus || 'dirty',
         priority: input.priority || 'medium',
         updatedAt: new Date().toISOString(),
       };

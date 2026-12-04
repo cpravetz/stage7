@@ -52,11 +52,36 @@ export const MAINTENANCE_DISPATCHER_SKILL = createDeclarativeCodeSkill({
   ],
   isSkill: true,
   async handler(input, ctx) {
+    // Audit 1 Fix C: on `hotel.external.maintenance_issue.reported` the issue
+    // arrives as `upstreamData` and the previous handler read only flat
+    // `input.*` fields — so an event-triggered run created a work order from
+    // schema defaults ('general', 'minor', 'open') instead of the event's data.
+    const upstream = (function resolveUpstreamEnvelope() {
+      let envelope = input && input.upstreamData;
+      if (!envelope || typeof envelope !== 'object') return null;
+      if (typeof envelope.output === 'string') {
+        try { envelope = JSON.parse(envelope.output); } catch { return null; }
+      }
+      return envelope && typeof envelope === 'object' ? envelope : null;
+    })();
+    const upstreamData = upstream
+      ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : upstream)
+      : {};
+
+    const issueId = input.issueId || upstreamData.issueId || null;
+    const roomId = input.roomId || upstreamData.roomId || null;
+    const staffId = input.staffId || upstreamData.staffId || null;
+    const category = input.category || upstreamData.category || upstreamData.issueType || null;
+    const severity = input.severity || upstreamData.severity || 'minor';
+    const orderStatus = input.status || upstreamData.status || 'open';
+
     const workOrders = ctx.store.load('maintenance_work_orders');
     function resolveOperation(input: Record<string, unknown>): string {
       // v9 §1.1 item 3: no routing enum and no free-text `request` field. The
       // Skill picks the operation from which declared inputs were actually
-      // supplied, so what runs is always what the caller asked for.
+      // supplied, so what runs is always what the caller asked for. The view
+      // below carries the event-derived fields, so an event-fired run routes
+      // the same way a manual run with those fields would.
       const has = (...keys: string[]): boolean => keys.some((k) => {
         const v = (input as Record<string, unknown>)[k];
         return v != null && v !== '' && !(Array.isArray(v) && !v.length);
@@ -69,14 +94,22 @@ export const MAINTENANCE_DISPATCHER_SKILL = createDeclarativeCodeSkill({
       // Nothing the caller supplied selects anything more specific, so this runs.
       return 'create';
     }
-    const action = resolveOperation(input as Record<string, unknown>);
+    // Event-derived fields join the view the operation is picked from.
+    const effectiveInput = {
+      ...input,
+      ...(issueId ? { issueId } : {}),
+      ...(roomId ? { roomId } : {}),
+      ...(staffId ? { staffId } : {}),
+      ...(category ? { category } : {}),
+    };
+    const action = resolveOperation(effectiveInput);
     if (action === 'create' || action === 'update' || action === 'assign' || action === 'dispatch') {
       const order = {
         taskId: input.taskId || `wo_${Date.now()}`,
-        roomId: input.roomId,
-        category: input.category || 'general',
-        severity: input.severity || 'minor',
-        status: input.status || 'open',
+        roomId: roomId,
+        category: category || 'general',
+        severity: severity,
+        status: orderStatus,
         updatedAt: new Date().toISOString(),
       };
       workOrders.push(order);

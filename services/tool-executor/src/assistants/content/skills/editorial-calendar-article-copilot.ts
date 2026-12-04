@@ -51,7 +51,39 @@ export const EDITORIAL_CALENDAR_ARTICLE_COPILOT = createDeclarativeCodeSkill({
       const NL = '\n';
       const DRAFTING_TOOL = 'content-drafting-adaptation';
 
-      const topics = Array.isArray(input.topics) ? input.topics : [];
+      // Audit 1 Fix C: on `content.content-strategy-seo-evaluator.completed` the
+      // evaluator's result arrives as `upstreamData` — its `data.evaluated` rows
+      // ARE the ranked topics — and the previous handler read only the flat
+      // `topics` input, so every event-triggered run answered "No topics were
+      // supplied" and the ranked set died with the run. The envelope is the
+      // emitting run's result directly, or an executor envelope whose `output`
+      // is the result's JSON (the shape the career Advisor unwraps).
+      function resolveUpstreamTopics(source) {
+        let envelope = source && source.upstreamData;
+        if (!envelope || typeof envelope !== 'object') return [];
+        if (typeof envelope.output === 'string') {
+          try { envelope = JSON.parse(envelope.output); } catch { return []; }
+        }
+        if (!envelope || typeof envelope !== 'object') return [];
+        const data = envelope.data && typeof envelope.data === 'object' ? envelope.data : {};
+        const evaluated = Array.isArray(data.evaluated) ? data.evaluated : (Array.isArray(envelope.topics) ? envelope.topics : []);
+        return evaluated.map(function (row) {
+          const item = row && typeof row === 'object' ? row : {};
+          const title = String(item.title || item.name || '').trim();
+          if (!title) return null;
+          return {
+            title: title,
+            audience: item.audience || undefined,
+            intent: item.intent || undefined,
+            format: item.format || undefined,
+            platform: item.platform || undefined,
+            keywords: Array.isArray(item.keywords) ? item.keywords : undefined,
+            deadline: item.deadline || undefined,
+          };
+        }).filter(Boolean);
+      }
+
+      const topics = Array.isArray(input.topics) && input.topics.length ? input.topics : resolveUpstreamTopics(input);
       if (!topics.length) {
         return { success: true, data: { rows: [], drafts: [], skipped: [] }, present: [{ id: 'notice', title: 'No topics', kind: 'text', body: 'No topics were supplied, so there is nothing to schedule.' }] };
       }
@@ -242,6 +274,19 @@ export const EDITORIAL_CALENDAR_ARTICLE_COPILOT = createDeclarativeCodeSkill({
 
       const coverage = { total: topics.length, scheduled: scheduled, drafted: drafted.length, failed: failed.length, skipped: skipped.length };
       const allFailed = nothingDrafted && failed.length > 0;
+
+      // Audit 1 Fix C: the computed calendar and its briefs are the run's
+      // durable record — the 'editorial-calendar' view and downstream skills
+      // read them after the run ends. Latest plan wins (a calendar is current
+      // state, not an append log); each save carries what produced it.
+      ctx.store.save('editorial-calendar', {
+        generatedAt: new Date().toISOString(),
+        source: (input && input.upstreamData) ? 'event' : 'manual',
+        rows: rows,
+        drafts: drafts,
+        coverage: coverage,
+      });
+
       return {
         success: !allFailed,
         status: allFailed ? 'failed' : (partial ? 'partial' : 'ok'),

@@ -52,6 +52,47 @@ export const CTO_ENGINEERING_ACTION_IAC_DRIFT_REMEDIATION = createDeclarativeCod
       }, { required: ['endpointUrl'] }),
     },
     handler: async function handler(input, ctx) {
+        // Audit 1 Fix C: on `cto.external.infrastructure_drift.detected` the drift
+        // signal arrives as `upstreamData` and the previous handler read only the
+        // flat `remediation` input — POSTing an empty `{}` and losing the drift
+        // that fired the run. The envelope is the event's payload directly, or an
+        // executor envelope whose `output` is the payload's JSON.
+        const upstream = (function resolveUpstreamEnvelope() {
+          let envelope = input && input.upstreamData;
+          if (!envelope || typeof envelope !== 'object') return null;
+          if (typeof envelope.output === 'string') {
+            try { envelope = JSON.parse(envelope.output); } catch { return null; }
+          }
+          return envelope && typeof envelope === 'object' ? envelope : null;
+        })();
+        const upstreamData = upstream
+          ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : (upstream.payload && typeof upstream.payload === 'object' ? upstream.payload : upstream))
+          : {};
+        const supplied = input.remediation && typeof input.remediation === 'object' && Object.keys(input.remediation).length > 0 ? input.remediation : null;
+        const remediation = supplied || {
+          target: upstreamData.target || upstreamData.resource || null,
+          change: upstreamData.change || upstreamData.remediation || null,
+          justification: upstreamData.justification || upstreamData.reason || null,
+        };
+
+        // Audit 1 Fix C: the drift signal is durable before any endpoint gating —
+        // the operator sees WHAT drifted even when no remediation endpoint is
+        // configured or the change is still awaiting approval. Event arrivals
+        // append one finding each; the cap bounds a hot drift feed.
+        const hasFinding = remediation !== null && typeof remediation === 'object'
+          && Object.keys(remediation).some((key) => (remediation as Record<string, unknown>)[key]);
+        if (hasFinding) {
+          const findings = ctx.store.load('drift-findings', []);
+          const list = Array.isArray(findings) ? findings : [];
+          list.unshift({
+            id: 'drift_' + Date.now(),
+            receivedAt: new Date().toISOString(),
+            source: upstream ? 'event' : 'manual',
+            remediation: remediation,
+          });
+          ctx.store.save('drift-findings', list.slice(0, 50));
+        }
+
         // The endpoint is operator configuration and the token a declared
         // credential. Both used to be read from `input`, which is never where they
         // live, so this Skill could only ever report not-connected.
@@ -73,7 +114,7 @@ export const CTO_ENGINEERING_ACTION_IAC_DRIFT_REMEDIATION = createDeclarativeCod
           const response = await fetch(String(endpointUrl), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-            body: JSON.stringify(input.remediation || {}),
+            body: JSON.stringify(remediation || {}),
           });
           const data = await response.json().catch(async () => ({ text: await response.text() }));
           const result = { success: response.ok, data: { response: { status: response.status, data } }, error: null };

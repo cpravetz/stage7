@@ -72,10 +72,29 @@ export const healthcareClinicalDecisionSupportEvaluator = createDeclarativeCodeS
         };
       }
 
-      const patient = input.patient && typeof input.patient === 'object' ? input.patient : {};
+      // Audit 1 Fix C: on the healthcare events (`appointment.scheduled`,
+      // `referral.created`, `care_data.updated`) the patient context arrives as
+      // `upstreamData` and the previous handler read only flat inputs — so every
+      // event-triggered run returned not-connected and the arriving PHI died with
+      // the run. The envelope is the emitting run's result or the external
+      // payload directly, or an executor envelope whose `output` is its JSON.
+      const upstream = (function resolveUpstreamEnvelope() {
+        let envelope = input && input.upstreamData;
+        if (!envelope || typeof envelope !== 'object') return null;
+        if (typeof envelope.output === 'string') {
+          try { envelope = JSON.parse(envelope.output); } catch { return null; }
+        }
+        return envelope && typeof envelope === 'object' ? envelope : null;
+      })();
+      const upstreamData = upstream ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : upstream) : {};
+      const upstreamPatient = upstreamData.patient && typeof upstreamData.patient === 'object'
+        ? upstreamData.patient
+        : { age: upstreamData.age, symptoms: upstreamData.symptoms, history: upstreamData.history };
+
+      const patient = input.patient && typeof input.patient === 'object' ? input.patient : upstreamPatient;
       const symptoms = Array.isArray(patient.symptoms) ? patient.symptoms : [];
       const history = Array.isArray(patient.history) ? patient.history : [];
-      const guidelines = Array.isArray(input.guidelines) ? input.guidelines : [];
+      const guidelines = Array.isArray(input.guidelines) ? input.guidelines : (Array.isArray(upstreamData.guidelines) ? upstreamData.guidelines : []);
 
       if (!symptoms.length || !guidelines.length) {
         return fail('not-connected', 'Not connected: patient symptoms and evidence-based guideline inputs are required', 'Input required');
@@ -117,6 +136,26 @@ export const healthcareClinicalDecisionSupportEvaluator = createDeclarativeCodeS
       lines.push('Relevant patient history: ' + (history.length ? history.join('; ') : 'none supplied'));
       lines.push('');
       lines.push(SAFETY);
+
+      // Audit 1 Fix C: the review is the clinician-review trail — the only
+      // record of what decision support advised for this patient — so it is
+      // durable under care_reviews, appended per run (newest first, bounded).
+      const reviews = ctx.store.load('care_reviews', []);
+      const reviewList = Array.isArray(reviews) ? reviews : [];
+      reviewList.unshift({
+        id: 'review_' + Date.now(),
+        kind: 'clinical-decision-support',
+        patientAge: patientAge,
+        symptoms: symptoms,
+        history: history,
+        redFlags: redFlags,
+        considerations: considerations,
+        escalation: escalation,
+        reviewedAt: new Date().toISOString(),
+        source: upstream ? 'event' : 'manual',
+      });
+      ctx.store.save('care_reviews', reviewList.slice(0, 50));
+
       return {
     success: true,
     status: 'local',
