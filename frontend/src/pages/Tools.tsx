@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { fetchJSON, postJSON, putJSON, deleteResource, withAuthHeaders } from '../utils/api';
-import { SchemaFields } from '../components/SchemaFields';
+import { SchemaFields, sfClearReferenceCache, sfRunLandedStoreWrites } from '../components/SchemaFields';
 import OutputTemplate from '../components/OutputTemplate';
 import { getInitialInputValues } from '../utils/workspaceHelpers';
 
@@ -500,6 +500,13 @@ const Tools = () => {
         throw new Error(result.error || `API error: ${response.status} ${response.statusText}`);
       }
       setExecuteResult(result);
+      // A run that landed a store write just changed what the reference pickers
+      // read. Drop the cache so mounted pickers re-fetch now — a cached empty or
+      // pre-save list would otherwise stick until a page reload.
+      const output = result.output as { storeWrites?: unknown } | undefined;
+      if (sfRunLandedStoreWrites(output?.storeWrites)) {
+        sfClearReferenceCache();
+      }
     } catch (err) {
       setExecuteError(err instanceof Error ? err.message : 'Execution failed');
     } finally {

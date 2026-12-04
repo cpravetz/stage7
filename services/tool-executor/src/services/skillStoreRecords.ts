@@ -24,7 +24,23 @@ const REMOTE_TIMEOUT_MS = Number(process.env.SKILL_STORE_TIMEOUT_MS) || 3000;
 
 /** The artifacts service base URL, read lazily so tests and late wiring apply. */
 function artifactsUrl(): string {
-  return process.env.ARTIFACTS_URL || '';
+  const url = process.env.ARTIFACTS_URL || '';
+  // An unset URL silently degrades every read AND write to the local mirror —
+  // the store keeps "working" while nothing outlives the container. Say so once,
+  // loudly, instead of letting deployments discover it from empty pickers.
+  if (!url && !artifactsUrlMissingLogged) {
+    artifactsUrlMissingLogged = true;
+    logger.warn(
+      'ARTIFACTS_URL is unset: skill-store persistence falls back to the local mirror only — records will not survive a restart and other services will not see them',
+    );
+  }
+  return url;
+}
+let artifactsUrlMissingLogged = false;
+
+/** Test hook: the once-per-process degradation warning resets between suites. */
+export function resetArtifactsUrlWarningForTests(): void {
+  artifactsUrlMissingLogged = false;
 }
 
 /** The collection the sandbox runtime files every store key under. */

@@ -118,9 +118,19 @@ export interface SfReferenceItem {
 }
 
 // Fetched reference sets are cached by source so re-rendering a form (or opening a second
-// field off the same source) does not re-request them.
-const sfReferenceCache = new Map<string, SfReferenceItem[]>();
+// field off the same source) does not re-request them. Each entry carries the time it was
+// cached: an EMPTY list is the one value whose staleness is indistinguishable from "no data
+// yet" — a save seconds ago changed nothing the cache can see — so an empty entry only
+// answers within the TTL below, then expires like a miss.
+interface SfReferenceCacheEntry {
+  items: SfReferenceItem[];
+  cachedAt: number;
+}
+const sfReferenceCache = new Map<string, SfReferenceCacheEntry>();
 const sfReferencePending = new Map<string, Promise<SfReferenceItem[] | null>>();
+
+/** How long a cached empty list may stand in for a real "still empty" answer. */
+export const sfReferenceEmptyTtlMs = 15_000;
 
 /**
  * Automatic retry schedule for a failed reference fetch, in milliseconds. A picker
@@ -130,10 +140,37 @@ const sfReferencePending = new Map<string, Promise<SfReferenceItem[] | null>>();
  */
 export const sfReferenceRetryConfig = { delaysMs: [1000, 2000, 4000], pollMs: 15000 };
 
+type SfReferenceInvalidationListener = () => void;
+const sfReferenceInvalidationListeners = new Set<SfReferenceInvalidationListener>();
+
 export const sfClearReferenceCache = (): void => {
   sfReferenceCache.clear();
   sfReferencePending.clear();
+  for (const listener of [...sfReferenceInvalidationListeners]) listener();
 };
+
+/**
+ * Subscribe a mounted picker to cache invalidation: when the cache is cleared
+ * (a save just landed on the server), the listener fires and the picker re-runs
+ * its fetch against the now-empty cache. Returns the unsubscribe function.
+ */
+export const sfSubscribeReferenceInvalidation = (listener: SfReferenceInvalidationListener): (() => void) => {
+  sfReferenceInvalidationListeners.add(listener);
+  return () => { sfReferenceInvalidationListeners.delete(listener); };
+};
+
+/** A cached entry answers only when it holds data, or an empty one within its TTL. */
+const sfCacheEntryFresh = (entry: SfReferenceCacheEntry | undefined): entry is SfReferenceCacheEntry =>
+  Boolean(entry && (entry.items.length > 0 || Date.now() - entry.cachedAt < sfReferenceEmptyTtlMs));
+
+/**
+ * True when a run's write log shows at least one store write the server accepted.
+ * The write log is the run's own honest record (`storeWrites[].ok`), so a run that
+ * claimed success but wrote nothing leaves the cache — and the pickers — alone.
+ */
+export const sfRunLandedStoreWrites = (storeWrites: unknown): boolean =>
+  Array.isArray(storeWrites) &&
+  storeWrites.some((entry) => Boolean(entry && typeof entry === 'object' && (entry as { ok?: unknown }).ok === true));
 
 const sfFirstString = (record: Record<string, unknown>, keys: string[]): string => {
   for (const key of keys) {
@@ -210,7 +247,10 @@ export const sfReferenceItemsFrom = (payload: unknown, valueField = 'id'): SfRef
 export const sfFetchReferenceItems = async (sourceId: string, valueField = 'id', filter?: string): Promise<SfReferenceItem[] | null> => {
   const cacheKey = sourceId + '::' + valueField + '::' + (filter || '');
   const cached = sfReferenceCache.get(cacheKey);
-  if (cached) return cached;
+  if (sfCacheEntryFresh(cached)) return cached.items;
+  // A stale-but-present empty entry still blocks re-fetching until replaced: drop it
+  // here so a save that just changed the server's answer is seen on the next fetch.
+  if (cached) sfReferenceCache.delete(cacheKey);
   const inFlight = sfReferencePending.get(cacheKey);
   if (inFlight) return inFlight;
 
@@ -222,7 +262,7 @@ export const sfFetchReferenceItems = async (sourceId: string, valueField = 'id',
       const response = await fetch(url, withAuthHeaders());
       if (!response.ok) return null;
       const items = sfReferenceItemsFrom(await response.json(), valueField);
-      sfReferenceCache.set(cacheKey, items);
+      sfReferenceCache.set(cacheKey, { items, cachedAt: Date.now() });
       return items;
     } catch {
       // A picker that cannot load its options still renders: it falls back to manual entry
@@ -375,7 +415,13 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
       });
     };
     attemptFetch(1);
-    return () => { active = false; if (timer) clearTimeout(timer); };
+    // A save that just landed elsewhere in the app clears the cache and fires the
+    // invalidation listeners — re-fetch now, against the empty cache, so the picker
+    // shows the new record without waiting for a remount or a page reload.
+    const unsubscribe = sfSubscribeReferenceInvalidation(() => {
+      if (active) attemptFetch(1);
+    });
+    return () => { active = false; if (timer) clearTimeout(timer); unsubscribe(); };
   }, [sourceId, valueField, referenceFilter]);
 
   const selected = new Set<string>(multiple

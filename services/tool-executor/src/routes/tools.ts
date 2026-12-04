@@ -465,6 +465,31 @@ const referenceDataLimiter = rateLimit({
   legacyHeaders: false,
 })
 
+/**
+ * The reverse identity gap: the caller HAS an owner, their scope holds nothing
+ * for this source, yet deployment-scoped data exists — the signature of a save
+ * that landed ownerless (an identity-less run) or under a different identity.
+ * The deployment data is never returned (isolation, OD-25 D2); the warning makes
+ * the mismatch diagnosable instead of reading as "no data yet".
+ */
+const warnOnOwnerScopedEmptyWhileDeploymentDataExists = async (
+  sourceId: string,
+  owner: string,
+  deploymentScopeHasData: () => Promise<boolean>,
+): Promise<void> => {
+  try {
+    if (await deploymentScopeHasData()) {
+      logger.warn(
+        { sourceId, owner },
+        'Reference picker read empty for its owner while deployment-scoped data exists for this source — a save landed outside the reader\'s scope (owner mismatch); returning empty rather than cross-scope data',
+      )
+    }
+  } catch (err) {
+    // A diagnostic that cannot run must not break the picker response.
+    logger.debug({ err, sourceId }, 'Deployment-scope probe failed')
+  }
+}
+
 router.get(
   '/tools/reference-data/:sourceId',
   referenceDataLimiter,
@@ -481,6 +506,16 @@ router.get(
     // entirely — they hold cross-user data and returning any of it would
     // break isolation.
     const owner = requestUserId(req)
+    // An identity-less picker read is the shape that produces "save succeeded, picker
+    // empty": the save lands under the run's user while this read silently serves the
+    // deployment scope, which user-scoped stores never enter. The data returned is still
+    // correct per the isolation rules — but the gap is named, not silent.
+    if (!owner) {
+      logger.warn(
+        { sourceId },
+        'Reference picker read without an owner identity — serving deployment-scoped data only; user-scoped saves will not appear here (is the caller going through the gateway, which stamps x-stage7-user-id from the verified token?)',
+      )
+    }
     const careerHome = userScopedRoot(
       process.env.ASSISTANT_HOME || resolvePersistenceRoot(),
       owner,
@@ -554,6 +589,10 @@ router.get(
         type: (t as any).type || (t as any).kind,
         tags: (t as any).tags || [],
       }))
+      if (owner && listings.length === 0) {
+        await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () =>
+          Boolean(await loadSkillStoreRecord(SKILL_STORE_COLLECTION, 'templates', undefined)))
+      }
       res.json({ success: true, data: { listings, source: sourceId, workspaceId } })
       return
     }
@@ -624,6 +663,10 @@ router.get(
           if (profiles.length > 0) break
         }
       }
+      if (owner && profiles.length === 0) {
+        await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () =>
+          (await listSkillStoreKeys(SKILL_STORE_COLLECTION, undefined, 'profiles/')).length > 0)
+      }
       res.json({ success: true, data: { listings: profiles, source: sourceId, workspaceId } })
       return
     }
@@ -678,6 +721,11 @@ router.get(
         }
       }
 
+      if (owner && characters.length === 0 && filterScriptId) {
+        const rosterKey = `characters/${filterScriptId}`
+        await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () =>
+          Boolean(await loadSkillStoreRecord(SKILL_STORE_COLLECTION, rosterKey, undefined)))
+      }
       res.json({ success: true, data: { listings: characters, source: sourceId, workspaceId } })
       return
     }
@@ -738,6 +786,15 @@ router.get(
           }
         }
       }
+    }
+
+    if (owner && listings.length === 0) {
+      await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () => {
+        for (const storeKey of ['listings/default', safeSourceId]) {
+          if (await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, undefined)) return true
+        }
+        return false
+      })
     }
 
     res.json({
