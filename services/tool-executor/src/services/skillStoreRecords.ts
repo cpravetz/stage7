@@ -197,10 +197,24 @@ export async function listSkillStoreKeys(collection: string, owner?: string, pre
     .sort();
 }
 
-/** The caller-scoped local mirror write every store write shares. */
-export function writeSkillStoreMirrorFile(target: string, record: Record<string, unknown>): void {
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, JSON.stringify(record, null, 2), 'utf8');
+/**
+ * The caller-scoped local mirror write every store write shares.
+ *
+ * The address is re-verified HERE, at the file-write sink: only a resolved
+ * path that stays inside `root` is written. `resolveSkillStoreLocalPath`
+ * checks the same containment for its callers, but a guard only protects a
+ * sink when it sits between the untrusted expression and the write itself —
+ * and this is the containment shape the CodeQL path-injection barrier model
+ * recognizes (`path.resolve(target).startsWith(scopeRoot)`), which a
+ * `path.join(root, collection, …)` argument insulates from.
+ */
+export function writeSkillStoreMirrorFile(root: string, target: string, record: Record<string, unknown>): boolean {
+  const resolved = path.resolve(target);
+  const scopeRoot = path.resolve(root);
+  if (!resolved.startsWith(scopeRoot + path.sep)) return false;
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  fs.writeFileSync(resolved, JSON.stringify(record, null, 2), 'utf8');
+  return true;
 }
 
 /** The record id an array element carries, by the fields the store merges on. */
@@ -344,10 +358,14 @@ export async function writeSkillStoreRecord(opts: {
   // Always mirror locally, even when the remote write succeeded: a later read
   // that loses the artifacts service should still find the value.
   let mirrorError: string | undefined;
-  const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
+  const storeRoot = skillStoreMirrorRoot(owner);
+  const target = resolveSkillStoreLocalPath(storeRoot, collection, key);
   if (target) {
     try {
-      writeSkillStoreMirrorFile(target, record);
+      if (!writeSkillStoreMirrorFile(storeRoot, target, record)) {
+        mirrorError = 'Mirror address resolved outside the store root';
+        logger.error({ collection, key }, 'Local skill-store write refused');
+      }
     } catch (err) {
       mirrorError = err instanceof Error ? err.message : String(err);
       logger.error({ err: mirrorError, collection, key }, 'Local skill-store write failed');

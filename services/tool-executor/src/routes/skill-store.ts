@@ -151,7 +151,9 @@ async function saveRecord(collection: string, key: string, record: Record<string
   const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
   if (target) {
     try {
-      writeSkillStoreMirrorFile(target, record);
+      if (!writeSkillStoreMirrorFile(skillStoreMirrorRoot(owner), target, record)) {
+        logger.error({ collection, key }, 'Local skill-store item delete write refused: address resolved outside the store root');
+      }
     } catch (err) {
       logger.error({ err: err instanceof Error ? err.message : String(err), collection, key }, 'Local skill-store item delete write failed');
     }

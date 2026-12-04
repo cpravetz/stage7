@@ -25,7 +25,7 @@ import {
   type EventStageRecord,
   type EventStageRun,
 } from '../src/services/EventRunStaging';
-import { loadSkillStoreRecord } from '../src/services/skillStoreRecords';
+import { loadSkillStoreRecord, writeSkillStoreMirrorFile } from '../src/services/skillStoreRecords';
 import { Tool } from '../src/types';
 
 const ORIGINAL_SKILL_STORE_DIR = process.env.SKILL_STORE_DIR;
@@ -268,5 +268,43 @@ describe('classifyRunOutcome', () => {
     expect(classifyRunOutcome({ success: false, error: 'Nested execution requires confirmation for x' }).outcome).toBe(
       'aborted',
     );
+  });
+});
+
+describe('mirror write sink guard', () => {
+  let root: string;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-mirror-guard-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('writes and creates parent directories for an address inside the root', () => {
+    const target = path.join(root, 'assistant', 'nested', 'key.json');
+    expect(writeSkillStoreMirrorFile(root, target, { key: 'key' })).toBe(true);
+    expect(JSON.parse(fs.readFileSync(target, 'utf8'))).toEqual({ key: 'key' });
+  });
+
+  it('refuses an address that resolves outside the root', () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-mirror-escape-'));
+    try {
+      const target = path.join(outside, 'escape.json');
+      expect(writeSkillStoreMirrorFile(root, target, { key: 'escape' })).toBe(false);
+      expect(fs.existsSync(target)).toBe(false);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a traversal-shaped address even when spelled inside the root', () => {
+    const target = path.join(root, '..', path.basename(root), 'assistant', 'k.json');
+    // path.resolve collapses the '..' — this one stays inside and must write.
+    expect(writeSkillStoreMirrorFile(root, target, {})).toBe(true);
+    const escapeTarget = path.join(root, '..', 'mirror-escape-target.json');
+    expect(writeSkillStoreMirrorFile(root, escapeTarget, {})).toBe(false);
+    expect(fs.existsSync(path.resolve(escapeTarget))).toBe(false);
   });
 });
