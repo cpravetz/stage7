@@ -16,6 +16,9 @@ const SCENE_BEAT_DIALOGUE_INPUT = {
       order: 3,
       hint: 'Pick from the cast saved for this script, or type names for a new one',
       'x-referenceValueField': 'name',
+      // OD-25 D6: the picker narrows options to the cast of the script this form
+      // is for — the sibling field whose value filters the reference source.
+      'x-referenceFilterField': 'scriptId',
     }),
     scriptId: SchemaProps.text({ title: 'Script ID', description: 'Identifier of the script this cast belongs to', order: 4, default: 'default', hint: 'Characters persist under the shared per-script store (characters/<scriptId>) that every scriptwriting skill for this script reads' }),
     setting: SchemaProps.text({ title: 'Setting', description: 'Primary location used in the scene headings', order: 5, hint: 'e.g. the loading dock, the archive basement' }),
@@ -88,6 +91,10 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
       : Math.max(3, Math.min(8, Math.round(targetDuration)));
 
     let cast = Array.isArray(input.characters) ? input.characters.filter(Boolean).map(function (c: any) { return String(c).trim().toUpperCase(); }) : [];
+    // Provenance (OD-25 D6): whether the cast came from the user. The genre
+    // fallback below exists to steer generation, never to seed a roster — a
+    // model-less save persists only names the user actually typed.
+    const castFromInput = cast.length > 0;
     if (!cast.length) {
       cast = genre === 'comedy' ? ['PROTAGONIST', 'SIDEKICK'] : ['PROTAGONIST', 'ANTAGONIST', 'ALLY'];
     }
@@ -106,6 +113,40 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
 
     const NOT_CONNECTED_BODY = [{ id: 'error', title: 'Not Connected', kind: 'text', body: 'Scene and beat generation requires a configured assistant model. Contact your administrator to set brainEndpoint in this Skill\'s configuration and verify model availability.' }];
     const NOT_CONNECTED_ERROR = 'Scene and beat guidance are unavailable; set brainEndpoint in this Skill configuration and ensure the assistant model is reachable';
+
+    // Decision 5 (OD-25): the save path is detached from generation. The user's
+    // own submission — the scene request and the cast they named — is persisted
+    // whether or not a model was available, so a fresh deployment can seed a
+    // cast before any brain is configured. `castNames` is what enters the
+    // roster: the full cast for a generated save, only user-typed names for a
+    // model-less one.
+    function persistSubmission(record: Record<string, unknown>, castNames: string[]): string | null {
+      const store = ctx.store.load('scene-beat-dialogue', []);
+      store.push(record);
+      ctx.store.save('scene-beat-dialogue', store);
+      record.storePath = ctx.store.getFilePath('scene-beat-dialogue');
+
+      let rosterPath: string | null = null;
+      if (castNames.length) {
+        // The shared per-script cast store (OD-24 D2): records keyed by
+        // normalized name so a re-run updates a character instead of
+        // duplicating it.
+        const existingCast: Array<Record<string, unknown>> = ctx.store.load('characters/' + scriptId, []);
+        const byName: Record<string, Record<string, unknown>> = {};
+        for (const entry of existingCast) {
+          if (entry && entry.name) byName[String(entry.name)] = entry;
+        }
+        for (const name of castNames) {
+          const key = String(name).trim().toUpperCase();
+          if (!key) continue;
+          byName[key] = byName[key] || { id: 'char_' + key.toLowerCase().replace(/[^a-z0-9]+/g, '-') };
+          byName[key].name = key;
+        }
+        ctx.store.save('characters/' + scriptId, Object.keys(byName).sort().map(function (k) { return byName[k]; }));
+        rosterPath = ctx.store.getFilePath('characters/' + scriptId);
+      }
+      return rosterPath;
+    }
 
     function unwrapDelegated(res: any) {
       if (!res || typeof res !== 'object') return null;
@@ -250,7 +291,35 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
       }
 
       if (!scenes || !scenes.length) {
-        return { success: false, status: 'not-connected', data: null, error: NOT_CONNECTED_ERROR, present: NOT_CONNECTED_BODY };
+        // Model-less save (OD-25 D6, spec Decision 5): the run succeeded in what
+        // the user asked it to persist — their own input — while generation
+        // was unavailable. The run reports success when it saved, and the
+        // card states plainly what was saved and what to configure to get
+        // generation. No new tool is added (spec Decision 4).
+        let data: Record<string, unknown> | null = null;
+        if (save) {
+          const saved: Record<string, unknown> = {
+            id: 'sbd_' + Date.now(),
+            topic: topic,
+            logline: logline,
+            format: format,
+            genre: genre,
+            audience: audience,
+            targetDuration: targetDuration,
+            setting: place,
+            scriptId: scriptId,
+            cast: cast,
+            scenes: [],
+            savedWithoutGeneration: true,
+            generatedAt: new Date().toISOString(),
+          };
+          saved.castRosterPath = persistSubmission(saved, castFromInput ? cast : []);
+          data = saved;
+        }
+        const present = save
+          ? [{ id: 'saved', title: 'Saved — generation not connected', kind: 'text', body: 'Your scene request and cast for script "' + scriptId + '" were saved. Scene and beat generation needs a configured assistant model: set brainEndpoint in this Skill\'s configuration and verify model availability, then run again to generate the outline.' }]
+          : NOT_CONNECTED_BODY;
+        return { success: save, status: 'not-connected', data: data, error: NOT_CONNECTED_ERROR, present: present };
       }
 
       if (brainBacked.length) {
@@ -366,27 +435,7 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
       };
 
       if (save) {
-        const store = ctx.store.load('scene-beat-dialogue', []);
-        store.push(result);
-        ctx.store.save('scene-beat-dialogue', store);
-        result.storePath = ctx.store.getFilePath('scene-beat-dialogue');
-
-        // Persist the cast to the shared per-script store (OD-24 D2): records
-        // keyed by normalized name so a re-run updates a character instead of
-        // duplicating it. Every scriptwriting skill for this script reads the
-        // same key, so the roster is written once and read everywhere.
-        const existingCast: Array<Record<string, unknown>> = ctx.store.load('characters/' + scriptId, []);
-        const byName: Record<string, Record<string, unknown>> = {};
-        for (const entry of existingCast) {
-          if (entry && entry.name) byName[String(entry.name)] = entry;
-        }
-        for (const name of cast) {
-          const key = String(name).trim().toUpperCase();
-          if (!key) continue;
-          byName[key] = byName[key] || { id: 'char_' + key.toLowerCase().replace(/[^a-z0-9]+/g, '-') };
-          byName[key].name = key;
-        }
-        ctx.store.save('characters/' + scriptId, Object.keys(byName).sort().map(function (k) { return byName[k]; }));
+        result.castRosterPath = persistSubmission(result, cast);
       }
 
       const present = [];

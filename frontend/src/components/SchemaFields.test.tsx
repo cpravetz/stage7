@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 
 import {
   sfClearReferenceCache,
+  sfGetReferenceFilterField,
   sfGetReferenceLabel,
   sfGetReferenceSource,
   sfGetReferenceSourceLabel,
@@ -243,6 +244,97 @@ const LISTINGS_PAYLOAD = {
     ],
   },
 };
+
+describe('sfGetReferenceFilterField', () => {
+  it('is unset when the picker declares no sibling filter field', () => {
+    expect(sfGetReferenceFilterField({})).toBeUndefined();
+    expect(sfGetReferenceFilterField(undefined)).toBeUndefined();
+    expect(sfGetReferenceFilterField({ 'x-referenceFilter': 'type=resume' })).toBeUndefined();
+  });
+
+  it('names the sibling field whose value narrows the source (OD-25 D6)', () => {
+    expect(sfGetReferenceFilterField({ 'x-referenceFilterField': 'scriptId' })).toBe('scriptId');
+  });
+});
+
+describe('per-script reference filtering (x-referenceFilterField, OD-25 D6)', () => {
+  beforeEach(() => {
+    sfClearReferenceCache();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  const charactersSchema = (): SchemaRecord => ({
+    type: 'object',
+    properties: {
+      scriptId: { type: 'string' },
+      characters: {
+        type: 'array',
+        format: 'reference',
+        'x-referenceSource': 'scriptwriting-characters',
+        'x-referenceValueField': 'name',
+        'x-referenceFilterField': 'scriptId',
+      },
+    },
+  });
+
+  it('fetches options with the sibling field’s live value as the filter', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, data: { listings: [{ value: 'VERA', label: 'VERA' }] } }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { rerender } = render(
+      <SchemaFields schema={charactersSchema()} values={{ scriptId: 'pilot' }} onChange={vi.fn()} />,
+    );
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain('/api/tool-executor/tools/reference-data/scriptwriting-characters');
+    expect(url).toContain(`filter=${encodeURIComponent('scriptId=pilot')}`);
+
+    // Changing the sibling re-fetches: the picker follows the form, so a cast
+    // picker moves with the script the form is for.
+    rerender(
+      <SchemaFields schema={charactersSchema()} values={{ scriptId: 'quiet-house' }} onChange={vi.fn()} />,
+    );
+    await waitFor(() => {
+      expect(String(fetchMock.mock.calls[fetchMock.mock.calls.length - 1][0])).toContain(
+        `filter=${encodeURIComponent('scriptId=quiet-house')}`,
+      );
+    });
+  });
+
+  it('ignores the static x-referenceFilter while a sibling filter field is declared', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { listings: [] } }) }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const schema: SchemaRecord = {
+      type: 'object',
+      properties: {
+        scriptId: { type: 'string' },
+        characters: {
+          type: 'array',
+          format: 'reference',
+          'x-referenceSource': 'scriptwriting-characters',
+          'x-referenceFilter': 'scriptId=stale',
+          'x-referenceFilterField': 'scriptId',
+        },
+      },
+    };
+    render(<SchemaFields schema={schema} values={{ scriptId: 'pilot' }} onChange={vi.fn()} />);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    expect(String(fetchMock.mock.calls[0][0])).toContain(`filter=${encodeURIComponent('scriptId=pilot')}`);
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain('stale');
+  });
+});
 
 describe('sfReferenceItemsFrom', () => {
   it('turns stored postings into options carrying a value, a label and the posting link', () => {
