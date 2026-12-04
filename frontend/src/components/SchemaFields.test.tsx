@@ -460,7 +460,7 @@ describe('SchemaFields reference picker loads the set another skill produced', (
     };
     const { container } = render(<SchemaFields schema={scalarSchema} values={{}} onChange={onChange} />);
     await waitFor(() => {
-      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain('No saved');
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain('Nothing in Hotel Reservations Guest Profile yet');
     });
     expect(screen.queryByText('No saved records yet.')).toBeInTheDocument();
     // No free-text fallback: the identifier has to come from the source system,
@@ -753,7 +753,7 @@ describe('reference picker empty and failure states', () => {
     sfReferenceRetryConfig.pollMs = retryDefaults.pollMs;
   });
 
-  it('says there are no saved records yet when the source has none — never "not connected"', async () => {
+  it('says the source is empty when it has no records — never "not connected"', async () => {
     // The real reference-data endpoint answers 200 with an empty set when the
     // store has no records (services/tool-executor/src/routes/tools.ts).
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { listings: [] } }) })));
@@ -761,7 +761,7 @@ describe('reference picker empty and failure states', () => {
 
     await waitFor(() => {
       expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toBe(
-        'No saved Some Source yet — save one and it will appear here.',
+        'Nothing in Some Source yet — save one and it will appear here.',
       );
     });
     expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain('Not connected');
@@ -854,5 +854,31 @@ describe('reference picker empty and failure states', () => {
     });
     expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain('retrying');
     expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain('Loading');
+  });
+
+  it('composes the empty message with possessive manifest labels without doubling them', async () => {
+    // Manifests declare labels like "your saved resumes and templates". The empty
+    // hint must embed the label as-is, never prefix another possessive
+    // ("No saved your saved resumes and templates").
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { listings: [] } }) })));
+    const possessiveSchema: SchemaRecord = {
+      type: 'object',
+      properties: {
+        myField: {
+          type: 'string',
+          format: 'reference',
+          'x-referenceSource': 'someSource',
+          'x-referenceLabel': 'your saved resumes and templates',
+        },
+      },
+    };
+    const { container } = render(<SchemaFields schema={possessiveSchema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toBe(
+        'Nothing in your saved resumes and templates yet — save one and it will appear here.',
+      );
+    });
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain('No saved your saved');
   });
 });
