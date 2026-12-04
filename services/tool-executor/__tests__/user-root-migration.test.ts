@@ -167,3 +167,129 @@ describe('one-time migration of ownerless store files', () => {
     expect(roots).toContain('/tmp/career');
   });
 });
+
+describe('nested store families migrate with their key shape intact (OD-25 review F1)', () => {
+  it('claims every pre-upgrade nested family end to end for the sole admin', async () => {
+    const root = newRoot('mig-nested-claim');
+    // The exact pre-scoping layout `writeLocal` produced for the canonical
+    // path-shaped keys, plus the flat families the old scan already covered.
+    const fixtures: Array<[string, string]> = [
+      ['listings/default.json', '{"listings":[{"id":"job-1"}]}'],
+      ['profiles/prof-1.json', '{"name":"Pre-upgrade user"}'],
+      ['characters/script-9.json', '[{"name":"HERO"},{"name":"VILLAIN"}]'],
+      ['applications/tracking.json', '{"applications":[{"company":"OmegaCorp"}]}'],
+      ['templates.json', '[{"name":"legacy resume"}]'],
+    ];
+    for (const [rel, content] of fixtures) {
+      fs.mkdirSync(path.join(root, path.dirname(rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), content, 'utf8');
+    }
+
+    const report = await runUserRootMigration({ roots: [root], adminUserId: 'user-admin' });
+
+    expect(report.claimedFor).toBe('user-admin');
+    expect(report.claimed.map((c) => c.key).sort()).toEqual([
+      'applications/tracking',
+      'characters/script-9',
+      'listings/default',
+      'profiles/prof-1',
+      'templates',
+    ]);
+    // Nothing was quarantined or dropped: every family is claimed.
+    expect(report.quarantined).toHaveLength(0);
+    expect(report.conflicts).toHaveLength(0);
+
+    // Visible to the claimed owner: each file sits at the path the user's
+    // own scoped root resolves to, content byte-identical.
+    const userRoot = resolveUserScopedRoot('ASSISTANT_HOME', 'user-admin', { ASSISTANT_HOME: root });
+    for (const [rel, content] of fixtures) {
+      expect(fs.readFileSync(path.join(userRoot, rel), 'utf8')).toBe(content);
+      expect(fs.existsSync(path.join(root, rel))).toBe(false);
+    }
+  });
+
+  it('quarantines nested families under users/_legacy when there is no sole admin, invisible to users', async () => {
+    const root = newRoot('mig-nested-quarantine');
+    fs.mkdirSync(path.join(root, 'characters'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'characters', 'script-9.json'), '[{"name":"HERO"}]', 'utf8');
+    fs.mkdirSync(path.join(root, 'applications'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'applications', 'tracking.json'), '{"applications":[]}', 'utf8');
+
+    const report = await runUserRootMigration({ roots: [root], adminUserId: null });
+
+    expect(report.quarantined.map((q) => q.key).sort()).toEqual(['applications/tracking', 'characters/script-9']);
+    expect(fs.readFileSync(path.join(root, USER_ROOT_SEGMENT, LEGACY_USER_ID, 'characters', 'script-9.json'), 'utf8'))
+      .toBe('[{"name":"HERO"}]');
+    expect(fs.existsSync(path.join(root, 'characters', 'script-9.json'))).toBe(false);
+
+    // Quarantined is not resurrected into a user's view: a signed-in user's
+    // root contains nothing of it (the fix CLAIMS or QUARANTINES — it never
+    // drops, but it also never hands legacy data to a user segment).
+    const someUserRoot = resolveUserScopedRoot('ASSISTANT_HOME', 'user-alice', { ASSISTANT_HOME: root });
+    expect(fs.existsSync(path.join(someUserRoot, 'characters', 'script-9.json'))).toBe(false);
+  });
+
+  it('aborts a conflicting nested file per file and migrates its siblings', async () => {
+    const root = newRoot('mig-nested-conflict');
+    fs.mkdirSync(path.join(root, USER_ROOT_SEGMENT, 'user-admin', 'characters'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'characters'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'characters', 'script-9.json'), '{"rev":1}', 'utf8');
+    fs.writeFileSync(path.join(root, USER_ROOT_SEGMENT, 'user-admin', 'characters', 'script-9.json'), '{"rev":2}', 'utf8');
+    fs.mkdirSync(path.join(root, 'listings'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'listings', 'default.json'), '{"listings":[]}', 'utf8');
+
+    const report = await runUserRootMigration({ roots: [root], adminUserId: 'user-admin' });
+
+    // Only the conflicting file aborts; the nested sibling still claims.
+    expect(report.conflicts.map((c) => c.key)).toEqual(['characters/script-9']);
+    expect(report.claimed.map((c) => c.key)).toEqual(['listings/default']);
+    expect(fs.readFileSync(path.join(root, 'characters', 'script-9.json'), 'utf8')).toBe('{"rev":1}');
+    expect(fs.readFileSync(path.join(root, USER_ROOT_SEGMENT, 'user-admin', 'characters', 'script-9.json'), 'utf8')).toBe('{"rev":2}');
+  });
+
+  it('aborts a conflicting nested quarantine per file (multi-admin case)', async () => {
+    const root = newRoot('mig-nested-legacy-conflict');
+    fs.mkdirSync(path.join(root, USER_ROOT_SEGMENT, LEGACY_USER_ID, 'characters'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'characters'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'characters', 'script-9.json'), '{"rev":1}', 'utf8');
+    fs.writeFileSync(path.join(root, USER_ROOT_SEGMENT, LEGACY_USER_ID, 'characters', 'script-9.json'), '{"rev":9}', 'utf8');
+
+    const report = await runUserRootMigration({ roots: [root], adminUserId: null });
+
+    expect(report.conflicts.map((c) => c.key)).toEqual(['characters/script-9']);
+    expect(report.quarantined).toHaveLength(0);
+    // The ownerless source stays for manual resolution.
+    expect(fs.readFileSync(path.join(root, 'characters', 'script-9.json'), 'utf8')).toBe('{"rev":1}');
+  });
+
+  it('is idempotent for nested layouts: a second run finds nothing left to move', async () => {
+    const root = newRoot('mig-nested-idempotent');
+    fs.mkdirSync(path.join(root, 'characters'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'characters', 'script-9.json'), '[{"name":"HERO"}]', 'utf8');
+    fs.mkdirSync(path.join(root, 'listings'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'listings', 'default.json'), '{"listings":[]}', 'utf8');
+
+    const first = await runUserRootMigration({ roots: [root], adminUserId: 'user-admin' });
+    expect(first.claimed).toHaveLength(2);
+
+    const second = await runUserRootMigration({ roots: [root], adminUserId: 'user-admin' });
+    expect(second.claimed).toHaveLength(0);
+    expect(second.quarantined).toHaveLength(0);
+    expect(second.conflicts).toHaveLength(0);
+    expect(fs.existsSync(path.join(root, USER_ROOT_SEGMENT, 'user-admin', 'characters', 'script-9.json'))).toBe(true);
+  });
+
+  it('never recurses into users/ segments: scoped nested files are not claim sources', async () => {
+    const root = newRoot('mig-nested-scope');
+    fs.mkdirSync(path.join(root, USER_ROOT_SEGMENT, 'user-alice', 'characters'), { recursive: true });
+    fs.writeFileSync(path.join(root, USER_ROOT_SEGMENT, 'user-alice', 'characters', 'script-1.json'), '{"alice":true}', 'utf8');
+
+    const report = await runUserRootMigration({ roots: [root], adminUserId: 'user-admin' });
+
+    expect(report.claimed).toHaveLength(0);
+    expect(report.quarantined).toHaveLength(0);
+    expect(report.conflicts).toHaveLength(0);
+    expect(fs.readFileSync(path.join(root, USER_ROOT_SEGMENT, 'user-alice', 'characters', 'script-1.json'), 'utf8'))
+      .toBe('{"alice":true}');
+  });
+});

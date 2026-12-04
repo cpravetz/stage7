@@ -235,6 +235,13 @@ router.post(
 
     try {
       const executionId = getRequestedExecutionId(req, body);
+      // The run's user comes from the gateway-verified header, never from the
+      // body — same rule as the per-tool route above (OD-25 D1, review F2):
+      // chat-driven dispatches land here, and without this they executed
+      // ownerless even when the acting user was on the wire.
+      const bodyContext = { ...((req.body?.context ?? {}) as Record<string, unknown>) };
+      delete bodyContext.userId;
+      const verifiedUserId = requestUserId(req);
       const execution = await executor.executeOrRequestCredentials(
         fullTool,
         input,
@@ -242,7 +249,10 @@ router.post(
         {
           workspaceId: req.body.workspaceId,
           assistantId: req.body.assistantId || req.header('x-assistant-id'),
-          context: req.body.context,
+          context: {
+            ...bodyContext,
+            ...(verifiedUserId ? { userId: verifiedUserId } : {}),
+          },
           executionId,
           idempotencyKey: executionId,
           requestId: executionId,

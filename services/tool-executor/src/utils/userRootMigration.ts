@@ -18,6 +18,14 @@
  * Idempotent by construction: a migrated file no longer sits in a scanned
  * location, so re-running finds nothing to do. A per-file conflict (target
  * exists with different content) aborts that file's claim, never the boot.
+ *
+ * The scan is recursive (OD-25 review F1): the pre-scoping layout already kept
+ * path-shaped stores in nested directories — `listings/default.json`,
+ * `profiles/<profileId>.json`, `characters/<scriptId>.json`,
+ * `applications/tracking.json` — because `writeLocal` has mkdir'd subdirectories
+ * since the OD-24 key fix. A top-level-only scan let those files silently
+ * disappear from every user's view; each is migrated with its store key
+ * (`<relative path minus .json>`) preserved exactly.
  */
 
 import fs from 'fs';
@@ -81,13 +89,46 @@ function sameFileContent(a: string, b: string): boolean {
 }
 
 /**
- * Claim ownerless `*.json` store files under each root for their owner.
+ * Claim ownerless `*.json` store files under each root for their owner,
+ * walking nested store directories so path-shaped keys
+ * (`listings/default`, `characters/<scriptId>`, …) migrate too.
  *
- * Only files directly under a root migrate — `users/` segments are already
- * scoped and are never touched. With `adminUserId` (resolved by
- * {@link soleAdminUserId} or overridden by tests) the files claim for that
- * admin; without one they quarantine under `users/_legacy`.
+ * Files under a root's `users/` segment are already scoped and are never
+ * touched. With `adminUserId` (resolved by {@link soleAdminUserId} or
+ * overridden by tests) the files claim for that admin; without one they
+ * quarantine under `users/_legacy`.
  */
+
+/**
+ * Depth-first enumeration of ownerless `*.json` store files under a root.
+ *
+ * Recursion is what makes the path-shaped store families migratable (review
+ * F1): `characters/<scriptId>.json` and friends live a level down, because
+ * `writeLocal` has mkdir'd subdirectories since the OD-24 key fix. The
+ * `users/` segment is pruned, not recursed — its contents are already scoped
+ * (claim targets from earlier runs), never claim sources.
+ */
+function collectOwnerlessJsonFiles(root: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err), dir }, 'Store directory unreadable; skipped in user-root migration');
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === USER_ROOT_SEGMENT) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith('.json')) found.push(full);
+    }
+  };
+  if (fs.existsSync(root)) walk(root);
+  return found;
+}
+
 export async function runUserRootMigration(options?: {
   roots?: string[];
   adminUserId?: string | null;
@@ -102,23 +143,12 @@ export async function runUserRootMigration(options?: {
   const report: UserRootMigrationReport = { claimedFor: admins, claimed: [], quarantined: [], conflicts: [] };
 
   for (const root of roots) {
-    let entries: string[];
-    try {
-      entries = fs.existsSync(root) ? fs.readdirSync(root) : [];
-    } catch (err) {
-      logger.warn({ err: err instanceof Error ? err.message : String(err), root }, 'Store root unreadable; skipped in user-root migration');
-      continue;
-    }
-
-    for (const entry of entries.filter((f) => f.endsWith('.json'))) {
-      const source = path.join(root, entry);
-      try {
-        if (!fs.statSync(source).isFile()) continue;
-      } catch {
-        continue;
-      }
-      const key = entry.slice(0, -'.json'.length);
-      const target = path.join(root, USER_ROOT_SEGMENT, owner, entry);
+    for (const source of collectOwnerlessJsonFiles(root)) {
+      // The store key is the root-relative path minus `.json`, with `/`
+      // separators — the exact shape `writeLocal` wrote and every reader
+      // (`readLocal`, the reference-data fallbacks) resolves by key.
+      const key = path.relative(root, source).slice(0, -'.json'.length).split(path.sep).join('/');
+      const target = path.join(root, USER_ROOT_SEGMENT, owner, `${key}.json`);
 
       if (fs.existsSync(target)) {
         if (sameFileContent(source, target)) {

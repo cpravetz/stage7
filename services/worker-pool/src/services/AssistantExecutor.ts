@@ -8,6 +8,7 @@ import {
   MCPToolCall,
   MCPToolResult,
   parseSpendLimitRefusalPayload,
+  STAGE7_USER_HEADER,
 } from '@stage7/shared';
 import type { SpendLimitRefusalPayload } from '@stage7/shared';
 import { KnowledgeService } from './KnowledgeService';
@@ -60,10 +61,11 @@ export class AssistantExecutor {
     definition: AssistantDefinition,
     prompt: string,
     context?: Record<string, unknown>,
+    userId?: string,
   ): Promise<AssistantExecutionResult> {
     const start = Date.now();
     logger.info(
-      { assistantId: definition.id, promptLength: prompt.length },
+      { assistantId: definition.id, promptLength: prompt.length, ...(userId ? { userId } : {}) },
       'Assistant execution started',
     );
 
@@ -186,7 +188,7 @@ export class AssistantExecutor {
           { assistantId: definition.id, toolName: toolCall.name, args: this.sanitizeContext(toolCall.arguments) },
           'Assistant requested tool execution',
         );
-        const toolResult = await this.executeToolCall(toolCall, definition.id);
+        const toolResult = await this.executeToolCall(toolCall, definition.id, undefined, userId);
         lastToolResultText = toolResult.content.map((c) => c.text || c.error || '').join('\n');
         const feedback = toolResult.isError
           ? `The tool "${toolCall.name}" returned an error:\n${lastToolResultText}\nCorrect your approach, retry with fixed arguments, or produce a final answer.`
@@ -305,12 +307,29 @@ export class AssistantExecutor {
     }
   }
 
-  async executeToolCall(tool: MCPToolCall, assistantId?: string, workspaceId?: string): Promise<MCPToolResult> {
-    logger.info({ toolName: tool.name, arguments: tool.arguments, workspaceId }, 'Tool execution requested');
+  async executeToolCall(
+    tool: MCPToolCall,
+    assistantId?: string,
+    workspaceId?: string,
+    userId?: string,
+  ): Promise<MCPToolResult> {
+    logger.info({ toolName: tool.name, arguments: tool.arguments, workspaceId, ...(userId ? { userId } : {}) }, 'Tool execution requested');
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (assistantId) headers['X-Assistant-Id'] = assistantId;
+      // The acting user rides the same gateway-stamped header the direct path
+      // uses (OD-25 D1, review F2): tool-executor scopes the run's storage to
+      // it and never trusts a body value. A chat-driven run with no verified
+      // binding fails closed to the ownerless scope — never invent an owner.
+      if (userId) {
+        headers[STAGE7_USER_HEADER] = userId;
+      } else {
+        logger.warn(
+          { toolName: tool.name, assistantId },
+          'Chat-driven skill run has no verified user binding; executing ownerless (users/_system)',
+        );
+      }
       // The Skill's settings are stored against the assistant's tool binding, but
       // until now nothing sent them, so the executor built the Skill with empty
       // configuration and every handler read its defaults.

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { AssistantExecutor } from '../services/AssistantExecutor';
-import { AssistantDefinition, asyncHandler, requireTenantContext, Stage7Error, StoredKnowledgeEntry, AssistantKnowledgeScope, AssistantKnowledgeOrigin, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { AssistantDefinition, asyncHandler, requireTenantContext, requestUserId, Stage7Error, StoredKnowledgeEntry, AssistantKnowledgeScope, AssistantKnowledgeOrigin, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import { assistantLoader as loader, assistantExecutor as executor, knowledgeService } from '../utils/sharedInstance';
 import { registerAssistantTools } from '../shared/mcp';
 
@@ -237,9 +237,10 @@ router.post('/assistants/:id/execute', asyncHandler(async (req, res) => {
   if (!prompt) {
     throw Stage7Error.badRequest('Missing prompt');
   }
-  const result = context
-    ? await executor.execute(definition, prompt, context)
-    : await executor.execute(definition, prompt);
+  // The acting user is the gateway-verified identity (OD-25 D1, review F2);
+  // the executor scopes chat-driven runs to it instead of the ownerless scope.
+  const userId = requestUserId(req);
+  const result = await executor.execute(definition, prompt, context, userId);
   if (!result.success && result.spendRefusal) {
     // The Brain refused the run at the user's spending cap; keeping the 429
     // contract body lets the frontend's existing handler surface the
@@ -255,7 +256,7 @@ router.post('/assistants/:id/tools/execute', asyncHandler(async (req, res) => {
   if (!name) {
     throw Stage7Error.badRequest('Missing tool name');
   }
-  const result = await executor.executeToolCall({ name, arguments: args }, req.params.id as string, workspaceId);
+  const result = await executor.executeToolCall({ name, arguments: args }, req.params.id as string, workspaceId, requestUserId(req));
   if (result.spendRefusal) {
     // The tool's LLM work was refused at the user's spending cap; keeping the
     // 429 contract body lets the frontend's existing handler surface the
