@@ -98,10 +98,10 @@ For manual builds, environment variables, and day-to-day rebuild commands, see t
 ### Using Ollama
 
 Set `OLLAMA_API_BASE` and, if required, `OLLAMA_API_KEY` in `.env`. See [Using Self-Hosted LLMs](#using-self-hosted-llms) for the full provider set and configuration details.
-
 ## License
 
-Stage7 is licensed under the **GNU General Public License v3.0**. See [LICENSE](./LICENSE).
+Stage7 is licensed under the **MIT License**. See [LICENSE](./LICENSE).
+
 The license is published both in the repository and in GitHub's repository metadata.
 
 ## Key Components

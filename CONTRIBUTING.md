@@ -190,5 +190,5 @@ Redact API keys, secrets, private URLs, and personal data before posting logs.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the GNU General Public License
-v3.0, as described in [LICENSE](./LICENSE).
+By contributing, you agree that your contributions are licensed under the MIT License,
+as described in [LICENSE](./LICENSE).
