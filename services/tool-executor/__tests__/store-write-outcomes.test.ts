@@ -84,6 +84,125 @@ afterAll(() => {
   }
 });
 
+/**
+ * Ownerless mirror authentication (the mirror-401 fix).
+ *
+ * An ownerless run — a scheduled tick or an event dispatch with no user — used
+ * to send no credential at all, and the skill-store API refuses anonymous
+ * requests, so every ownerless store write was marked ok:false with "remote
+ * mirror failed with status 401" even though the local file landed. The
+ * runtime now mints a service token (derived key, host parity with
+ * utils/serviceToken.ts) and presents it on ownerless mirror calls.
+ */
+async function until(read: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!read()) {
+    if (Date.now() > deadline) throw new Error('Timed out waiting for the mirror fetch to be observed');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+describe('ownerless mirror calls present a service bearer', () => {
+  const originalFetch = global.fetch;
+  const ORIGINAL_JWT = process.env.JWT_SECRET;
+  const ORIGINAL_AUTH_URL = process.env.AUTH_URL;
+  const ORIGINAL_EXECUTOR_URL = process.env.TOOL_EXECUTOR_URL;
+  const ORIGINAL_KEY = process.env.TOOL_EXECUTOR_SERVICE_API_KEY;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  afterAll(() => {
+    if (ORIGINAL_JWT === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = ORIGINAL_JWT;
+    if (ORIGINAL_AUTH_URL === undefined) delete process.env.AUTH_URL;
+    else process.env.AUTH_URL = ORIGINAL_AUTH_URL;
+    if (ORIGINAL_EXECUTOR_URL === undefined) delete process.env.TOOL_EXECUTOR_URL;
+    else process.env.TOOL_EXECUTOR_URL = ORIGINAL_EXECUTOR_URL;
+    if (ORIGINAL_KEY === undefined) delete process.env.TOOL_EXECUTOR_SERVICE_API_KEY;
+    else process.env.TOOL_EXECUTOR_SERVICE_API_KEY = ORIGINAL_KEY;
+  });
+
+  it('mints a derived service token and sends it when the run has no user', async () => {
+    newHome();
+    const sandboxDir = newSandbox();
+    process.env.TOOL_EXECUTOR_URL = 'http://executor.test';
+    process.env.AUTH_URL = 'http://auth.test';
+    process.env.JWT_SECRET = 'test-jwt-secret';
+    delete process.env.TOOL_EXECUTOR_SERVICE_API_KEY;
+
+    const mintCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const mirrorHeaders: Array<Record<string, unknown>> = [];
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createHmac } = require('crypto') as typeof import('crypto');
+    const expectedKey = createHmac('sha256', 'test-jwt-secret')
+      .update('stage7-service:tool-executor')
+      .digest('hex')
+      .slice(0, 32);
+    (global as any).fetch = jest.fn(async (url: string | URL, init?: { body?: string; headers?: Record<string, unknown> }) => {
+      const href = String(url);
+      if (href.startsWith('http://auth.test/')) {
+        mintCalls.push({ url: href, body: JSON.parse(init?.body || '{}') });
+        return { ok: true, status: 200, json: async () => ({ success: true, token: 'svc-token-123' }) };
+      }
+      mirrorHeaders.push((init?.headers || {}) as Record<string, unknown>);
+      return { ok: true, status: 201, json: async () => ({ success: true, persisted: true }) };
+    });
+
+    const ctx = runtime.createRuntimeContext({});
+    ctx.store.save('mirror/authless', [{ id: 't1' }]);
+    // The mirror is fire-and-forget and the mint adds an await before the
+    // mirror fetch, so wait for the fetch to be observed rather than for the
+    // sidecar entry — the entry flushes ok:true at save time and only mirror
+    // FAILURES fold into it later.
+    await untilSidecarHas(sandboxDir, (e) => e.key === 'mirror/authless');
+    await until(() => mirrorHeaders.length > 0);
+
+    // The mint uses the auth service's service-account flow with the derived
+    // key — no new configuration, and the auth service agrees by construction.
+    expect(mintCalls).toHaveLength(1);
+    expect(mintCalls[0].body).toMatchObject({ serviceId: 'tool-executor', apiKey: expectedKey });
+    expect(mirrorHeaders).toHaveLength(1);
+    expect(mirrorHeaders[0]['Authorization']).toBe('Bearer svc-token-123');
+    // Ownerless means ownerless: the user header is never invented.
+    expect(mirrorHeaders[0]['x-stage7-user-id']).toBeUndefined();
+    const entries = entriesFor(sandboxDir, 'mirror/authless');
+    expect(entries[0]).toMatchObject({ operation: 'created', ok: true });
+  });
+
+  it('a run with a user keeps its identity header and never mints', async () => {
+    newHome();
+    const sandboxDir = newSandbox();
+    process.env.TOOL_EXECUTOR_URL = 'http://executor.test';
+    process.env.AUTH_URL = 'http://auth.test';
+    process.env.JWT_SECRET = 'test-jwt-secret';
+
+    const mintCalls: unknown[] = [];
+    const mirrorHeaders: Array<Record<string, unknown>> = [];
+    (global as any).fetch = jest.fn(async (url: string | URL, init?: { headers?: Record<string, unknown> }) => {
+      if (String(url).startsWith('http://auth.test/')) {
+        mintCalls.push({ url: String(url) });
+        return { ok: true, status: 200, json: async () => ({ success: true, token: 'svc-token-123' }) };
+      }
+      mirrorHeaders.push((init?.headers || {}) as Record<string, unknown>);
+      return { ok: true, status: 201, json: async () => ({ success: true, persisted: true }) };
+    });
+
+    const ctx = runtime.createRuntimeContext({ userId: 'user-1' });
+    ctx.store.save('mirror/scoped', [{ id: 't1' }]);
+    await untilSidecarHas(sandboxDir, (e) => e.key === 'mirror/scoped');
+    await until(() => mirrorHeaders.length > 0);
+
+    // The header is the fact the API prefers; a mint would only add a second,
+    // weaker identity next to it.
+    expect(mintCalls).toHaveLength(0);
+    expect(mirrorHeaders).toHaveLength(1);
+    expect(mirrorHeaders[0]['x-stage7-user-id']).toBe('user-1');
+    expect(mirrorHeaders[0]['Authorization']).toBeUndefined();
+  });
+});
+
 describe('write outcomes recorded after the attempt (no artifacts service)', () => {
   beforeEach(() => {
     delete process.env.ARTIFACTS_URL;
