@@ -79,7 +79,9 @@ describe('Scene Copilot saves without a configured model (OD-25 D6)', () => {
     });
 
     expect(result.success).toBe(true);
-    expect(result.status).toBe('not-connected');
+    // The run SUCCEEDED at its persistence job; the status says generation is
+    // what is missing, so a stored submission never reads as a failed run.
+    expect(result.status).toBe('saved-not-connected');
     expect(result.data).toMatchObject({
       topic: 'The vault interview',
       scriptId: 'pilot',
@@ -135,7 +137,10 @@ describe('Scene Copilot saves without a configured model (OD-25 D6)', () => {
     const body = (result.present as Array<{ body: string }>).map((b) => b.body).join('\n');
     expect(body).toContain('were saved');
     expect(body).toContain('brainEndpoint');
-    expect(result.error).toMatch(/brainEndpoint/);
+    // The actionable configuration guidance rides in the result's notice, not
+    // in `error`: an error here would classify the persisted run as failed.
+    expect(result.notice).toMatch(/brainEndpoint/);
+    expect(result.error).toBeUndefined();
   });
 
   it('fails not-connected and persists nothing when saving is off', async () => {
@@ -149,5 +154,22 @@ describe('Scene Copilot saves without a configured model (OD-25 D6)', () => {
     expect(result.status).toBe('not-connected');
     expect(readStore('scene-beat-dialogue')).toBeUndefined();
     expect(readStore('characters/pilot')).toBeUndefined();
+  });
+
+  it('fails a generation attempt without a model clearly, naming what to configure', async () => {
+    // Saving is off, so the run's only job was generation — a model-less
+    // attempt is a genuine failure and must read as one, with the same
+    // actionable message the save path carries in its notice.
+    const result = await runCopilot({
+      topic: 'The vault interview',
+      scriptId: 'pilot',
+      save: false,
+      generate: true,
+    });
+
+    expect(result.success).toBe(false);
+    const failureText = JSON.stringify(result);
+    expect(failureText).toMatch(/brainEndpoint/);
+    expect(readStore('scene-beat-dialogue')).toBeUndefined();
   });
 });

@@ -17,6 +17,25 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
+// The runtime captures STAGE7_GLOBAL_STORE_DIR once at module load, and (since
+// OD-25 D5 fix 1) syncs every key — path-shaped ones included — into that
+// store's per-user segment. Scope it to a fresh directory for this file so a
+// previous run's mirrored rosters cannot reconcile into these fixtures.
+const ORIGINAL_GLOBAL_STORE_DIR = process.env.STAGE7_GLOBAL_STORE_DIR;
+const globalStoreRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-scriptwriting-global-'));
+process.env.STAGE7_GLOBAL_STORE_DIR = globalStoreRoot;
+
+beforeEach(() => {
+  // The shared root is per file (one runtime module, one captured dir), but
+  // each test must start from a clean slate: a previous test's mirrored
+  // roster under characters/ would reconcile into this test's save.
+  try {
+    fs.rmSync(path.join(globalStoreRoot, 'users'), { recursive: true, force: true });
+  } catch {
+    // best effort
+  }
+});
+
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const runtime = require('../src/adk/shared/stage7-runtime.js') as {
   createRuntimeContext: (opts?: Record<string, unknown>) => any;
@@ -39,6 +58,13 @@ afterAll(() => {
   else process.env.ASSISTANT_HOME = ORIGINAL_ASSISTANT_HOME;
   if (ORIGINAL_ARTIFACTS_URL === undefined) delete process.env.ARTIFACTS_URL;
   else process.env.ARTIFACTS_URL = ORIGINAL_ARTIFACTS_URL;
+  if (ORIGINAL_GLOBAL_STORE_DIR === undefined) delete process.env.STAGE7_GLOBAL_STORE_DIR;
+  else process.env.STAGE7_GLOBAL_STORE_DIR = ORIGINAL_GLOBAL_STORE_DIR;
+  try {
+    fs.rmSync(globalStoreRoot, { recursive: true, force: true });
+  } catch {
+    // best effort
+  }
 });
 
 function scriptwritingSource(file: string): string {

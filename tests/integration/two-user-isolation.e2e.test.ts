@@ -27,25 +27,10 @@ import http from 'http';
  * artifacts documents routes over live MongoDB. Brain is absent on purpose —
  * every skill exercised here has a model-free save path (OD-25 D6).
  *
- * Known product defects this suite documents rather than fixes (reported in
- * the PR body; fixing them is outside D5's scope):
- *
- *   - Runtime mirror path unmounted: the sandbox runtime mirrors store saves
- *     to `${ARTIFACTS_URL}/api/tool-executor/skill-store/…`, but the
- *     artifacts service mounts no such path (tool-executor owns the API at
- *     `/api/skill-store`). Every mirrored save lands as `ok:false` in the
- *     write log — D4 working as designed on a real failure. The profile test
- *     asserts that failure is RECORDED, never silent.
- *   - Flat-key global-store leak: the runtime syncs every save to the shared
- *     `STAGE7_GLOBAL_STORE_DIR`, and its cold-read fallback is not
- *     user-scoped. For path-shaped keys the sync fails (no nested mkdir) so
- *     no data crosses users, but for flat keys (`templates`) the sync
- *     succeeds and a second user's cold load merges the first user's
- *     records. Host-side reads (reference-data canonical layer, skill-store
- *     API) are correctly owner-filtered; the leak is in the runtime fallback
- *     only. The affected assertion is pinned with `test.failing`: green
- *     while the defect stands, and it FAILS the suite the moment the leak is
- *     fixed — the cue to flip it into a positive isolation assertion.
+ * The runtime mirror targets the executor's mounted `/api/skill-store` route
+ * (resolved from `TOOL_EXECUTOR_URL`, set below to the in-process listener),
+ * so every mirrored save lands owner-scoped in the canonical layer — asserted
+ * positive in the profile test.
  */
 
 interface StoreWrite {
@@ -66,7 +51,7 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
   let gatewayApp: Application;
   const servers: http.Server[] = [];
 
-  let previousEnv: { AUTH_URL?: string; ARTIFACTS_URL?: string };
+  let previousEnv: { AUTH_URL?: string; ARTIFACTS_URL?: string; TOOL_EXECUTOR_URL?: string };
   let dataRoot = ''; // ASSISTANT_HOME for the runs below
   let storeMirrorRoot = ''; // SKILL_STORE_DIR for the skill-store API
   let executionRecordDir = '';
@@ -95,6 +80,7 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     previousEnv = {
       AUTH_URL: process.env.AUTH_URL,
       ARTIFACTS_URL: process.env.ARTIFACTS_URL,
+      TOOL_EXECUTOR_URL: process.env.TOOL_EXECUTOR_URL,
     };
 
     // ---- auth service (real routes; users live in Mongo) ------------------
@@ -170,6 +156,10 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
 
     process.env.AUTH_URL = authUrl;
     process.env.ARTIFACTS_URL = artifactsUrl;
+    // The sandbox runtimes mirror every store save to the executor's mounted
+    // skill-store API; point them at the in-process listener so the mirror
+    // exercises the real route this deployment configures (OD-25 D5 fix 2).
+    process.env.TOOL_EXECUTOR_URL = toolExecutorUrl;
 
     gatewayProxy.registerProxy('auth', authUrl);
     gatewayProxy.registerProxy('artifacts', artifactsUrl);
@@ -200,6 +190,8 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     else process.env.AUTH_URL = previousEnv.AUTH_URL;
     if (previousEnv.ARTIFACTS_URL === undefined) delete process.env.ARTIFACTS_URL;
     else process.env.ARTIFACTS_URL = previousEnv.ARTIFACTS_URL;
+    if (previousEnv.TOOL_EXECUTOR_URL === undefined) delete process.env.TOOL_EXECUTOR_URL;
+    else process.env.TOOL_EXECUTOR_URL = previousEnv.TOOL_EXECUTOR_URL;
 
     for (const server of servers) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -334,13 +326,21 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     // either — its sync never creates nested directories.)
     expect(fs.existsSync(path.join(dataRoot, 'profiles'))).toBe(false);
 
-    // D4 honesty: the run recorded its writes, and the runtime's remote
-    // mirror failure (the unmounted artifacts path — known defect) is
-    // visible as ok:false with the status, not silent.
+    // D4 honesty, now in the positive: the run recorded its writes, and the
+    // runtime's remote mirror landed on the executor's mounted skill-store
+    // route (OD-25 D5 fix 2) — every entry ok, none silently dropped. A
+    // mirror failure here would mean the route or the identity chain broke.
     const aliceWrites = writesOf(aliceRun.body);
     expect(aliceWrites.length).toBeGreaterThan(0);
+    expect(aliceWrites.every((w) => w.ok === true)).toBe(true);
     expect(aliceWrites.some((w) => w.ok === false && /remote mirror failed/i.test(w.error ?? '')))
-      .toBe(true);
+      .toBe(false);
+
+    // The mirrored save really reached the canonical layer under Alice's
+    // owner: the profiles/default key exists for her and holds her data.
+    const aliceMirror = await skillStoreGetAs(alice, 'assistant', 'profiles/default');
+    expect(aliceMirror.status).toBe(200);
+    expect(JSON.stringify(aliceMirror.body.data)).toContain('Alice Prime');
   });
 
   test('jobs saved through the canonical skill-store API are owner-filtered for pickers and reads', async () => {
@@ -386,27 +386,23 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
   });
 
   test('model-free character roster saves land per user and pickers stay per-script per-user', async () => {
-    // The Scene Copilot persists a user-typed cast without a model (D6).
-    // KNOWN DEFECT (reported, not fixed): the model-less save returns both
-    // success:true and error:'not connected', and the executor classifies any
-    // run carrying an error as failed — so the HTTP run lands as 500 even
-    // though spec Decision 5 says a saved run reports success. The cast
-    // itself IS persisted before the return, so the isolation assertions
-    // below hold either way; the suite asserts persistence and ownership,
-    // and accepts the (defective) failure status without blessing it.
+    // The model-less save reports SUCCESS as a run (OD-25 D5 fix 3, spec
+    // Decision 5): the cast persisted, and the configuration guidance rides
+    // in the result's notice — not in an error that classifies the run as
+    // failed.
     const aliceRun = await executeSkillAs(alice, 'scriptwriting-scene-beat-dialogue-copilot', {
       scriptId: 'isolation-spec',
       characters: ['Alice Hero', 'Alice Mentor'],
       topic: 'the isolation proof',
     });
-    expect([200, 500]).toContain(aliceRun.status);
+    expect(aliceRun.status).toBe(200);
 
     const bobRun = await executeSkillAs(bob, 'scriptwriting-scene-beat-dialogue-copilot', {
       scriptId: 'isolation-spec',
       characters: ['Bob Villain'],
       topic: 'the isolation proof',
     });
-    expect([200, 500]).toContain(bobRun.status);
+    expect(bobRun.status).toBe(200);
 
     // Per-user rosters on disk under the same script id.
     const aliceRoster = path.join(userRoot(alice.id), 'characters', 'isolation-spec.json');
@@ -465,14 +461,11 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     expect(bobText).not.toContain('OmegaCorp');
   });
 
-  test.failing('a later user\'s resume picker returns only their own rows (pinned flat-key global-store leak)', async () => {
+  test("a later user's resume picker returns only their own rows (flat-key fallback is user-scoped)", async () => {
     // Resumes live under the flat `templates` key. Alice saves first; Bob's
-    // run then cold-loads `templates`, and the runtime's shared global-store
-    // fallback (STAGE7_GLOBAL_STORE_DIR, not user-scoped) hands him Alice's
-    // records, which his save reconciles into his own segment. The host-side
-    // read layers are owner-filtered; the leak is the runtime fallback.
-    // See the PR body — this test flips to a positive assertion when the
-    // runtime fallback is scoped per user.
+    // run then cold-loads `templates` — and the runtime's global-store
+    // fallback, now scoped per user (OD-25 D5 fix 1), hands him only his own
+    // segment. A host-side owner-filtered read confirms the boundary.
     const aliceSave = await executeSkillAs(alice, 'career-resume-template-manager', {
       save: true,
       name: 'Alice Resume',

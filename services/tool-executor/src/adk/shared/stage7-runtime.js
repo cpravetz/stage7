@@ -39,10 +39,18 @@ const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
 
-/** Fallback directory for the inter-skill collection store when no env dir is set. */
+/**
+ * Fallback directory for the inter-skill collection store when no env dir is
+ * set. The shared store is a mirror of each user's domain-dir data (OD-25 D2),
+ * so its layout is per user: `users/<userId>/<key>.json`, with ownerless
+ * data at the top level. `userStoreDir()` scopes every read and write; the
+ * raw path is only ever the root those segments live under.
+ */
 const GLOBAL_STORE_DIR =
   (typeof process !== "undefined" && process.env && process.env.STAGE7_GLOBAL_STORE_DIR) ||
   "/tmp/stage7-store";
+/** The owner bucket for a run with no user (ownerless / identity-less runs). */
+const SYSTEM_USER_ID = "_system";
 /** Compose default: rides the volume mounted at /var/lib/stage7/tool-executor. */
 const COMPOSE_ASSISTANT_HOME = "/var/lib/stage7/tool-executor/assistant-home";
 /** Last-resort fallback for ephemeral runs; never the intended default. */
@@ -239,6 +247,33 @@ if (typeof process !== "undefined" && typeof process.on === "function") {
   process.on("exit", flushWriteLog);
 }
 
+/**
+ * The base URL of the skill-store API this run mirrors saves to (OD-25 D5
+ * fix 2), resolved once per context creation like `currentRunUserId`.
+ *
+ * The API is mounted at `/api/skill-store` on the tool-executor service
+ * (src/index.ts) — the address skill processes have always been told to use —
+ * so the mirror targets that mount: `TOOL_EXECUTOR_URL` when set (compose
+ * sets it to the executor service itself), `STAGE7_SKILL_STORE_URL` as the
+ * explicit override, and `ARTIFACTS_URL` + `/api/skill-store` as the last
+ * resort for callers that front the executor's API through another base.
+ * The artifacts service itself mounts no skill-store route (its table is
+ * `/api/artifacts/*`), so the old `${ARTIFACTS_URL}/api/tool-executor/skill-store`
+ * target was a route that could not exist — every mirror landed `ok:false`.
+ */
+let currentStoreBase = null;
+
+function skillStoreMirrorBase() {
+  if (currentStoreBase) return currentStoreBase;
+  const env = (typeof process !== "undefined" && process.env) || {};
+  const explicit = env.STAGE7_SKILL_STORE_URL;
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const executorBase = env.TOOL_EXECUTOR_URL;
+  if (executorBase) return executorBase.replace(/\/+$/, "") + "/api/skill-store";
+  const artifacts = artifactsUrl();
+  return artifacts ? artifacts.replace(/\/+$/, "") + "/api/skill-store" : "";
+}
+
 function artifactsUrl() {
   return (
     (typeof process !== "undefined" &&
@@ -261,6 +296,32 @@ function collectionFromKey(key) {
  * has exactly one run context, so a module-level value cannot leak across
  * identities.
  */
+/**
+ * The shared-store directory this run may touch (OD-25 D5 fix 1).
+ *
+ * Every global-store read and write goes through this: a run with a user
+ * stays inside `users/<userId>`, an ownerless run inside `users/_system`.
+ * Before the fix the whole root was shared, so one user's cold read (the
+ * domain-dir miss falling back to the global copy) surfaced another user's
+ * flat-key records (`templates`) and their save reconciled them in.
+ *
+ * Legacy layout: files a pre-fix runtime synced to the root top level are
+ * outside every run's scope, so no run reads them back — old cross-user
+ * copies stop leaking the first time each user's own segment is written.
+ * The `_legacy` bucket only receives writes from a run whose user id is
+ * unusable as a path segment (it collapses there rather than escaping).
+ */
+function userStoreDir(userId) {
+  const safe = String(userId).replace(/[^A-Za-z0-9._-]/g, "_");
+  if (!safe || /^\.+$/.test(safe)) return path.join(GLOBAL_STORE_DIR, "users", "_legacy");
+  return path.join(GLOBAL_STORE_DIR, "users", safe);
+}
+
+/** Global-store path for one key, inside this run's own scope. */
+function userStorePath(key, userId) {
+  return path.join(userStoreDir(userId || SYSTEM_USER_ID), `${key}.json`);
+}
+
 let currentRunUserId = null;
 
 /**
@@ -273,8 +334,7 @@ let currentRunUserId = null;
  * of exiting mid-write.
  */
 function remoteCall(method, key, body) {
-  const base = artifactsUrl();
-  if (!base) return Promise.resolve(null);
+  if (!skillStoreMirrorBase()) return Promise.resolve(null);
   return skillStoreRequest(method, key, body);
 }
 
@@ -283,7 +343,7 @@ function remoteCall(method, key, body) {
  * decides whether the write was accepted or reconciled.
  */
 async function skillStoreRequest(method, key, body) {
-  const base = artifactsUrl();
+  const base = skillStoreMirrorBase();
   if (!base) return null;
   const controller =
     typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -292,7 +352,7 @@ async function skillStoreRequest(method, key, body) {
     : null;
   try {
     const res = await fetch(
-      `${base}/api/tool-executor/skill-store/${encodeURIComponent(collectionFromKey(key))}/${encodeURIComponent(key)}`,
+      `${base}/${encodeURIComponent(collectionFromKey(key))}/${encodeURIComponent(key)}`,
       {
         method,
         headers: {
@@ -608,6 +668,17 @@ function createRuntimeContext(opts) {
     typeof options.userId === "string" && options.userId.trim()
       ? options.userId.trim()
       : null;
+  // The mirror target (OD-25 D5 fix 2): a run-configured executor endpoint
+  // wins, then the environment's — resolved once so every mirror call in this
+  // run addresses the same mount.
+  const configuredExecutorUrl =
+    typeof options.endpoints?.toolExecutorUrl === "string" &&
+    options.endpoints.toolExecutorUrl.trim()
+      ? options.endpoints.toolExecutorUrl.trim().replace(/\/+$/, "")
+      : null;
+  currentStoreBase = configuredExecutorUrl
+    ? `${configuredExecutorUrl}/api/skill-store`
+    : null;
   const input = typeof __tool_input !== "undefined" ? __tool_input : {};
   // Prefer the values the caller passes in. The globals are only a fallback for
   // direct in-module use: this file is pulled in with require(), so it has a
@@ -659,11 +730,12 @@ function createRuntimeContext(opts) {
 
   function readLocal(key, defaultValue) {
     const fallback = defaultValue === undefined ? [] : defaultValue;
-    // Check the domain dir first, then the shared collection store, so a value
+    // Check the domain dir first, then the run's own segment of the shared
+    // collection store (OD-25 D5 fix 1 — never another user's), so a value
     // another skill wrote globally is still visible when this domain dir is cold.
     for (const filePath of [
       path.join(baseDir, `${key}.json`),
-      path.join(GLOBAL_STORE_DIR, `${key}.json`),
+      userStorePath(key, currentRunUserId),
     ]) {
       try {
         if (fs.existsSync(filePath)) {
@@ -707,7 +779,7 @@ function createRuntimeContext(opts) {
   function localHasKey(key) {
     return existedBefore([
       path.join(baseDir, key + ".json"),
-      path.join(GLOBAL_STORE_DIR, key + ".json"),
+      userStorePath(key, currentRunUserId),
     ]);
   }
 
@@ -824,11 +896,14 @@ function createRuntimeContext(opts) {
       primaryOk = false;
       error = `local write failed: ${e && e.message ? e.message : String(e)}`;
     }
-    // Also sync to the global persistent collection store for inter-skill access.
+    // Also sync to this run's own segment of the global persistent collection
+    // store for inter-skill access (OD-25 D5 fix 1 — the segment is per user,
+    // so a cold read in another user's run can never merge these records).
     try {
-      fs.mkdirSync(GLOBAL_STORE_DIR, { recursive: true });
+      const globalPath = userStorePath(key, currentRunUserId);
+      fs.mkdirSync(path.dirname(globalPath), { recursive: true });
       fs.writeFileSync(
-        path.join(GLOBAL_STORE_DIR, `${key}.json`),
+        globalPath,
         JSON.stringify(data, null, 2),
         "utf8",
       );
@@ -852,7 +927,7 @@ function createRuntimeContext(opts) {
     let ok = true;
     for (const filePath of [
       path.join(baseDir, `${key}.json`),
-      path.join(GLOBAL_STORE_DIR, `${key}.json`),
+      userStorePath(key, currentRunUserId),
     ]) {
       try {
         if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
@@ -982,7 +1057,7 @@ function createRuntimeContext(opts) {
     save(key, data) {
       const existed = existedBefore([
         path.join(baseDir, key + ".json"),
-        path.join(GLOBAL_STORE_DIR, key + ".json"),
+        userStorePath(key, currentRunUserId),
       ]);
       // Saves always write canonical (OD-24 D2), but a save without a prior load
       // would otherwise shadow legacy data under the new key: migrate first so

@@ -537,6 +537,11 @@ const code = options.code;
       executionId: options.runtime?.executionId,
       assistantId: options.runtime?.assistantId,
       tenantId: options.runtime?.tenantId,
+      // The run's user (OD-25 D1/D2) travels into the sandbox too: the runtime
+      // forwards it as x-stage7-user-id on remote skill-store calls, so the
+      // API scopes the mirrored record to the same owner whose home root the
+      // host injected. Without it the mirror request arrived identity-less.
+      userId: options.runtime?.userId,
       endpoints: options.runtime?.endpoints,
       loop: options.runtime?.loop,
     }) + ';\n' +
