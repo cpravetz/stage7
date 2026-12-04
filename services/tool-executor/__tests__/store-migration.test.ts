@@ -283,14 +283,21 @@ describe('legacy store retirement after migration (no resurrection)', () => {
 
 describe('read-through migration from Mongo-backed legacy documents (loadAsync)', () => {
   const originalFetch = global.fetch;
+  const ORIGINAL_EXECUTOR_URL = process.env.TOOL_EXECUTOR_URL;
 
   afterEach(() => {
     global.fetch = originalFetch;
+    if (ORIGINAL_EXECUTOR_URL === undefined) delete process.env.TOOL_EXECUTOR_URL;
+    else process.env.TOOL_EXECUTOR_URL = ORIGINAL_EXECUTOR_URL;
   });
 
   function mockArtifacts(handlers: Record<string, () => any>): { calls: Array<{ method: string; url: string; body?: any }> } {
     const calls: Array<{ method: string; url: string; body?: any }> = [];
     process.env.ARTIFACTS_URL = 'http://artifacts.test';
+    // The skill-store remote calls read/migrate through the executor's
+    // skill-store mount, not the artifacts service — point the mirror base at
+    // the mocked host so the stubbed fetch intercepts them.
+    process.env.TOOL_EXECUTOR_URL = 'http://artifacts.test';
     (global as any).fetch = jest.fn(async (url: string, init?: any) => {
       const method = (init?.method || 'GET').toUpperCase();
       let body: any;
