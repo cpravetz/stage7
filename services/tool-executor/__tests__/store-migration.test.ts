@@ -17,15 +17,24 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
+// The shared collection store must be a fresh directory for this suite: the
+// runtime captures STAGE7_GLOBAL_STORE_DIR once at load, and a leftover
+// /tmp/stage7-store from an earlier run would feed stale records into every
+// load (the leak this suite must not inherit — OD-25 D5 fix 1 scopes that
+// store per user, so the tests' ownerless segment is `users/_system`).
+const GLOBAL_STORE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-migration-global-'));
+process.env.STAGE7_GLOBAL_STORE_DIR = GLOBAL_STORE_DIR;
+
 // The sandbox runtime is plain CommonJS and is loaded the way a skill loads it.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const runtime = require('../src/adk/shared/stage7-runtime.js') as {
   createRuntimeContext: (opts?: Record<string, unknown>) => any;
 };
 
-const tmpDirs: string[] = [];
+const tmpDirs: string[] = [GLOBAL_STORE_DIR];
 const ORIGINAL_ASSISTANT_HOME = process.env.ASSISTANT_HOME;
 const ORIGINAL_ARTIFACTS_URL = process.env.ARTIFACTS_URL;
+const ORIGINAL_GLOBAL_STORE_DIR = process.env.STAGE7_GLOBAL_STORE_DIR;
 
 function newHome(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-migration-home-'));
@@ -53,14 +62,34 @@ function readStore(home: string, key: string): any {
   }
 }
 
-// The runtime also mirrors every key into the fixed global collection store,
-// so tests must start from a clean slate in both locations.
-const GLOBAL_STORE_DIR = '/tmp/stage7-store';
+// The runtime also mirrors every key into the suite's global collection store
+// (a fresh tmpdir, set above), scoped per user (OD-25 D5 fix 1). These tests
+// run ownerless, so their segment is `users/_system`; the retirement tests
+// must start from a clean slate in both locations.
+function globalStoreFile(key: string): string {
+  return path.join(GLOBAL_STORE_DIR, 'users', '_system', `${key}.json`);
+}
+
+beforeEach(() => {
+  // The global root is shared by every test in this file (one runtime module,
+  // one captured dir). A previous test's mirrored canonical copy must not
+  // count as this test's pre-existing store, or migration is skipped and
+  // reconciles merge against the wrong baseline.
+  try {
+    fs.rmSync(path.join(GLOBAL_STORE_DIR, 'users'), { recursive: true, force: true });
+  } catch {
+    // best effort
+  }
+});
 
 function removeGlobalStore(key: string): void {
-  for (const dir of [GLOBAL_STORE_DIR, '/tmp/stage7']) {
+  for (const file of [
+    path.join(GLOBAL_STORE_DIR, `${key}.json`),
+    globalStoreFile(key),
+    path.join(GLOBAL_STORE_DIR, 'users', '_legacy', `${key}.json`),
+  ]) {
     try {
-      fs.rmSync(path.join(dir, `${key}.json`), { force: true });
+      fs.rmSync(file, { force: true });
     } catch {
       // best effort
     }
@@ -72,6 +101,8 @@ afterAll(() => {
   else process.env.ASSISTANT_HOME = ORIGINAL_ASSISTANT_HOME;
   if (ORIGINAL_ARTIFACTS_URL === undefined) delete process.env.ARTIFACTS_URL;
   else process.env.ARTIFACTS_URL = ORIGINAL_ARTIFACTS_URL;
+  if (ORIGINAL_GLOBAL_STORE_DIR === undefined) delete process.env.STAGE7_GLOBAL_STORE_DIR;
+  else process.env.STAGE7_GLOBAL_STORE_DIR = ORIGINAL_GLOBAL_STORE_DIR;
   for (const dir of tmpDirs) {
     try {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -207,7 +238,7 @@ describe('legacy store retirement after migration (no resurrection)', () => {
     // ...and retires the legacy source in both store locations, so nothing is
     // left to re-migrate.
     expect(readStore(home, 'listPath')).toBeUndefined();
-    expect(readStore(GLOBAL_STORE_DIR, 'listPath')).toBeUndefined();
+    expect(readStore(path.join(GLOBAL_STORE_DIR, 'users', '_system'), 'listPath')).toBeUndefined();
 
     // The user deletes the canonical store.
     ctx.store.delete('listings/default');
@@ -215,7 +246,7 @@ describe('legacy store retirement after migration (no resurrection)', () => {
     // The next load must not resurrect the migrated data.
     expect(ctx.store.load('listings/default', [])).toEqual([]);
     expect(readStore(home, 'listings/default')).toBeUndefined();
-    expect(readStore(GLOBAL_STORE_DIR, 'listings/default')).toBeUndefined();
+    expect(readStore(path.join(GLOBAL_STORE_DIR, 'users', '_system'), 'listings/default')).toBeUndefined();
   });
 
   it('retires a migrated legacy profile store the same way', () => {
@@ -279,7 +310,7 @@ describe('read-through migration from Mongo-backed legacy documents (loadAsync)'
 
   it('seeds the canonical key from a legacy Mongo document when the canonical store is empty, preserving _rev', async () => {
     const home = newHome();
-    const base = 'http://artifacts.test/api/tool-executor/skill-store/assistant';
+    const base = 'http://artifacts.test/api/skill-store/assistant';
     const legacyRecords = [
       { id: 'job_1', title: 'Engineer I', _rev: 3 },
       { id: 'job_2', title: 'Engineer II', _rev: 1 },
@@ -306,7 +337,7 @@ describe('read-through migration from Mongo-backed legacy documents (loadAsync)'
 
   it('does not POST legacy data over a canonical Mongo copy (remote wins, legacy ignored)', async () => {
     newHome();
-    const base = 'http://artifacts.test/api/tool-executor/skill-store/assistant';
+    const base = 'http://artifacts.test/api/skill-store/assistant';
     const { calls } = mockArtifacts({
       [`GET ${base}/listings%2Fdefault`]: () =>
         json(true, 200, { key: 'listings/default', data: { listings: [{ id: 'job_new' }], total: 1 } }),
@@ -322,7 +353,7 @@ describe('read-through migration from Mongo-backed legacy documents (loadAsync)'
     const home = newHome();
     removeGlobalStore('listPath');
     removeGlobalStore('listings/default');
-    const base = 'http://artifacts.test/api/tool-executor/skill-store/assistant';
+    const base = 'http://artifacts.test/api/skill-store/assistant';
     const legacyRecords = [{ id: 'job_1', title: 'Engineer I', _rev: 3 }];
     const handlers: Record<string, () => any> = {
       [`GET ${base}/listings%2Fdefault`]: () => json(true, 200, { key: 'listings/default', data: null }),
@@ -354,7 +385,7 @@ describe('read-through migration from Mongo-backed legacy documents (loadAsync)'
   it('does not retire the legacy Mongo document when the canonical copy failed to write', async () => {
     newHome();
     removeGlobalStore('listPath');
-    const base = 'http://artifacts.test/api/tool-executor/skill-store/assistant';
+    const base = 'http://artifacts.test/api/skill-store/assistant';
     const handlers: Record<string, () => any> = {
       [`GET ${base}/listings%2Fdefault`]: () => json(true, 200, { key: 'listings/default', data: null }),
       [`GET ${base}/listPath`]: () =>

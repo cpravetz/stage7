@@ -319,7 +319,17 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
         const present = save
           ? [{ id: 'saved', title: 'Saved — generation not connected', kind: 'text', body: 'Your scene request and cast for script "' + scriptId + '" were saved. Scene and beat generation needs a configured assistant model: set brainEndpoint in this Skill\'s configuration and verify model availability, then run again to generate the outline.' }]
           : NOT_CONNECTED_BODY;
-        return { success: save, status: 'not-connected', data: data, error: NOT_CONNECTED_ERROR, present: present };
+        // Spec Decision 5 (OD-25 D5 fix 3): a save that persisted is a successful
+        // run — the actionable configuration message travels in `present` (and
+        // `status`/`notice`), never as `error`. The executor classifies any
+        // error-carrying result as failed, so an `error` here reported a saved
+        // cast as an HTTP 500 failure even though the persistence landed.
+        // A save that was NOT requested stays a failure: nothing was done, and
+        // generation without a model must fail clearly, naming what to configure.
+        if (save) {
+          return { success: true, status: 'saved-not-connected', notice: NOT_CONNECTED_ERROR, data: data, present: present };
+        }
+        return { success: false, status: 'not-connected', data: data, error: NOT_CONNECTED_ERROR, present: present };
       }
 
       if (brainBacked.length) {
