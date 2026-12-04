@@ -387,17 +387,27 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
   });
 
   // Always mirror locally, even when the remote write succeeded: a later read
-  // that loses the artifacts service should still find the value.
+  // that loses the artifacts service should still find the value. A mirror
+  // failure rides in the response (OD-25 D4) instead of surfacing only in the
+  // service log — the caller can then tell a fully persisted write from one
+  // that lives only in this service's local mirror.
+  let mirrorError: string | undefined;
   const target = resolveLocal(mirrorRoot(owner), collection, key);
   if (target) {
     try {
       writeLocal(target, record);
     } catch (err) {
-      logger.error({ err: err instanceof Error ? err.message : String(err), collection, key }, 'Local skill-store write failed');
+      mirrorError = err instanceof Error ? err.message : String(err);
+      logger.error({ err: mirrorError, collection, key }, 'Local skill-store write failed');
     }
   }
 
-  res.status(201).json({ success: true, persisted: remote !== null, ...record });
+  res.status(201).json({
+    success: true,
+    persisted: remote !== null,
+    ...(mirrorError ? { mirrorError } : {}),
+    ...record,
+  });
 });
 
 router.get('/:collection/:key', skillStoreLimiter, async (req, res) => {

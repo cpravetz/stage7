@@ -17,6 +17,7 @@ import { allWorkflows } from '../data/skills';
 import type { AssistantWorkflow } from '../adk/workflow-common';
 import { AssistantWorkspaceManager } from './AssistantWorkspaceManager';
 import type { StoreWrite, EventOrigin } from '../adk/events';
+import { failedStoreWrites, storeWriteFailureText } from '../adk/events';
 import { MAX_EVENT_LOOP_DEPTH } from '../adk/events';
 import { createPendingApproval } from '../adk/approvals';
 import { pendingApprovalStore as defaultPendingApprovalStore, type PendingApprovalStore } from './PendingApprovalStore';
@@ -683,10 +684,18 @@ export class ToolExecutor {
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
       this.pendingCredentialOverrides.delete(tool.id);
       const executionFailed = Boolean(output && output.error !== undefined);
+      // A write the run itself recorded as failed (ok === false, OD-25 D4)
+      // degrades the run: the change it was for did not land, so the run
+      // announces a failed outcome — never created/updated — and the record
+      // carries the classified reason next to the write log's evidence.
+      const failedWrites = failedStoreWrites(
+        (output as { storeWrites?: StoreWrite[] } | undefined)?.storeWrites,
+      );
+      const degraded = !executionFailed && failedWrites.length > 0;
       const loop = this.loopOf({ ...opts, executionId });
       // `dispatch` reports failure as `{ error }` rather than throwing, so a
       // tool that "succeeded" with an error payload must not emit its event.
-      if (!executionFailed) {
+      if (!executionFailed && !degraded) {
         this.events.dispatchUpstreamEvents(
           tool, output, opts?.workspaceId, opts?.assistantId, executionId, input,
           (output as { storeWrites?: StoreWrite[] } | undefined)?.storeWrites,
@@ -695,7 +704,7 @@ export class ToolExecutor {
         );
       } else {
         this.events.dispatchOutcomeEvent(
-          tool, 'failed', String(output.error), opts?.workspaceId, opts?.assistantId, executionId, loop,
+          tool, 'failed', degraded ? storeWriteFailureText(failedWrites) : String(output.error), opts?.workspaceId, opts?.assistantId, executionId, loop,
         );
       }
       const completedAt = new Date();
@@ -712,19 +721,27 @@ export class ToolExecutor {
 
       const reconciliation = (opts as any)?.__reconciliation as ExecutionReconciliation | undefined;
       const mergedOutput = this.mergeExecutionReconciliation(output, reconciliation);
+      // A degraded run's failure text names the writes that did not land, so
+      // the record shows why a completed run's change never happened.
+      const writeFailureText = degraded ? storeWriteFailureText(failedWrites) : undefined;
       const failureText = executionFailed
         ? String((mergedOutput as any)?.error ?? output?.error)
-        : executorError !== undefined
-          ? String(executorError)
-          : undefined;
+        : degraded
+          ? writeFailureText
+          : executorError !== undefined
+            ? String(executorError)
+            : undefined;
       // A dispatch result carrying `classified` already says who can fix the
       // failure (the dispatcher classified it where it saw the provider). Honour
       // that; otherwise classify here so every failed run tells the agent what to
-      // do rather than handing back an opaque string.
+      // do rather than handing back an opaque string. A degraded run classifies
+      // its write failure the same way (OD-25 D4).
       const dispatchClassified = (output as { classified?: ClassifiedError } | undefined)?.classified;
       const classified = executionFailed
         ? dispatchClassified ?? (failureText ? ErrorHandler.classify(failureText, tool.id) : undefined)
-        : undefined;
+        : degraded
+          ? ErrorHandler.classify(writeFailureText ?? 'store write failed', tool.id)
+          : undefined;
       const result: ToolExecution = {
         executionId,
         idempotencyKey: executionId,
@@ -886,10 +903,18 @@ export class ToolExecutor {
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
       this.pendingCredentialOverrides.delete(tool.id);
       const executionFailed = Boolean(output && output.error !== undefined);
+      // A write the run itself recorded as failed (ok === false, OD-25 D4)
+      // degrades the run: the change it was for did not land, so the run
+      // announces a failed outcome — never created/updated — and the record
+      // carries the classified reason next to the write log's evidence.
+      const failedWrites = failedStoreWrites(
+        (output as { storeWrites?: StoreWrite[] } | undefined)?.storeWrites,
+      );
+      const degraded = !executionFailed && failedWrites.length > 0;
       const loop = this.loopOf({ ...opts, executionId });
       // `dispatch` reports failure as `{ error }` rather than throwing, so a
       // tool that "succeeded" with an error payload must not emit its event.
-      if (!executionFailed) {
+      if (!executionFailed && !degraded) {
         this.events.dispatchUpstreamEvents(
           tool, output, opts?.workspaceId, opts?.assistantId, executionId, input,
           (output as { storeWrites?: StoreWrite[] } | undefined)?.storeWrites,
@@ -898,7 +923,7 @@ export class ToolExecutor {
         );
       } else {
         this.events.dispatchOutcomeEvent(
-          tool, 'failed', String(output.error), opts?.workspaceId, opts?.assistantId, executionId, loop,
+          tool, 'failed', degraded ? storeWriteFailureText(failedWrites) : String(output.error), opts?.workspaceId, opts?.assistantId, executionId, loop,
         );
       }
       const completedAt = new Date();
@@ -915,19 +940,27 @@ export class ToolExecutor {
 
       const reconciliation = (opts as any)?.__reconciliation as ExecutionReconciliation | undefined;
       const mergedOutput = this.mergeExecutionReconciliation(output, reconciliation);
+      // A degraded run's failure text names the writes that did not land, so
+      // the record shows why a completed run's change never happened.
+      const writeFailureText = degraded ? storeWriteFailureText(failedWrites) : undefined;
       const failureText = executionFailed
         ? String((mergedOutput as any)?.error ?? output?.error)
-        : executorError !== undefined
-          ? String(executorError)
-          : undefined;
+        : degraded
+          ? writeFailureText
+          : executorError !== undefined
+            ? String(executorError)
+            : undefined;
       // A dispatch result carrying `classified` already says who can fix the
       // failure (the dispatcher classified it where it saw the provider). Honour
       // that; otherwise classify here so every failed run tells the agent what to
-      // do rather than handing back an opaque string.
+      // do rather than handing back an opaque string. A degraded run classifies
+      // its write failure the same way (OD-25 D4).
       const dispatchClassified = (output as { classified?: ClassifiedError } | undefined)?.classified;
       const classified = executionFailed
         ? dispatchClassified ?? (failureText ? ErrorHandler.classify(failureText, tool.id) : undefined)
-        : undefined;
+        : degraded
+          ? ErrorHandler.classify(writeFailureText ?? 'store write failed', tool.id)
+          : undefined;
       const result: ToolExecution = {
         executionId,
         idempotencyKey: executionId,

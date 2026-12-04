@@ -136,12 +136,82 @@ function flushWriteLog() {
   }
 }
 
-function recordWrite(key, existed) {
-  writeLog.push({ key: key, operation: existed ? "updated" : "created" });
+function recordWrite(key, existed, outcome) {
+  // After the attempt, not before (OD-25 D4): the entry carries what actually
+  // happened — `ok: false` with the reason when the write was swallowed — so a
+  // log entry is evidence, not intent.
+  const entry = {
+    key: key,
+    operation: existed ? "updated" : "created",
+    ok: !outcome || outcome.ok !== false,
+  };
+  if (outcome && outcome.error) entry.error = outcome.error;
+  writeLog.push(entry);
   // Also flushed per write rather than only on exit: a Skill that calls
   // `process.exit()` from inside a handler skips the `exit` handler, and a run that
   // wrote real data would then be announced as having written none.
   flushWriteLog();
+}
+
+/**
+ * Fold a remote-mirror outcome into the write-log entry it belongs to (OD-25 D4).
+ *
+ * Only a failure is folded in — a mirror success changes nothing the entry does
+ * not already say, and a mirror success must never upgrade a local failure to
+ * `ok: true`. The last matching entry wins because a run may write the same
+ * key twice; a retried write's earlier entry describes the earlier attempt.
+ */
+function markWriteOutcome(key, operation, ok, error) {
+  for (let i = writeLog.length - 1; i >= 0; i--) {
+    const entry = writeLog[i];
+    if (entry.key !== key || entry.operation !== operation) continue;
+    if (!ok && entry.ok !== false) {
+      entry.ok = false;
+      entry.error = error;
+    }
+    break;
+  }
+  // Flushed here so the sidecar carries the mirror outcome even when the run
+  // exits right after the in-flight request settles.
+  flushWriteLog();
+}
+
+/**
+ * Mirror one save/put/update/delete to the remote skill-store and record how it
+ * went (OD-25 D4).
+ *
+ * The mirror is still not awaited by the write itself — `save` is sync by
+ * contract — but the result is no longer dropped: the fire-and-forget fetch
+ * keeps the event loop alive, so the `.then` below always runs before exit, and
+ * it marks the key's write-log entry `ok: false` with the status when the remote
+ * copy did not land. An unreachable or rejecting artifacts service records the
+ * same way, with a status-less reason.
+ */
+function mirrorRemoteOutcome(key, operation, pending) {
+  void pending.then(function (res) {
+    if (!res) return; // No artifacts service configured: the local file is the whole store.
+    if (!res.ok) {
+      markWriteOutcome(
+        key,
+        operation,
+        false,
+        res.status
+          ? `remote mirror failed with status ${res.status}`
+          : "remote mirror unreachable",
+      );
+      return;
+    }
+    if (res.body && res.body.persisted === false) {
+      // The skill-store API mirrored locally but could not persist to Mongo —
+      // its `persisted` flag is the only honest account of that (OD-25 D4).
+      markWriteOutcome(
+        key,
+        operation,
+        false,
+        `remote mirror not persisted to Mongo (status ${res.status})`,
+      );
+    }
+  });
 }
 /**
  * Record the dispatch chain this run belongs to, for the executor to read back
@@ -684,7 +754,10 @@ function createRuntimeContext(opts) {
    * whose store is empty, copy the first legacy key that has data into the
    * canonical key before returning it. Deliberately not recorded in the write
    * log — a migration is the runtime moving a store to its canonical address,
-   * not a change the run made, so it announces no derived event.
+   * not a change the run made, so it announces no derived event. That stays
+   * true now that ordinary writes report outcomes (`ok`/`error` on StoreWrite,
+   * OD-25 D4): migration writes are absent from the log entirely, by decision,
+   * not because their outcome was dropped.
    *
    * The legacy source is retired once the canonical copy exists, so a later
    * canonical delete stays deleted instead of being resurrected by the next
@@ -728,7 +801,17 @@ function createRuntimeContext(opts) {
     return null;
   }
 
+  /**
+   * Write the local halves of one store key and report what actually happened
+   * (OD-25 D4): `{ ok: true }` when the primary (domain-dir) write landed,
+   * `{ ok: false, error }` when it did not — never a silent swallow. A failure
+   * of the best-effort global-collection sync is reported in `error` without
+   * failing the write: the domain dir is the store, the global copy a mirror
+   * for inter-skill access.
+   */
   function writeLocal(key, data) {
+    let primaryOk = true;
+    let error;
     try {
       // mkdir on the FILE's dirname, not on baseDir: a key carrying a path
       // segment ('listings/default') resolves to a subdirectory that a bare
@@ -738,7 +821,8 @@ function createRuntimeContext(opts) {
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
       fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf8");
     } catch (e) {
-      // Best effort save
+      primaryOk = false;
+      error = `local write failed: ${e && e.message ? e.message : String(e)}`;
     }
     // Also sync to the global persistent collection store for inter-skill access.
     try {
@@ -749,8 +833,14 @@ function createRuntimeContext(opts) {
         "utf8",
       );
     } catch (e) {
-      // Best effort sync
+      // Best effort sync, but not silent: the run's write log says the mirror
+      // half failed even when the primary write landed.
+      const message = `global store sync failed: ${
+        e && e.message ? e.message : String(e)
+      }`;
+      error = error ? `${error}; ${message}` : message;
     }
+    return { ok: primaryOk, ...(error ? { error } : {}) };
   }
 
   /**
@@ -759,6 +849,7 @@ function createRuntimeContext(opts) {
    * one, is deleted separately by the store's `delete`.
    */
   function removeLocalStore(key) {
+    let ok = true;
     for (const filePath of [
       path.join(baseDir, `${key}.json`),
       path.join(GLOBAL_STORE_DIR, `${key}.json`),
@@ -766,9 +857,12 @@ function createRuntimeContext(opts) {
       try {
         if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
       } catch (e) {
-        // Best effort delete
+        // Best effort delete, but reported: the key's `deleted` log entry
+        // carries ok:false when a file would not go.
+        ok = false;
       }
     }
+    return ok;
   }
 
   /** Run a collection through its registered adapter chain (§5). */
@@ -899,14 +993,19 @@ function createRuntimeContext(opts) {
         // A document, not a collection. Written as given: no reconciliation (there
         // is no per-record identity to reconcile) and no stamping (the shape
         // belongs to the handler).
-        recordWrite(key, existed);
-        writeLocal(key, data);
-        void remoteCall("POST", key, {
-          data: data,
-          persistedAt: new Date().toISOString(),
-          source: `skill:${key}`,
-          reconcile: false,
-        });
+        // After the attempt (OD-25 D4): the log entry says whether the write landed.
+        const outcome = writeLocal(key, data);
+        recordWrite(key, existed, outcome);
+        mirrorRemoteOutcome(
+          key,
+          existed ? "updated" : "created",
+          remoteCall("POST", key, {
+            data: data,
+            persistedAt: new Date().toISOString(),
+            source: `skill:${key}`,
+            reconcile: false,
+          }),
+        );
         return undefined;
       }
 
@@ -925,15 +1024,22 @@ function createRuntimeContext(opts) {
           });
         return touched ? stampForWrite(doc, schemaVersion) : doc;
       });
-      recordWrite(key, existed);
-      writeLocal(key, stamped);
-      // Mirror to Mongo. Intentionally not awaited: `save` is sync by contract.
-      void remoteCall("POST", key, {
-        data: stamped,
-        persistedAt: new Date().toISOString(),
-        source: `skill:${key}`,
-        reconcile: true,
-      });
+      // After the attempt (OD-25 D4): the log entry says whether the write landed.
+      const outcome = writeLocal(key, stamped);
+      recordWrite(key, existed, outcome);
+      // Mirror to Mongo. Intentionally not awaited: `save` is sync by contract —
+      // but the mirror outcome is recorded on the log entry once the request
+      // settles, so a failed mirror is not silently lost.
+      mirrorRemoteOutcome(
+        key,
+        existed ? "updated" : "created",
+        remoteCall("POST", key, {
+          data: stamped,
+          persistedAt: new Date().toISOString(),
+          source: `skill:${key}`,
+          reconcile: true,
+        }),
+      );
       return undefined;
     },
     /**
@@ -967,14 +1073,19 @@ function createRuntimeContext(opts) {
       }
       const stamped = stampForWrite(doc, schemaVersion);
       const next = currentDocs.concat([stamped]);
-      recordWrite(key, false);
-      writeLocal(key, next);
-      void remoteCall("POST", key, {
-        data: next,
-        persistedAt: new Date().toISOString(),
-        source: `skill:${key}`,
-        reconcile: true,
-      });
+      // After the attempt (OD-25 D4).
+      const outcome = writeLocal(key, next);
+      recordWrite(key, false, outcome);
+      mirrorRemoteOutcome(
+        key,
+        "created",
+        remoteCall("POST", key, {
+          data: next,
+          persistedAt: new Date().toISOString(),
+          source: `skill:${key}`,
+          reconcile: true,
+        }),
+      );
       return stamped;
     },
     /**
@@ -1001,14 +1112,19 @@ function createRuntimeContext(opts) {
       );
       const next = currentDocs.slice();
       next[index] = stamped;
-      recordWrite(key, true);
-      writeLocal(key, next);
-      void remoteCall("POST", key, {
-        data: next,
-        persistedAt: new Date().toISOString(),
-        source: `skill:${key}`,
-        reconcile: true,
-      });
+      // After the attempt (OD-25 D4).
+      const outcome = writeLocal(key, next);
+      recordWrite(key, true, outcome);
+      mirrorRemoteOutcome(
+        key,
+        "updated",
+        remoteCall("POST", key, {
+          data: next,
+          persistedAt: new Date().toISOString(),
+          source: `skill:${key}`,
+          reconcile: true,
+        }),
+      );
       return stamped;
     },
     /** Remove one record by id. Returns whether it was there. */
@@ -1020,24 +1136,42 @@ function createRuntimeContext(opts) {
       });
       const removed = next.length !== currentDocs.length;
       if (removed) {
-        writeLog.push({ key: key, operation: "deleted" });
+        // After the attempt (OD-25 D4): the delete's log entry carries the
+        // local rewrite's outcome, and the mirror outcome is folded in later.
+        const outcome = writeLocal(key, next);
+        const entry = {
+          key: key,
+          operation: "deleted",
+          ok: outcome.ok !== false,
+        };
+        if (outcome.error) entry.error = outcome.error;
+        writeLog.push(entry);
         flushWriteLog();
-        writeLocal(key, next);
-        void remoteCall("POST", key, {
-          data: next,
-          persistedAt: new Date().toISOString(),
-          source: `skill:${key}`,
-          reconcile: true,
-        });
+        mirrorRemoteOutcome(
+          key,
+          "deleted",
+          remoteCall("POST", key, {
+            data: next,
+            persistedAt: new Date().toISOString(),
+            source: `skill:${key}`,
+            reconcile: true,
+          }),
+        );
       }
       return removed;
     },
     /** Remove both the local files and the remote Mongo copy. Best effort. */
     delete(key) {
-      writeLog.push({ key: key, operation: "deleted" });
+      const removed = removeLocalStore(key);
+      // After the attempt (OD-25 D4): a failed local removal is reported, not
+      // swallowed, and the remote delete's outcome is folded in when it settles.
+      const entry = { key: key, operation: "deleted", ok: removed !== false };
+      if (removed === false) {
+        entry.error = "local removal failed";
+      }
+      writeLog.push(entry);
       flushWriteLog();
-      removeLocalStore(key);
-      void remoteCall("DELETE", key);
+      mirrorRemoteOutcome(key, "deleted", remoteCall("DELETE", key));
     },
     /** Remote copy only - does not touch local files. */
     async list() {
