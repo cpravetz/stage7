@@ -15,7 +15,7 @@ import { extractJsonObject } from '../adk/resilience';
 import { assertPublicUrl } from '../utils/assertPublicUrl';
 import { schemaRecord, type ToolConfigResolver } from './ToolConfig';
 import { hydrationForRun } from '../adk/hydration';
-import type { EventOrigin } from '../adk/events';
+import type { EventOrigin, StoreWrite } from '../adk/events';
 import type { SandboxRuntimeOptions } from '../executors/CodeExecutor';
 import { createNativeExecutor, isResolvableExecutorKey, resolveNativeBinding, type NativeExecutor } from './ExecutorBindings';
 
@@ -267,6 +267,10 @@ export class ToolDispatcher {
       let codeToRun = sourceCode;
       let healingAttempts = 0;
       let lastError: string | undefined;
+      // The last attempt's write log, hoisted out of the healing loop so the
+      // failure returns below can attach it (OD-25 D4): a run that wrote real
+      // data and then failed keeps that evidence in its execution record.
+      let lastStoreWrites: StoreWrite[] | undefined;
 
       while (healingAttempts <= MAX_HEALING_ATTEMPTS) {
         const result = await this.sandboxDriver.execute(
@@ -297,6 +301,10 @@ export class ToolDispatcher {
 
             // The dispatch chain the run executed in (§8.5), read back from the
             // sandbox so it can be attached to the events this run announces.
+            // The last attempt's write log, kept for the failure returns below
+            // (OD-25 D4): a run that crashed after writing still hands its log —
+            // with each entry's ok/error outcome — to the caller.
+            lastStoreWrites = result.storeWrites;
             const loop: EventOrigin | undefined = result.loop
               ? { origin: result.loop.origin, depth: result.loop.depth }
               : runtime?.loop?.origin
@@ -344,7 +352,14 @@ export class ToolDispatcher {
                 'Plugin-defect healing did not produce a fix; returning the classified failure',
               );
             }
-            return { ...ErrorHandler.formatResult(classified), output: result.output };
+            return {
+              ...ErrorHandler.formatResult(classified),
+              output: result.output,
+              // A failed run's write log travels with the failure (OD-25 D4):
+              // the entries carry ok/error, so the execution record keeps the
+              // evidence of what the run did and did not manage to store.
+              ...(result.storeWrites ? { storeWrites: result.storeWrites } : {}),
+            };
           }
           return {
             output: result.output,
@@ -384,7 +399,11 @@ export class ToolDispatcher {
           { toolId: tool.id, classified: classified.category, severity: classified.severity },
           'Non-healable error, returning classified result',
         );
-        return ErrorHandler.formatResult(classified);
+        // A partial run's write log travels with the failure (OD-25 D4).
+        return {
+          ...ErrorHandler.formatResult(classified),
+          ...(lastStoreWrites ? { storeWrites: lastStoreWrites } : {}),
+        };
       }
 
       // All healing attempts exhausted — return classified error
@@ -393,7 +412,10 @@ export class ToolDispatcher {
         { toolId: tool.id, attempts: healingAttempts, classified: finalClassified.category },
         'Healing exhausted, returning classified error',
       );
-      return ErrorHandler.formatResult(finalClassified);
+      return {
+        ...ErrorHandler.formatResult(finalClassified),
+        ...(lastStoreWrites ? { storeWrites: lastStoreWrites } : {}),
+      };
     }
 
     switch (tool.type) {

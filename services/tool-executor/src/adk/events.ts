@@ -174,6 +174,19 @@ export interface StoreWrite {
   /** The stored key, which carries its collection as its leading segment. */
   key: string;
   operation: WriteOperation;
+  /**
+   * Whether the write actually landed, and why not when it did not (OD-25 D4).
+   *
+   * Optional and absent on logs written before outcome reporting, which recorded
+   * intent only: an entry without `ok` says the write was attempted, nothing
+   * more. The local file write sets it from its own result; the remote mirror
+   * marks the same entry `ok: false` when the Mongo copy did not land. A failed
+   * run's log is read back too (see `CodeExecutor`), so these fields are the
+   * only record a degraded run ever leaves.
+   */
+  ok?: boolean;
+  /** What went wrong, when the write is reported as failed. */
+  error?: string;
 }
 
 /** Sidecar name the Skill process writes its write log to on exit. */
@@ -296,12 +309,45 @@ export function storeWriteEventIds(assistantId: string, writes: StoreWrite[] | u
     if (!write || typeof write.key !== 'string' || !write.key) continue;
     if (INTERNAL_STORE_KEYS.has(write.key)) continue;
     if (!['created', 'updated', 'deleted'].includes(write.operation)) continue;
+    // A write reported as failed never happened (OD-25 D4): announcing it would
+    // repeat the silent-loss lie outcome reporting exists to end. The run's
+    // degraded outcome event carries the failure instead.
+    if (write.ok === false) continue;
     const id = storeWriteEventId(assistantId, write);
     if (seen.has(id)) continue;
     seen.add(id);
     ids.push(id);
   }
   return ids;
+}
+
+/**
+ * The writes a run recorded as not having landed (OD-25 D4).
+ *
+ * Entries without `ok` predate outcome reporting and record intent only, so only
+ * an explicit `ok: false` degrades a run — absence of the field is not failure.
+ */
+export function failedStoreWrites(writes: StoreWrite[] | undefined): StoreWrite[] {
+  if (!Array.isArray(writes)) return [];
+  return writes.filter((write) => !!write && write.ok === false);
+}
+
+/**
+ * One human-readable reason for a degraded run's failed outcome event.
+ *
+ * Distinct failures keep separate lines so a run that lost both its local file
+ * and its remote mirror says both; repeated failures of the same key collapse.
+ */
+export function storeWriteFailureText(writes: StoreWrite[]): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const write of writes) {
+    const line = `${write.key}: ${write.error || 'store write did not succeed'}`;
+    if (seen.has(line)) continue;
+    seen.add(line);
+    parts.push(line);
+  }
+  return `store write failed (${parts.join('; ')})`;
 }
 
 export type EventKind = 'declared' | 'derived';

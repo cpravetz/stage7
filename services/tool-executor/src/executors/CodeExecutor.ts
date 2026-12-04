@@ -601,8 +601,12 @@ async function __execute_tool(toolId, input) {
           // store write silently succeeding while persisting nothing.
           const probe = probePersistenceRoot(dir);
           if (!probe.ok) {
+            const envVar = options.persistenceEnvVar || 'ASSISTANT_HOME';
             throw new Error(
-              `Assistant persistence root ${dir} is not writable (${probe.error}).`,
+              // Name the variable so the fix is actionable, not just a path
+              // (D3's boot-check tests pin this shape).
+              `Set ${envVar} to a writable root: assistant persistence root ${dir} `
+                + `is not writable (${probe.error}).`,
             );
           }
         }
@@ -869,8 +873,11 @@ async def __execute_tool(tool_id, input):
           // loudly rather than let every store write silently vanish.
           const probe = probePersistenceRoot(dir);
           if (!probe.ok) {
+            const envVar = options.persistenceEnvVar || 'ASSISTANT_HOME';
             throw new Error(
-              `Assistant persistence root ${dir} is not writable (${probe.error}).`,
+              // Same actionable shape as the JavaScript path above.
+              `Set ${envVar} to a writable root: assistant persistence root ${dir} `
+                + `is not writable (${probe.error}).`,
             );
           }
         }
@@ -997,11 +1004,13 @@ function cleanupAndResolve(
 ): void {
   try {
     // Read the sidecar before cleanup: it is the only record of what the run wrote,
-    // and it lives in the directory about to be deleted. Read on failure too — the
-    // caller decides whether a failed run's writes are worth announcing, not this
-    // function, and dropping them here would make that decision unrecoverable.
+    // and it lives in the directory about to be deleted. Failed runs keep their
+    // write records too (OD-25 D4): the entries carry their own `ok`/`error`
+    // outcome, so the caller sees which writes landed and which did not — a
+    // failed run's writes used to vanish here, and with them the evidence that
+    // the silent loss ever happened.
     const writes = readWriteLog(sandboxDir);
-    if (writes && result.success) {
+    if (writes) {
       result.storeWrites = writes;
     }
     const loop = readLoopMarker(sandboxDir);

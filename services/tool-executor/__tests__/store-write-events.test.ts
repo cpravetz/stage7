@@ -1,8 +1,10 @@
 import {
   announcedEventIds,
   declaredEventIds,
+  failedStoreWrites,
   storeWriteEventId,
   storeWriteEventIds,
+  storeWriteFailureText,
   type StoreWrite,
 } from '../src/adk/events';
 import type { Tool } from '../src/types';
@@ -105,6 +107,64 @@ describe('storeWriteEventIds', () => {
   it('returns nothing for a run that wrote nothing', () => {
     expect(storeWriteEventIds('career', undefined)).toEqual([]);
     expect(storeWriteEventIds('career', [])).toEqual([]);
+  });
+});
+
+describe('writes reported as failed (OD-25 D4)', () => {
+  it('announces a failure, not created/updated, for a write that did not land', () => {
+    // The whole point of outcome reporting: a write with ok:false never
+    // happened, so announcing `career.ticket.updated` for it would repeat the
+    // silent-loss lie. The run's degraded outcome event carries the failure.
+    const ids = storeWriteEventIds('career', [
+      { key: 'tickets', operation: 'updated', ok: false, error: 'local write failed: EACCES' },
+    ]);
+    expect(ids).toEqual([]);
+  });
+
+  it('keeps announcing a successful write alongside a failed one', () => {
+    const ids = storeWriteEventIds('career', [
+      { key: 'tickets', operation: 'created', ok: true },
+      { key: 'leads', operation: 'created', ok: false, error: 'remote mirror failed with status 400' },
+    ]);
+    expect(ids).toEqual(['career.ticket.created']);
+  });
+
+  it('treats a missing ok as intent, not failure (backward compatible)', () => {
+    // Logs written before outcome reporting carry no ok field; they keep
+    // announcing exactly as they always did.
+    const ids = storeWriteEventIds('career', [
+      { key: 'tickets', operation: 'updated' },
+    ]);
+    expect(ids).toEqual(['career.ticket.updated']);
+  });
+
+  it('separates failed writes from intent-only entries', () => {
+    expect(failedStoreWrites([
+      { key: 'tickets', operation: 'created', ok: true },
+      { key: 'leads', operation: 'created', ok: false, error: 'remote mirror unreachable' },
+      { key: 'profiles/default', operation: 'updated' },
+    ])).toEqual([
+      { key: 'leads', operation: 'created', ok: false, error: 'remote mirror unreachable' },
+    ]);
+    expect(failedStoreWrites(undefined)).toEqual([]);
+  });
+
+  it('names each failed write and its reason once', () => {
+    const text = storeWriteFailureText([
+      { key: 'leads', operation: 'created', ok: false, error: 'remote mirror failed with status 400' },
+      { key: 'leads', operation: 'created', ok: false, error: 'remote mirror failed with status 400' },
+      { key: 'tickets', operation: 'created', ok: false },
+    ]);
+    expect(text).toBe(
+      'store write failed (leads: remote mirror failed with status 400; tickets: store write did not succeed)',
+    );
+  });
+
+  it('suppresses the derived id in announcedEventIds for a failed write', () => {
+    const result = announcedEventIds(undeclared, 'career', { status: 'ok' }, [
+      { key: 'tickets', operation: 'created', ok: false, error: 'local write failed' },
+    ]);
+    expect(result.ids).toEqual([]);
   });
 });
 
