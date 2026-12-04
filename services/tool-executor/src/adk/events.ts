@@ -257,6 +257,10 @@ const COLLECTION_NOUNS: Readonly<Record<string, string>> = {
   // writes announce keep the job-listing noun the per-skill `listPath` key
   // used before the merge.
   'listings/default': 'job-listing',
+  // Audit 2 F2: the per-run discovery ledger (byBoard / failures) moved out of
+  // the listings envelope into its own key. It is run provenance, not records —
+  // name its events for the discovery run rather than a mechanical key path.
+  'listings/discovery-ledger': 'discovery run',
   characters: 'character',
   leads: 'lead',
   profiles: 'profile',

@@ -78,6 +78,15 @@ function defaultAssistantHome() {
 const MIGRATION_ABSENT = {};
 /** Remote skill-store calls are best-effort; never let them stall a skill past this. */
 const REMOTE_TIMEOUT_MS = 2000;
+/** Minimum spacing of mirror-repair attempts per key, so repeated loads cost one remote read. */
+const REPAIR_MIN_INTERVAL_MS = 30000;
+/**
+ * The active context's mirror-repair, set at context creation and called by
+ * {@link mirrorRemoteOutcome} when the store reports a 409 — the one signal
+ * that the two copies of a key have diverged and the local file is the stale
+ * one. Module-scoped because mirrorRemoteOutcome is.
+ */
+let mirrorRepair = null;
 /** LLM completions are long; the port waits as long as the skill budget allows. */
 const LLM_TIMEOUT_MS = Number(process.env.STAGE7_LLM_TIMEOUT_MS) || 120000;
 
@@ -199,6 +208,14 @@ function mirrorRemoteOutcome(key, operation, pending) {
   void pending.then(function (res) {
     if (!res) return; // No artifacts service configured: the local file is the whole store.
     if (!res.ok) {
+      // A 409 means the remote rejected this mirror because its copy had moved
+      // on — the local file was already written, so the two copies of the key
+      // have diverged and the local one is the stale one. Kick the repair so
+      // the divergence is healed at the point it happens instead of waiting
+      // for the next load to discover it (audit 2 F1).
+      if (res.status === 409 && mirrorRepair) {
+        void mirrorRepair(key, true);
+      }
       markWriteOutcome(
         key,
         operation,
@@ -618,6 +635,89 @@ function reconcile(collection, incoming, current) {
   return { records: Array.from(merged.values()), owned: owned };
 }
 
+/**
+ * When was this record's `_rev` written?
+ *
+ * `stampForWrite` embeds the write time (base-36 ms) as the second-to-last
+ * `_rev` segment, precisely so a stale `_rev` is detectably stale — including
+ * ordering two copies of one record by which was written later. Returns null
+ * for a `_rev` that does not follow that shape (a hand-written record, a
+ * record written before stamping), which callers must treat as "cannot be
+ * ordered" rather than guessing an age.
+ */
+function revWrittenAt(doc) {
+  const rev = doc && typeof doc === "object" ? doc._rev : undefined;
+  if (typeof rev !== "string" || !rev) return null;
+  const segments = rev.split("-");
+  if (segments.length < 3) return null;
+  const timeSegment = segments[segments.length - 2];
+  if (!/^[0-9a-z]+$/i.test(timeSegment)) return null;
+  const at = parseInt(timeSegment, 36);
+  return Number.isFinite(at) && at > 0 ? at : null;
+}
+
+/** The array an envelope-style store value wraps, or null. */
+function unwrappedRecords(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  for (const field of ["listings", "items", "ranked", "results", "data"]) {
+    if (Array.isArray(value[field])) return value[field];
+  }
+  return null;
+}
+
+/**
+ * Merge the remote and local copies of one store key into the union both
+ * should agree on (audit 2 F1's repair read path).
+ *
+ * Two array copies union by record id: a record only one side has joins, and
+ * a record both have but with different content is settled by which `_rev`
+ * was written later — "remote wins unless local is ahead by `_rev`". An
+ * unorderable `_rev` defers to the remote copy, the canonical one. When only
+ * one side holds an array wrapped in the store's envelope convention
+ * (`listings`/`items`/`ranked`/`results`/`data`), the wrapped array is what
+ * merges, so an envelope left by an older write migrates instead of being
+ * dropped. Two document (non-array) copies have no record identity to merge
+ * by, so the remote copy wins outright.
+ *
+ * Returns the merged value. Null means "neither side holds records".
+ */
+function mergeStoreCopies(remote, local) {
+  const remoteRecords = Array.isArray(remote)
+    ? remote
+    : unwrappedRecords(remote) || [];
+  const localRecords =
+    Array.isArray(local) ? local : unwrappedRecords(local) || [];
+  if (!Array.isArray(remote) && !Array.isArray(local)) return remote;
+
+  const byId = new Map();
+  const unordered = [];
+  for (const doc of remoteRecords) {
+    const id = recordId(doc);
+    if (id) byId.set(id, doc);
+    else unordered.push(doc);
+  }
+  for (const doc of localRecords) {
+    const id = recordId(doc);
+    if (!id) {
+      // No identity: keep it (dropping data the caller asked to persist is
+      // never a repair), but it cannot be reconciled remotely.
+      unordered.push(doc);
+      continue;
+    }
+    const theirs = byId.get(id);
+    if (!theirs) {
+      byId.set(id, doc);
+      continue;
+    }
+    if (recordHash(theirs) === recordHash(doc)) continue;
+    const remoteAt = revWrittenAt(theirs);
+    const localAt = revWrittenAt(doc);
+    if (localAt !== null && (remoteAt === null || localAt > remoteAt))
+      byId.set(id, doc);
+  }
+  return Array.from(byId.values()).concat(unordered);
+}
+
 /* ------------------------------------------------------------------------- */
 /* Ports that need the host (§4.2)                                           */
 /* ------------------------------------------------------------------------- */
@@ -899,6 +999,67 @@ function createRuntimeContext(opts) {
   }
 
   /**
+   * Heal a diverged local mirror (audit 2 F1).
+   *
+   * The sync read path is deliberately local-only — `load` cannot await — so a
+   * mirror left diverged by a failed remote write (a 409 the store logged but
+   * the local file had already been written for) used to stay diverged
+   * forever: every later read took the stale local copy and never looked at
+   * the remote copy that held the newer records. The repair is fire-and-forget
+   * maintenance, kicked off by `load` and by a mirror outcome of 409: it reads
+   * the remote copy, merges both sides by record id (`mergeStoreCopies` — the
+   * newer `_rev` wins), rewrites the local file when the union differs from
+   * it, and pushes the union back when it holds records the remote lacked.
+   *
+   * It is throttled to one attempt per key per REPAIR_MIN_INTERVAL_MS and
+   * never re-entrantly overlaps itself, so a run that loads a key repeatedly
+   * pays at most one remote read per interval. Like the legacy migration, a
+   * repair does not record a write-log entry — it is the runtime converging a
+   * store's two copies, not a change the run made.
+   */
+  const repairInFlight = new Set();
+  const lastRepairAt = new Map();
+  async function repairMirror(key, force) {
+    if (!skillStoreMirrorBase()) return;
+    if (repairInFlight.has(key)) return;
+    const last = lastRepairAt.get(key) || 0;
+    if (!force && Date.now() - last < REPAIR_MIN_INTERVAL_MS) return;
+    repairInFlight.add(key);
+    lastRepairAt.set(key, Date.now());
+    try {
+      const remote = await readRemote(key);
+      if (remote === null || remote === undefined) return;
+      const local = readLocal(key, MIGRATION_ABSENT);
+      if (local === MIGRATION_ABSENT) {
+        // No local copy: the mirror is the whole store.
+        writeLocal(key, remote);
+        return;
+      }
+      const merged = mergeStoreCopies(remote, local);
+      if (merged === null || merged === undefined) return;
+      if (JSON.stringify(merged) !== JSON.stringify(local)) writeLocal(key, merged);
+      // Push the union back whenever it differs from the remote copy —
+      // including when it equals the local file because the LOCAL side was
+      // ahead (a record whose earlier mirror failed): without this the
+      // remote keeps the stale copy until some unrelated write happens to
+      // overwrite the key.
+      if (JSON.stringify(merged) !== JSON.stringify(remote)) {
+        await remoteCall("POST", key, {
+          data: merged,
+          persistedAt: new Date().toISOString(),
+          source: "skill:mirror-repair",
+          reconcile: Array.isArray(merged),
+        });
+      }
+    } catch (e) {
+      // Best effort, like the migration paths: the local copy stands, and the
+      // next load retries the repair.
+    } finally {
+      repairInFlight.delete(key);
+    }
+  }
+
+  /**
    * Read-through migration, local half (OD-24 D2): on a read of a canonical key
    * whose store is empty, copy the first legacy key that has data into the
    * canonical key before returning it. Deliberately not recorded in the write
@@ -1084,6 +1245,11 @@ function createRuntimeContext(opts) {
     }
   }
 
+  // The repair hook mirrorRemoteOutcome calls on a 409 (audit 2 F1). One
+  // context is active per process; the assignment makes the closure's repair
+  // reachable from module scope.
+  mirrorRepair = repairMirror;
+
   const store = {
     collection,
     getFilePath(key) {
@@ -1099,7 +1265,18 @@ function createRuntimeContext(opts) {
      */
     load(key, defaultValue) {
       migrateLegacyLocal(key);
-      return hydrate(key, readLocal(key, defaultValue));
+      const data = readLocal(key, defaultValue);
+      // Fire-and-forget mirror repair (audit 2 F1): the read above stays
+      // synchronous and local-only — the fast path ~60 handlers depend on —
+      // so this run's first read of a diverged key can still see the stale
+      // local copy. The background remote read merges the diverged copies
+      // (newer `_rev` wins), so the repair lands for any later load of the
+      // same key in this run and, at the latest, for the next run. Documented
+      // tradeoff: the repair is maintenance, not part of the read, so a cold
+      // stale read is corrected asynchronously rather than blocking the run
+      // behind a remote fetch.
+      void repairMirror(key, false);
+      return hydrate(key, data);
     },
     /**
      * Remote-first read: prefers the Mongo-backed artifacts copy and falls back
@@ -1164,17 +1341,27 @@ function createRuntimeContext(opts) {
       const current = readCurrent(key, []);
       const merged = reconcile(key, data, current);
       const currentDocs = Array.isArray(current) ? current : [];
-      // Only stamp records this run touched; a record it merely carried along
-      // keeps the version a previous run wrote.
+      const currentById = new Map();
+      for (const doc of currentDocs) {
+        const id = recordId(doc);
+        if (id) currentById.set(id, doc);
+      }
+      // Stamp only records this run actually changed or created; a record it
+      // merely carried along keeps the `_rev` it read. The mirror reconcile on
+      // the skill-store side uses that read `_rev` to tell "the caller read
+      // this record before it changed" (a real conflict) apart from "the
+      // caller just wrote this content" (a fresh stamp): stamping carried
+      // records replaced every read `_rev` with a fresh one, so the remote
+      // could not tell the two apart and 409'd every modifying save — which
+      // permanently diverged the mirror the repair path then had to heal.
       const stamped = merged.records.map(function (doc) {
         const id = recordId(doc);
-        const touched =
-          !id ||
-          merged.owned.has(id) ||
-          !currentDocs.some(function (c) {
-            return recordId(c) === id;
-          });
-        return touched ? stampForWrite(doc, schemaVersion) : doc;
+        if (!id) return stampForWrite(doc, schemaVersion);
+        const stored = currentById.get(id);
+        if (!stored) return stampForWrite(doc, schemaVersion);
+        if (recordHash(stored) !== recordHash(doc))
+          return stampForWrite(doc, schemaVersion);
+        return doc;
       });
       // After the attempt (OD-25 D4): the log entry says whether the write landed.
       const outcome = writeLocal(key, stamped);

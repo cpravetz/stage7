@@ -75,10 +75,11 @@ const CAREER_APPLY_EXECUTE = createDeclarativeCodeSkill({
       customCoverLetter = (await resolveTemplateContent(input.customCoverLetterTemplate)) || customCoverLetter;
     }
 
-    // The stored file is an OBJECT envelope carrying { listings, byBoard, failures, ... },
-    // written by career-job-discovery. Reading it as a bare array left storedListings as
-    // that envelope, so the .find below threw a TypeError on every run that reached it.
-    // Accept either shape so an older bare-array file still works.
+    // The store is a reconciled array of listing records (audit 2 F2), written
+    // by career-job-discovery / career-job-discovery-fit-ranking. It used to be
+    // an OBJECT envelope carrying { listings, byBoard, failures, ... }, which a
+    // bare-array read turned into a TypeError on every run that reached here.
+    // Accept either shape so a file still holding the old envelope works.
     const storedListingsRaw = ctx.store.load('listings/default', []);
     const storedListings = Array.isArray(storedListingsRaw)
       ? storedListingsRaw

@@ -2411,12 +2411,31 @@ export const CAREER_JOB_DISCOVERY: Tool = createDeclarativeCodeSkill({
 
     // ---------------------------------------------------------------- persist
     //
-    // The stored file is an OBJECT carrying the listings AND the run ledger.
-    // Consumers must read .listings. Writing a bare array here previously
-    // destroyed the byBoard / failures ledger on the next run that wrote to it.
-    ctx.store.save('listings/default', {
-      listings: listings,
-      total: listings.length,
+    // The store is a reconciled ARRAY of listing records (audit 2 F2). The old
+    // object envelope { listings, byBoard, failures, ... } was written verbatim
+    // (reconcile: false), so a discovery run and a ranking run saving
+    // concurrently silently dropped each other's records. An array save
+    // reconciles by record id with real `_rev` conflict detection; the per-run
+    // ledger (byBoard / failures) moves beside it under its own key.
+    //
+    // Read-through: a store still carrying the old envelope (or a bare array
+    // from an even older write) is merged rather than replaced, so listings
+    // earlier runs discovered survive the shape conversion. Nothing prunes the
+    // merged store yet — audit 2 F5 tracks that separately.
+    const existingListings = (function () {
+      const parsed = ctx.store.load('listings/default', null);
+      if (Array.isArray(parsed)) return parsed;
+      if (parsed && Array.isArray(parsed.listings)) return parsed.listings;
+      return [];
+    })();
+    const mergedListings = existingListings.slice();
+    for (const listing of listings) {
+      const idx = mergedListings.findIndex((m: any) => m.id === listing.id);
+      if (idx >= 0) mergedListings[idx] = Object.assign({}, mergedListings[idx], listing);
+      else mergedListings.push(listing);
+    }
+    ctx.store.save('listings/default', mergedListings);
+    ctx.store.save('listings/discovery-ledger', {
       byBoard: byBoard,
       failures: failures.map(function (b) { return { board: b.board, status: b.status, note: b.note }; }),
       failureCount: failures.length,

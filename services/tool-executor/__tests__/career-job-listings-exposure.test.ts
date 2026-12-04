@@ -145,10 +145,12 @@ describe('job postings are exposed as postings, not only as a count', () => {
     const ranked = (out.data!.ranked || []) as Array<{ id: string; title: string }>;
     expect(ranked.length).toBeGreaterThan(0);
 
-    // discovery writes { listings, total, byBoard, failures } — an object, not an array.
+    // discovery writes a reconciled array (F2): concurrent runs merge by id
+    // instead of one envelope clobbering the other. Run provenance lives in
+    // listings/discovery-ledger, not on this file.
     const stored = JSON.parse(fs.readFileSync(path.join(careerHome, 'listings', 'default.json'), 'utf8'));
-    expect(Array.isArray(stored)).toBe(false);
-    expect(Array.isArray(stored.listings)).toBe(true);
+    expect(Array.isArray(stored)).toBe(true);
+    expect(stored.map((l: { id: string }) => l.id)).toContain(ranked[0].id);
 
     const applyOut = await runTool(CAREER_APPLY_EXECUTE, {
       listings: [ranked[0].id],
