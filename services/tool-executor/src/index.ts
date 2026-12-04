@@ -20,6 +20,7 @@ import { healthRouter, requestId } from '@stage7/shared';
 import { toolExecutorErrorMiddleware } from './utils/errorMiddleware';
 import { PluginGenerator } from './services/PluginGenerator';
 import { buildDefaultTools } from './defaultTools';
+import { checkPersistenceRoot } from './utils/persistenceRoot';
 
 process.on('unhandledRejection', (reason, promise) => {
   logger.error({ reason: String(reason) }, 'Unhandled Rejection');
@@ -182,6 +183,20 @@ app.use(toolExecutorErrorMiddleware);
 const PORT = process.env.PORT || 3500;
 
 if (require.main === module) {
+  // Fail fast before listening: skills write through this root, and a root
+  // that cannot be created or written means every store save silently
+  // succeeds while persisting nothing. The check resolves the same root the
+  // executors inject per run and proves it with a probe file.
+  try {
+    checkPersistenceRoot();
+  } catch (err) {
+    logger.error(
+      { err: err instanceof Error ? err.message : String(err) },
+      'Assistant persistence root check failed; refusing to start tool-executor',
+    );
+    process.exit(1);
+  }
+
   app.listen(PORT, () => {
     logger.info({ port: PORT, tools: toolRegistry.list().length }, 'Tool Executor service listening');
   });
