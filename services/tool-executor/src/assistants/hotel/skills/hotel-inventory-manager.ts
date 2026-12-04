@@ -34,14 +34,36 @@ export const INVENTORY_MANAGER_SKILL = createDeclarativeCodeSkill({
   ],
   isSkill: true,
   async handler(input, ctx) {
+    // Audit 1 Fix C: on `hotel.external.stock_level.changed` the stock event
+    // arrives as `upstreamData` and the previous handler read only flat
+    // `input.*` fields — so an event-triggered run either saved a
+    // default-valued record (category 'general', minStockLevel 10) or wrote
+    // nothing, and the event's quantities died with the run.
+    const upstream = (function resolveUpstreamEnvelope() {
+      let envelope = input && input.upstreamData;
+      if (!envelope || typeof envelope !== 'object') return null;
+      if (typeof envelope.output === 'string') {
+        try { envelope = JSON.parse(envelope.output); } catch { return null; }
+      }
+      return envelope && typeof envelope === 'object' ? envelope : null;
+    })();
+    const upstreamData = upstream
+      ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : upstream)
+      : {};
+
+    const itemId = input.itemId || upstreamData.itemId || null;
+    const quantity = input.quantity !== undefined ? input.quantity : upstreamData.quantity;
+    const category = input.category || upstreamData.category || 'general';
+    const minStockLevel = input.minStockLevel || upstreamData.minStockLevel || upstreamData.minStock || 10;
+
     const inventory = ctx.store.load('hotel_inventory');
-    if (input.itemId && input.quantity !== undefined) {
-      const idx = inventory.findIndex((item: any) => item.itemId === input.itemId);
+    if (itemId && quantity !== undefined) {
+      const idx = inventory.findIndex((item: any) => item.itemId === itemId);
       const updatedItem = {
-        itemId: input.itemId,
-        category: input.category || 'general',
-        quantity: input.quantity,
-        minStockLevel: input.minStockLevel || 10,
+        itemId: itemId,
+        category: category,
+        quantity: quantity,
+        minStockLevel: minStockLevel,
         updatedAt: new Date().toISOString(),
       };
       if (idx >= 0) {
@@ -54,7 +76,7 @@ export const INVENTORY_MANAGER_SKILL = createDeclarativeCodeSkill({
         success: true,
         data: { item: updatedItem },
         present: [
-          ctx.render.text('inventory-update', 'Inventory Adjusted', `Item ${input.itemId} quantity adjusted to ${input.quantity}.`),
+          ctx.render.text('inventory-update', 'Inventory Adjusted', `Item ${itemId} quantity adjusted to ${quantity}.`),
         ],
       };
     }

@@ -90,6 +90,26 @@ export const PRODUCT_INSIGHTS_SCHEDULED = createDeclarativeCodeSkill({
       }
 
       const succeeded = results.filter((r) => r.success === true).length;
+
+      // Audit 1 Fix C: the sweep's per-metric results are the run's history —
+      // the previous handler returned them and dropped them, so there was no
+      // record to compare across runs. Durable under product-insight-runs,
+      // appended per run (newest first, bounded), with success counts so a
+      // trend across runs is readable at a glance.
+      if (results.length > 0) {
+        const runs = ctx.store.load('product-insight-runs', []);
+        const runList = Array.isArray(runs) ? runs : [];
+        runList.unshift({
+          id: 'run_' + Date.now(),
+          runAt: new Date().toISOString(),
+          requested: metrics.length,
+          succeeded: succeeded,
+          unreachable: unreachable,
+          results: results,
+        });
+        ctx.store.save('product-insight-runs', runList.slice(0, 60));
+      }
+
       return {
         success: unreachable.length === 0,
         status: unreachable.length === 0 ? 'ok' : 'partial',

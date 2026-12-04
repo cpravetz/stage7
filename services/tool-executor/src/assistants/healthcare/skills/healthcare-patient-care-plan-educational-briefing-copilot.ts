@@ -71,10 +71,25 @@ const healthcarePatientCarePlanEducationalBriefingCopilot = createDeclarativeCod
         };
       }
 
-      const condition = String(input.condition || input.careNeed || '');
-      const goals = Array.isArray(input.goals) ? input.goals : [];
-      const medications = Array.isArray(input.medications) ? input.medications : [];
-      const educationTopics = Array.isArray(input.educationTopics) ? input.educationTopics : [];
+      // Audit 1 Fix C: on the healthcare events the care plan arrives as
+      // `upstreamData` and the previous handler read only flat inputs — so every
+      // event-triggered run returned not-connected and the arriving plan died
+      // with the run. The envelope is the emitting run's result or the external
+      // payload directly, or an executor envelope whose `output` is its JSON.
+      const upstream = (function resolveUpstreamEnvelope() {
+        let envelope = input && input.upstreamData;
+        if (!envelope || typeof envelope !== 'object') return null;
+        if (typeof envelope.output === 'string') {
+          try { envelope = JSON.parse(envelope.output); } catch { return null; }
+        }
+        return envelope && typeof envelope === 'object' ? envelope : null;
+      })();
+      const upstreamData = upstream ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : upstream) : {};
+
+      const condition = String(input.condition || input.careNeed || upstreamData.condition || upstreamData.careNeed || '');
+      const goals = Array.isArray(input.goals) && input.goals.length ? input.goals : (Array.isArray(upstreamData.goals) ? upstreamData.goals : []);
+      const medications = Array.isArray(input.medications) && input.medications.length ? input.medications : (Array.isArray(upstreamData.medications) ? upstreamData.medications : []);
+      const educationTopics = Array.isArray(input.educationTopics) && input.educationTopics.length ? input.educationTopics : (Array.isArray(upstreamData.educationTopics) ? upstreamData.educationTopics : []);
 
       if (!condition || !goals.length || !educationTopics.length) {
         return fail('not-connected', 'Not connected: condition, goals, and education topics are required', 'Input required');
@@ -131,6 +146,23 @@ const healthcarePatientCarePlanEducationalBriefingCopilot = createDeclarativeCod
       lines.push('  - What questions or concerns should the care team address?');
       lines.push('');
       lines.push(SAFETY);
+
+      // Audit 1 Fix C: the briefing is durable under care_reviews, appended per
+      // run (newest first, bounded) — the review trail a clinician works from.
+      const reviews = ctx.store.load('care_reviews', []);
+      const reviewList = Array.isArray(reviews) ? reviews : [];
+      reviewList.unshift({
+        id: 'review_' + Date.now(),
+        kind: 'care-plan-briefing',
+        condition: condition,
+        goals: goalRanked,
+        medications: medicationLines,
+        education: topicLines,
+        createdAt: new Date().toISOString(),
+        source: upstream ? 'event' : 'manual',
+      });
+      ctx.store.save('care_reviews', reviewList.slice(0, 50));
+
       return {
     success: true,
     status: 'local',

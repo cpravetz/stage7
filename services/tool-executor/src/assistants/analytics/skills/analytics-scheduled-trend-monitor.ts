@@ -289,6 +289,28 @@ export const ANALYTICS_SCHEDULED_TREND_MONITOR = createDeclarativeCodeSkill({
 
         const warehouseRequested = sourceMode !== 'local';
         const warehouse = warehouseRequested ? await fetchWarehouse() : { connected: false, status: 'not-executed', rows: [], query: buildQuery(), connector: connectorFromConfig() };
+
+        // Audit 1 Fix C: fetched warehouse rows are the monitor's history — the
+        // previous handler returned them and dropped them, so a later warehouse
+        // outage erased every trend it had observed. Durable under
+        // metrics-history, appended per fetch (newest first, bounded); the
+        // computed insight for this run is appended on the success path below.
+        if (warehouse.connected && warehouse.rows.length) {
+          const history = ctx.store.load('metrics-history', []);
+          const historyList = Array.isArray(history) ? history : [];
+          historyList.unshift({
+            id: 'run_' + Date.now(),
+            runAt: new Date().toISOString(),
+            kind: 'fetch',
+            metric: metric,
+            mode: mode,
+            rowCount: warehouse.rows.length,
+            rows: warehouse.rows,
+            query: warehouse.query,
+            connector: { provider: warehouse.connector.provider, database: warehouse.connector.database, warehouse: warehouse.connector.warehouse },
+          });
+          ctx.store.save('metrics-history', historyList.slice(0, 90));
+        }
         const warehouseRows = warehouse.rows || [];
         const localRows = localStore.data || [];
         const useWarehouse = warehouse.connected && warehouseRows.length > 0;
@@ -321,6 +343,22 @@ export const ANALYTICS_SCHEDULED_TREND_MONITOR = createDeclarativeCodeSkill({
         }
 
         const source = useWarehouse ? 'warehouse' : (warehouseRequested && (warehouse.status === 'unavailable' || warehouse.status === 'not-configured') ? 'local-fallback' : 'local');
+
+        // Audit 1 Fix C: the computed insight joins the run's history so later
+        // runs can compare across dates (appended newest first, bounded).
+        const insightHistory = ctx.store.load('metrics-history', []);
+        const insightList = Array.isArray(insightHistory) ? insightHistory : [];
+        insightList.unshift({
+          id: 'run_' + Date.now(),
+          runAt: new Date().toISOString(),
+          kind: 'insight',
+          metric: metric,
+          mode: mode,
+          source: source,
+          insight: insight,
+        });
+        ctx.store.save('metrics-history', insightList.slice(0, 90));
+
         const result = output(useWarehouse ? 'live' : 'local', source, useWarehouse, warehouse.status, { insight }, null, useWarehouse ? 'Analysis includes live warehouse data.' : (source === 'local-fallback' ? 'Warehouse was unavailable; this analysis uses the local cache and may be stale.' : 'Analysis uses the local metrics cache; it is not live warehouse data.'));
 
         return result;

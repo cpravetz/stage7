@@ -55,16 +55,35 @@ export const GOVERNED_PUBLISHING_CMS_DISPATCHER = createDeclarativeCodeSkill({
       const isLive = input.dryRun === false;
       const approved = input.confirmation === true;
 
+      // Audit 1 Fix C: on `content.external.draft_approval.recorded` the approved
+      // draft arrives as `upstreamData` and the previous handler read only flat
+      // `input.*` strings — so an event-triggered run held an empty draft, hit
+      // the blocking checks, and the approved draft died with the run. The
+      // envelope is the external payload directly, or an executor envelope whose
+      // `output` is the payload's JSON (the shape the career Advisor unwraps).
+      const upstream = (function resolveUpstreamEnvelope() {
+        let envelope = input && input.upstreamData;
+        if (!envelope || typeof envelope !== 'object') return null;
+        if (typeof envelope.output === 'string') {
+          try { envelope = JSON.parse(envelope.output); } catch { return null; }
+        }
+        return envelope && typeof envelope === 'object' ? envelope : null;
+      })();
+      const upstreamDraft = upstream
+        ? (upstream.data && typeof upstream.data === 'object' ? upstream.data
+          : (upstream.payload && typeof upstream.payload === 'object' ? upstream.payload : {}))
+        : {};
+
       // ---- Local governance (always computable) ------------------------------------------
       const NLcheck = /[^a-z0-9]+/g;
-      const title = String(input.title || '').trim();
-      const body = String(input.content || '').trim();
-      const excerpt = String(input.excerpt || '').trim();
-      const slug = String(input.slug || '').trim();
-      const seoTitle = String(input.seoTitle || '').trim();
-      const seoDescription = String(input.seoDescription || '').trim();
-      const channel = String(input.channel || '').trim();
-      const tags = Array.isArray(input.tags) ? input.tags.filter(function (t) { return typeof t === 'string' && t.trim(); }) : [];
+      const title = String(input.title || upstreamDraft.title || '').trim();
+      const body = String(input.content || upstreamDraft.content || upstreamDraft.body || '').trim();
+      const excerpt = String(input.excerpt || upstreamDraft.excerpt || '').trim();
+      const slug = String(input.slug || upstreamDraft.slug || '').trim();
+      const seoTitle = String(input.seoTitle || upstreamDraft.seoTitle || '').trim();
+      const seoDescription = String(input.seoDescription || upstreamDraft.seoDescription || '').trim();
+      const channel = String(input.channel || upstreamDraft.channel || '').trim();
+      const tags = (Array.isArray(input.tags) ? input.tags : (Array.isArray(upstreamDraft.tags) ? upstreamDraft.tags : [])).filter(function (t) { return typeof t === 'string' && t.trim(); });
 
       // Length limits below are SEO conventions, not measurements of the destination system. They are
       // labelled as conventions in the report.
@@ -137,6 +156,35 @@ export const GOVERNED_PUBLISHING_CMS_DISPATCHER = createDeclarativeCodeSkill({
         advisories: advisories.length,
       };
 
+      // Audit 1 Fix C: the approved draft is durable under this Skill's
+      // publishing record, keyed by the derived slug — re-running the same draft
+      // updates its record instead of stacking duplicates, and the stored
+      // outcome (blocked, confirmation-required, not-connected, failed,
+      // dry-run, published) is the state a reviewer acts on.
+      function stagePublishingPayload(outcomeStatus) {
+        if (!title && !body) return;
+        const records = ctx.store.load('publishing-payloads', []);
+        const list = Array.isArray(records) ? records : [];
+        const record = {
+          id: derivedSlug || ('payload_' + Date.now()),
+          slug: derivedSlug || null,
+          channel: channel || null,
+          title: title || null,
+          body: body,
+          excerpt: excerpt || null,
+          seoTitle: seoTitle || null,
+          seoDescription: seoDescription || null,
+          tags: tags,
+          status: outcomeStatus,
+          updatedAt: new Date().toISOString(),
+          source: upstream ? 'event' : 'manual',
+        };
+        const existingIdx = list.findIndex(function (item) { return item && item.id === record.id; });
+        if (existingIdx >= 0) list[existingIdx] = record; else list.unshift(record);
+        // Keyed by slug, so the cap only bounds distinct drafts.
+        ctx.store.save('publishing-payloads', list.slice(0, 50));
+      }
+
       const governanceBlock = (extraTitle, extraBody) => {
         const L = [];
         L.push('This payload was not sent.');
@@ -163,6 +211,7 @@ export const GOVERNED_PUBLISHING_CMS_DISPATCHER = createDeclarativeCodeSkill({
 
       // ---- Ordering of refusals ---------------------------------------------------------
       if (blockers.length > 0) {
+        stagePublishingPayload('blocked');
         const L = governanceBlock('Blocked', 'The payload has blocking issues and was not sent.');
         return { success: false, status: 'blocked', data: payload, present: [{ id: 'report', title: 'Publishing pre-flight blocked', kind: 'text', body: L }] };
       }
@@ -173,6 +222,7 @@ export const GOVERNED_PUBLISHING_CMS_DISPATCHER = createDeclarativeCodeSkill({
       }
 
       if (isLive && !approved) {
+        stagePublishingPayload('confirmation-required');
         const L = governanceBlock('Confirmation required', 'A live publish was requested but explicit confirmation was not received. Nothing was sent.');
         return { success: false, status: 'confirmation-required', data: payload, present: [{ id: 'report', title: 'Publishing confirmation required', kind: 'text', body: L }] };
       }
@@ -231,6 +281,7 @@ export const GOVERNED_PUBLISHING_CMS_DISPATCHER = createDeclarativeCodeSkill({
           : 'The payload passed every check but the send did not succeed: ' + reason + ' Nothing was published.';
 
         const L = governanceBlock(status === 'not-connected' ? 'Not connected' : 'Send failed', outcomeLine);
+        stagePublishingPayload(status);
         return { success: false, status: status, data: Object.assign({}, payload, { dispatched: false }), error: reason, present: [{ id: 'report', title: 'Publishing ' + status, kind: 'text', body: L }] };
       }
 
@@ -287,6 +338,7 @@ export const GOVERNED_PUBLISHING_CMS_DISPATCHER = createDeclarativeCodeSkill({
         { id: 'report', title: isLive ? 'Published' : 'Dry run', kind: 'text', body: L.join(NL) },
         { id: 'coverage', title: 'Coverage', kind: 'text', body: coverageLines.map(function (line) { return '- ' + line; }).join(NL) },
       ];
+      stagePublishingPayload(isLive ? 'published' : 'dry-run');
       return { success: true, data: Object.assign({}, payload, { dispatched: isLive, published: isLive, targetStatus: targetStatus, nested: nestedBody }), present: blocks };
     }
   });

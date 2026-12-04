@@ -88,11 +88,27 @@ export const RESTAURANT_SUPPLY_CHAIN_INVENTORY_REORDER_MANAGER = createDeclarati
         return presentNotice('Not connected', 'Restaurant supply endpoint is not configured in skill configuration. Supply chain operations require a live endpoint. No reorder was placed or modified.');
       }
 
-      const items = Array.isArray(input.items) ? input.items : [];
-      const reorderPoints = input.reorderPoints || {};
-      const safetyStock = input.safetyStock || {};
-      const leadTimes = input.leadTimes || {};
-      const unitCosts = input.unitCosts || {};
+      // Audit 1 Fix C: on `restaurant.external.inventory_reorder.requested` the
+      // inventory levels arrive as `upstreamData` and the previous handler read
+      // only the flat `items` input — so an event-triggered run computed a plan
+      // over zero items and the event's quantities died with the run. The
+      // envelope is the external payload directly, or an executor envelope whose
+      // `output` is the payload's JSON (the shape the career Advisor unwraps).
+      const upstream = (function resolveUpstreamEnvelope() {
+        let envelope = input && input.upstreamData;
+        if (!envelope || typeof envelope !== 'object') return null;
+        if (typeof envelope.output === 'string') {
+          try { envelope = JSON.parse(envelope.output); } catch { return null; }
+        }
+        return envelope && typeof envelope === 'object' ? envelope : null;
+      })();
+      const upstreamData = upstream ? (upstream.data && typeof upstream.data === 'object' ? upstream.data : upstream) : {};
+
+      const items = Array.isArray(input.items) && input.items.length ? input.items : (Array.isArray(upstreamData.items) ? upstreamData.items : []);
+      const reorderPoints = input.reorderPoints || upstreamData.reorderPoints || {};
+      const safetyStock = input.safetyStock || upstreamData.safetyStock || {};
+      const leadTimes = input.leadTimes || upstreamData.leadTimes || {};
+      const unitCosts = input.unitCosts || upstreamData.unitCosts || {};
 
       const reorders = items.map(item => {
         const name = typeof item === 'string' ? item : (item.name || '');
@@ -131,6 +147,24 @@ export const RESTAURANT_SUPPLY_CHAIN_INVENTORY_REORDER_MANAGER = createDeclarati
       }
       lines.push('');
       lines.push(SAFETY);
+
+      // Audit 1 Fix C: the computed reorder plan is durable under
+      // reorder_requests, appended per run (newest first, bounded) — reorder
+      // history survives the run, so the dry-run plan a live order confirms
+      // and later runs can be compared against it.
+      if (reorders.length > 0) {
+        const requests = ctx.store.load('reorder_requests', []);
+        const list = Array.isArray(requests) ? requests : [];
+        list.unshift({
+          id: 'reorder_' + Date.now(),
+          createdAt: new Date().toISOString(),
+          source: upstream ? 'event' : 'manual',
+          reorders: reorders,
+          summary: resultData.summary,
+        });
+        ctx.store.save('reorder_requests', list.slice(0, 30));
+      }
+
       return { success: true, data: resultData, present: [{ id: 'report', title: 'Supply Chain Analysis', kind: 'text', body: lines.join(NL) }] };
     }
   });
