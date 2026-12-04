@@ -41,6 +41,18 @@ const CAREER_PIPELINE_REPORT = createDeclarativeCodeSkill({
   outputSchema: CAREER_PIPELINE_REPORT_OUTPUT,
   triggers: [
     { kind: 'user', phrase_examples: ['How is my pipeline', 'Show my applications', 'What needs follow-up'] },
+    {
+      kind: 'event',
+      eventSource: 'career',
+      // Announced by career-application-execution (declared emitEvent) when a
+      // submission lands in `applications/tracking` — including the delegated
+      // runs inside an "Apply to Selected Jobs" batch. Without this the pipeline
+      // summary only refreshed when a person asked for it, so the report read
+      // stale tracking on exactly the runs that changed it. Auto-apply paths
+      // (fit-ranking's autoApplyThreshold) emit the same id, so every path into
+      // the tracking store re-runs the report.
+      eventId: 'career.application.submitted',
+    },
   ],
   manifest: {
     configSchema: CAREER_BASE_CONFIG_SCHEMA,

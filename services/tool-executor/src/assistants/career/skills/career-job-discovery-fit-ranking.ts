@@ -99,6 +99,15 @@ id: 'career-job-discovery-fit-ranking',
 name: 'Job Search & Fit Ranking',
 description: 'Searches job boards for roles matching your profile, scores fit and ATS compatibility, and ranks opportunities by match quality. Reads the public Greenhouse, Ashby and Lever board APIs with no key required. Reports per-source status so empty results are never silent, and propagates upstream retrieval failures: a search where some job boards could not be reached is reported as status "partial" with a non-null error rather than as a clean ranking. Optionally auto-submits applications to roles meeting an auto-apply threshold via Apply to Jobs.',
 persistenceEnvVar: 'CAREER_HOME',
+// Announced when a run finishes refreshing the shared listings store (this
+// skill rewrites `listings/default` with the merged, ranked rows). Declared
+// rather than left to the write-derived ids on purpose: a run that wrote data
+// announces store-write ids INSTEAD OF the derived completion id
+// (adk/events.ts `announcedEventIds`), so a subscriber keying on
+// `career.career-job-discovery-fit-ranking.completed` would wait forever on
+// exactly the runs that changed the listings. The Market Positioning Advisor
+// subscribes to this id to re-position against the fresh market (OD-24 D3).
+emitEvent: 'career.job_search.ranked',
 inputSchema: JOB_DISCOVERY_FIT_RANKING_INPUT,
 outputSchema: JOB_DISCOVERY_FIT_RANKING_OUTPUT,
 triggers: [
