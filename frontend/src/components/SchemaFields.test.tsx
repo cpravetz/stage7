@@ -459,15 +459,15 @@ describe('SchemaFields reference picker loads the set another skill produced', (
     };
     const { container } = render(<SchemaFields schema={scalarSchema} values={{}} onChange={onChange} />);
     await waitFor(() => {
-      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain('Not connected');
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain('No saved');
     });
-    expect(screen.queryByText('No options yet.')).toBeInTheDocument();
+    expect(screen.queryByText('No saved records yet.')).toBeInTheDocument();
     // No free-text fallback: the identifier has to come from the source system,
     // and a typed value the back end cannot match is worse than an empty list.
     expect(screen.queryByPlaceholderText('Or type a value')).not.toBeInTheDocument();
     const select = container.querySelector('select') as HTMLSelectElement;
     expect(select.options).toHaveLength(1);
-    expect(select.options[0].textContent).toBe('No options available yet');
+    expect(select.options[0].textContent).toBe('No saved records yet');
   });
 
   it('still renders when the reference source cannot be reached', async () => {
@@ -719,5 +719,81 @@ describe('converted record-ID selects (OD-24 D1)', () => {
     });
     (updated.container.querySelectorAll('.skill-reference-picker__option input')[1] as HTMLInputElement).click();
     expect(onChange).toHaveBeenLastCalledWith('characters', ['SARAH', 'MARCUS']);
+  });
+});
+
+
+describe('reference picker empty and failure states', () => {
+  const onChange = vi.fn();
+  const schema: SchemaRecord = {
+    type: 'object',
+    properties: {
+      myField: {
+        type: 'string',
+        format: 'reference',
+        'x-referenceSource': 'someSource',
+      },
+    },
+  };
+
+  beforeEach(() => {
+    sfClearReferenceCache();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it('says there are no saved records yet when the source has none — never "not connected"', async () => {
+    // The real reference-data endpoint answers 200 with an empty set when the
+    // store has no records (services/tool-executor/src/routes/tools.ts).
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { listings: [] } }) })));
+    const { container } = render(<SchemaFields schema={schema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toBe(
+        'No saved Some Source yet — save one and it will appear here.',
+      );
+    });
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain('Not connected');
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain('Connect it');
+  });
+
+  it('says loading failed when the fetch errors, and does not cache the failure', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline in test'); }));
+    const { container } = render(<SchemaFields schema={schema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain("Couldn't load options");
+    });
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain('Not connected');
+
+    // The failure must not poison the cache: a remount retries the fetch, so a
+    // transient backend error does not leave the picker empty until a reload.
+    const second = render(<SchemaFields schema={schema} values={{}} onChange={onChange} />);
+    await waitFor(() => {
+      expect(second.container.querySelector('.skill-reference-picker__hint')?.textContent).toContain("Couldn't load options");
+    });
+    expect(vi.mocked(fetch).mock.calls.length).toBe(2);
+  });
+
+  it('says loading failed on a non-ok response, rather than claiming an empty source', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) })));
+    const { container } = render(<SchemaFields schema={schema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain("Couldn't load options");
+    });
+    expect(container.querySelector('.skill-reference-picker__hint')?.textContent).not.toContain('No saved');
+  });
+
+  it('keeps the count hint when records exist', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { listings: [{ id: 'a', title: 'A' }] } }) })));
+    const { container } = render(<SchemaFields schema={schema} values={{}} onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toBe('1 available from Some Source.');
+    });
   });
 });
