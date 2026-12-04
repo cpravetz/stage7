@@ -7,19 +7,31 @@
  * /api/skill-store/:collection/:key`, plus a key listing per collection.
  *
  * Persistence is layered rather than authoritative. Every write also lands in a
- * local JSON file under `LOCAL_STORE_DIR`, and a read prefers the remote copy
- * but falls back to the local one. That keeps the API usable when the artifacts
- * service is down, which is the common case in local development — the whole
- * point of the fallback is that the store never becomes a hard dependency of
- * skill execution.
+ * local JSON file under the caller's scoped mirror root, and a read prefers the
+ * remote copy but falls back to the local one. That keeps the API usable when
+ * the artifacts service is down, which is the common case in local development
+ * — the whole point of the fallback is that the store never becomes a hard
+ * dependency of skill execution.
+ *
+ * Every record is scoped to its owner (OD-25 D2): the owner arrives as the
+ * gateway-stamped `x-stage7-user-id` header (the sandbox runtime forwards the
+ * run's user the same way), document ids are user-qualified
+ * (`assistant:<userId>:<key>`), and the local mirror lives under that user's
+ * segment of the store root.
  */
 
-import { Router, Response } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
-import { httpRequest, requireTenantContext } from '@stage7/shared';
+import {
+  httpRequest,
+  requireTenantContext,
+  requestUserId,
+  userScopedRoot,
+  verifyTokenWithAuthService,
+} from '@stage7/shared';
 import logger from '../utils/logger';
 
 const router: Router = Router();
@@ -53,7 +65,63 @@ function isValidName(value: unknown): value is string {
   return typeof value === 'string' && SAFE_NAME.test(value) && !value.startsWith('.');
 }
 
-function localPath(collection: string, key?: string): string {
+/**
+ * The owner a request acts as (OD-25 D2).
+ *
+ * The gateway stamps `x-stage7-user-id` from the verified token sub, and the
+ * sandbox runtime forwards the run's user the same way — either is a fact.
+ * A request with neither must be a service-to-service call, which the existing
+ * service-token semantics exempt: it presents a bearer token verified against
+ * the auth service and acts on the deployment-scoped (ownerless) store. A
+ * request with no identity at all is refused, so a user-facing caller can never
+ * fall into the shared scope by omission.
+ */
+interface OwnerRequest extends Request {
+  storeOwner?: string;
+}
+
+const requireStoreOwner = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  const headerUser = requestUserId(req);
+  if (headerUser) {
+    (req as OwnerRequest).storeOwner = headerUser;
+    next();
+    return;
+  }
+  const header = req.headers.authorization;
+  if (typeof header === 'string' && header.startsWith('Bearer ')) {
+    const payload = await verifyTokenWithAuthService(header.slice(7).trim());
+    if (payload) {
+      // Verified bearer: a service token stays ownerless (deployment scope); a
+      // user token owns its own sub.
+      if (payload.type === 'user' && payload.sub) {
+        (req as OwnerRequest).storeOwner = payload.sub;
+      }
+      next();
+      return;
+    }
+  }
+  res.status(401).json({
+    success: false,
+    error: 'User identity required: send the x-stage7-user-id header or a service bearer token',
+  });
+};
+router.use(requireStoreOwner);
+
+/** The owner this request acts as, set by `requireStoreOwner`. */
+function ownerOf(req: Request): string | undefined {
+  return (req as OwnerRequest).storeOwner;
+}
+
+/**
+ * The Mongo document id for a store key. User-scoped ids keep different users'
+ * copies of the same key in different documents; the bare legacy shape remains
+ * for ownerless (service) callers touching pre-identity data.
+ */
+function documentId(collection: string, key: string, owner?: string): string {
+  return owner ? `${collection}:${owner}:${key}` : `${collection}:${key}`;
+}
+
+function localPath(root: string, collection: string, key?: string): string {
   // Additional defense-in-depth: ensure inputs are path-safe
   if (!SAFE_NAME.test(collection) || collection.startsWith('.')) {
     throw new Error('Invalid collection name');
@@ -61,14 +129,15 @@ function localPath(collection: string, key?: string): string {
   if (key && (!SAFE_NAME.test(key) || key.startsWith('.'))) {
     throw new Error('Invalid key name');
   }
-  return path.join(LOCAL_STORE_DIR, collection, key ? `${key}.json` : '');
+  return path.join(root, collection, key ? `${key}.json` : '');
 }
 
 /**
- * Resolve a path and confirm it stays inside the store root. Guards against
- * traversal via a crafted `collection`/`key` even if the regex ever loosens.
+ * Resolve a path and confirm it stays inside the given store root. Guards
+ * against traversal via a crafted `collection`/`key` even if the regex ever
+ * loosens.
  */
-function resolveLocal(collection: string, key?: string): string | null {
+function resolveLocal(root: string, collection: string, key?: string): string | null {
   // Additional defense-in-depth: ensure inputs are path-safe
   if (!SAFE_NAME.test(collection) || collection.startsWith('.')) {
     return null;
@@ -76,10 +145,17 @@ function resolveLocal(collection: string, key?: string): string | null {
   if (key && (!SAFE_NAME.test(key) || key.startsWith('.'))) {
     return null;
   }
-  const target = localPath(collection, key);
+  const target = localPath(root, collection, key);
   const resolved = path.resolve(target);
-  const root = path.resolve(LOCAL_STORE_DIR);
-  return resolved === root || resolved.startsWith(root + path.sep) ? resolved : null;
+  const scopeRoot = path.resolve(root);
+  return resolved === scopeRoot || resolved.startsWith(scopeRoot + path.sep) ? resolved : null;
+}
+
+/** The caller's scoped mirror root: shared base for ownerless, users/<id> otherwise. */
+function mirrorRoot(owner?: string): string {
+  // Same shared resolver the runtime env injection and the reference-data
+  // endpoint use — the user segment logic must not drift between readers.
+  return userScopedRoot(LOCAL_STORE_DIR, owner);
 }
 
 function writeLocal(target: string, record: Record<string, unknown>): void {
@@ -101,13 +177,17 @@ function readLocal(target: string): Record<string, unknown> | null {
 /**
  * Forward to the artifacts service's document API, which is the Mongo-backed
  * store. Returns null on any failure so callers fall back to local files rather
- * than surfacing an outage to a skill.
+ * than surfacing an outage to a skill. The owner rides along as a header so the
+ * documents API scopes every read and write to the same user (OD-25 D2).
  */
-async function artifactsFetch(route: string, init?: { method?: string; body?: string }): Promise<any | null> {
+async function artifactsFetch(owner: string | undefined, route: string, init?: { method?: string; body?: string }): Promise<any | null> {
   if (!ARTIFACTS_URL) return null;
   try {
     const res = await httpRequest(`${ARTIFACTS_URL}/api/artifacts/documents${route}`, {
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(owner ? { 'x-stage7-user-id': owner } : {}),
+      },
       timeoutMs: REMOTE_TIMEOUT_MS,
       ...init,
     });
@@ -129,19 +209,21 @@ function requireName(value: unknown, field: string, res: Response): string | nul
 }
 
 /**
- * Load the stored record for `${collection}:${key}` from whichever layer has it.
+ * Load the stored record for the caller's `${collection}:${key}` from whichever
+ * layer has it.
  *
  * The record is the wrapper we wrote in `POST /:collection/:key` —
- * `{ key, collection, data, persistedAt, source, updatedAt }` — and the skill's
- * actual payload lives under `record.data`. Reads prefer the Mongo-backed
- * artifacts copy and fall back to the local mirror, matching the GET route.
+ * `{ key, collection, owner?, data, persistedAt, source, updatedAt }` — and the
+ * skill's actual payload lives under `record.data`. Reads prefer the
+ * Mongo-backed artifacts copy and fall back to the local mirror, matching the
+ * GET route.
  */
-async function loadRecord(collection: string, key: string): Promise<Record<string, unknown> | null> {
-  const remote = await artifactsFetch(`/${encodeURIComponent(`${collection}:${key}`)}`);
+async function loadRecord(collection: string, key: string, owner?: string): Promise<Record<string, unknown> | null> {
+  const remote = await artifactsFetch(owner, `/${encodeURIComponent(documentId(collection, key, owner))}`);
   if (remote && remote.data !== undefined && typeof remote.data === 'object') {
     return remote.data as Record<string, unknown>;
   }
-  const target = resolveLocal(collection, key);
+  const target = resolveLocal(mirrorRoot(owner), collection, key);
   return target ? readLocal(target) : null;
 }
 
@@ -151,13 +233,13 @@ async function loadRecord(collection: string, key: string): Promise<Record<strin
  * rewritten unconditionally so a later read that loses the artifacts service
  * still sees the filtered array.
  */
-async function saveRecord(collection: string, key: string, record: Record<string, unknown>): Promise<void> {
-  const id = `${collection}:${key}`;
-  await artifactsFetch(`/${encodeURIComponent(id)}`, {
+async function saveRecord(collection: string, key: string, record: Record<string, unknown>, owner?: string): Promise<void> {
+  const id = documentId(collection, key, owner);
+  await artifactsFetch(owner, `/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: JSON.stringify({ data: record }),
   });
-  const target = resolveLocal(collection, key);
+  const target = resolveLocal(mirrorRoot(owner), collection, key);
   if (target) {
     try {
       writeLocal(target, record);
@@ -250,6 +332,7 @@ function reconcileCollection(
 }
 
 router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
+  const owner = ownerOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
   const key = requireName(req.params.key, 'key', res);
@@ -264,7 +347,7 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
   // upsert these records.
   let stored: unknown;
   if (body.reconcile !== false) {
-    const existing = await loadRecord(collection, key);
+    const existing = await loadRecord(collection, key, owner);
     const result = reconcileCollection(collection, data, existing ? existing.data : null);
     if (result.conflict) {
       res.status(409).json({
@@ -281,23 +364,31 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
     stored = data;
   }
 
+  // The wrapper record carries its owner so a document query can filter on it
+  // without parsing the id (OD-25 D2).
   const record = {
     key,
     collection,
+    ...(owner ? { owner } : {}),
     data: stored,
     persistedAt: body.persistedAt || new Date().toISOString(),
     source: body.source || 'skill-store-api',
     updatedAt: new Date().toISOString(),
   };
 
-  const remote = await artifactsFetch('', {
+  const remote = await artifactsFetch(owner, '', {
     method: 'POST',
-    body: JSON.stringify({ id: `${collection}:${key}`, tenantId: 'stage7', collection, data: record }),
+    body: JSON.stringify({
+      id: documentId(collection, key, owner),
+      tenantId: 'stage7',
+      collection,
+      data: record,
+    }),
   });
 
   // Always mirror locally, even when the remote write succeeded: a later read
   // that loses the artifacts service should still find the value.
-  const target = resolveLocal(collection, key);
+  const target = resolveLocal(mirrorRoot(owner), collection, key);
   if (target) {
     try {
       writeLocal(target, record);
@@ -310,17 +401,18 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
 });
 
 router.get('/:collection/:key', skillStoreLimiter, async (req, res) => {
+  const owner = ownerOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
   const key = requireName(req.params.key, 'key', res);
   if (!key) return;
 
-  const remote = await artifactsFetch(`/${encodeURIComponent(`${collection}:${key}`)}`);
+  const remote = await artifactsFetch(owner, `/${encodeURIComponent(documentId(collection, key, owner))}`);
   if (remote && remote.data !== undefined) {
     return res.json({ success: true, source: 'artifacts', ...remote });
   }
 
-  const target = resolveLocal(collection, key);
+  const target = resolveLocal(mirrorRoot(owner), collection, key);
   const local = target ? readLocal(target) : null;
   if (!local) {
     return res.status(404).json({ success: false, error: 'Key not found' });
@@ -333,6 +425,7 @@ router.get('/:collection/:key', skillStoreLimiter, async (req, res) => {
 // two-segment route would not match anyway, but the explicit order keeps intent
 // unambiguous if a wildcard is ever added at mount time.
 router.delete('/:collection/:key/:itemId', skillStoreWriteLimiter, async (req, res) => {
+  const owner = ownerOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
   const key = requireName(req.params.key, 'key', res);
@@ -340,7 +433,7 @@ router.delete('/:collection/:key/:itemId', skillStoreWriteLimiter, async (req, r
   const itemId = requireName(req.params.itemId, 'itemId', res);
   if (!itemId) return;
 
-  const record = await loadRecord(collection, key);
+  const record = await loadRecord(collection, key, owner);
   if (!record || !Array.isArray(record.data)) {
     // Nothing to filter: the key either doesn't exist or doesn't hold an array.
     // Report success — delete is idempotent and the UX must not surface a 404.
@@ -360,21 +453,22 @@ router.delete('/:collection/:key/:itemId', skillStoreWriteLimiter, async (req, r
   if (removed) {
     record.data = remaining;
     record.updatedAt = new Date().toISOString();
-    await saveRecord(collection, key, record);
+    await saveRecord(collection, key, record, owner);
   }
 
   res.json({ success: true, removed, collection, key, itemId, remaining: remaining.length });
 });
 
 router.delete('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
+  const owner = ownerOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
   const key = requireName(req.params.key, 'key', res);
   if (!key) return;
 
-  await artifactsFetch(`/${encodeURIComponent(`${collection}:${key}`)}`, { method: 'DELETE' });
+  await artifactsFetch(owner, `/${encodeURIComponent(documentId(collection, key, owner))}`, { method: 'DELETE' });
 
-  const target = resolveLocal(collection, key);
+  const target = resolveLocal(mirrorRoot(owner), collection, key);
   let removedLocal = false;
   if (target) {
     try {
@@ -393,13 +487,16 @@ router.delete('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
 });
 
 router.get('/:collection', skillStoreLimiter, async (req, res) => {
+  const owner = ownerOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
 
   const keys = new Set<string>();
-  const remote = await artifactsFetch('/search', {
+  // A user-scoped listing queries only that user's documents (OD-25 D2); an
+  // ownerless service caller keeps the legacy whole-collection listing.
+  const remote = await artifactsFetch(owner, '/search', {
     method: 'POST',
-    body: JSON.stringify({ collection, limit: 1000 }),
+    body: JSON.stringify({ collection, limit: 1000, ...(owner ? { userId: owner } : {}) }),
   });
   const docs = (remote && remote.documents) || remote || [];
   if (Array.isArray(docs)) {
@@ -409,7 +506,7 @@ router.get('/:collection', skillStoreLimiter, async (req, res) => {
     }
   }
 
-  const dir = resolveLocal(collection);
+  const dir = resolveLocal(mirrorRoot(owner), collection);
   if (dir) {
     try {
       if (fs.existsSync(dir)) {

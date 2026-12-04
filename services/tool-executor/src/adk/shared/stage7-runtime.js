@@ -185,6 +185,15 @@ function collectionFromKey(key) {
 }
 
 /**
+ * The run's user (OD-25 D1/D2), set by `createRuntimeContext` and forwarded on
+ * every skill-store request so the API scopes Mongo documents and its local
+ * mirror to the same user whose home root the host injected. A skill process
+ * has exactly one run context, so a module-level value cannot leak across
+ * identities.
+ */
+let currentRunUserId = null;
+
+/**
  * Fire-and-forget remote call against the artifacts skill-store API.
  *
  * Never rejects: persistence is an optimization layered on top of the local
@@ -216,7 +225,11 @@ async function skillStoreRequest(method, key, body) {
       `${base}/api/tool-executor/skill-store/${encodeURIComponent(collectionFromKey(key))}/${encodeURIComponent(key)}`,
       {
         method,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          // Scope the remote mirror to the run's user (OD-25 D2).
+          ...(currentRunUserId ? { "x-stage7-user-id": currentRunUserId } : {}),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller ? controller.signal : undefined,
       },
@@ -519,6 +532,12 @@ function systemPromptFor(schema) {
 
 function createRuntimeContext(opts) {
   const options = opts || {};
+  // The run's user (OD-25 D1/D2): forwarded on remote skill-store calls so the
+  // API scopes persistence to the same user whose home root the host injected.
+  currentRunUserId =
+    typeof options.userId === "string" && options.userId.trim()
+      ? options.userId.trim()
+      : null;
   const input = typeof __tool_input !== "undefined" ? __tool_input : {};
   // Prefer the values the caller passes in. The globals are only a fallback for
   // direct in-module use: this file is pulled in with require(), so it has a

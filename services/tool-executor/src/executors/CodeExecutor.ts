@@ -1,4 +1,4 @@
-import { logger } from '@stage7/shared';
+import { logger, resolveUserScopedRoot } from '@stage7/shared';
 import { getServiceToken } from '../utils/serviceToken';
 import { ToolCredentials, NamedCredentialSource } from '../services/CredentialProvider';
 import fs from 'fs';
@@ -8,7 +8,7 @@ import { randomUUID } from 'crypto';
 import { spawn } from 'child_process';
 import { STORE_WRITE_LOG, LOOP_MARKER } from '../adk/events';
 import type { StoreWrite } from '../adk/events';
-import { resolvePersistenceRoot, checkPersistenceRoot } from '../utils/persistenceRoot';
+import { probePersistenceRoot } from '../utils/persistenceRoot';
 
 export interface CodeExecutionOptions {
   language: 'javascript' | 'typescript' | 'python';
@@ -588,14 +588,23 @@ async function __execute_tool(toolId, input) {
         };
 
         if (options.persistenceEnvVar) {
-          const dir = resolvePersistenceRoot(options.persistenceEnvVar);
+          // Per-user storage scoping (OD-25 D2): the shared resolver resolves
+          // today's effective root, then appends users/<userId> for runs with
+          // an owner. Ownerless scheduled/event runs arrive as _system (D1);
+          // identity-less internal runs keep the deployment-scoped root.
+          const dir = resolveUserScopedRoot(options.persistenceEnvVar, options.runtime?.userId);
           env[options.persistenceEnvVar || 'ASSISTANT_HOME'] = dir;
           env['ASSISTANT_HOME'] = dir;
-          // The root can differ per persistenceEnvVar, so prove it per run: a
-          // bad root fails this run loudly (the executor's catch turns the
-          // throw into a failed result) instead of every store write
-          // silently succeeding while persisting nothing.
-          checkPersistenceRoot(options.persistenceEnvVar);
+          // The root can differ per persistenceEnvVar and per user, so prove
+          // it per run: a bad root fails this run loudly (the executor's
+          // catch turns the throw into a failed result) instead of every
+          // store write silently succeeding while persisting nothing.
+          const probe = probePersistenceRoot(dir);
+          if (!probe.ok) {
+            throw new Error(
+              `Assistant persistence root ${dir} is not writable (${probe.error}).`,
+            );
+          }
         }
 
         for (const [key, value] of Object.entries(resolvedCreds)) {
@@ -850,13 +859,20 @@ async def __execute_tool(tool_id, input):
         };
 
         if (options.persistenceEnvVar) {
-          const dir = resolvePersistenceRoot(options.persistenceEnvVar);
+          // Per-user storage scoping (OD-25 D2) — same shared resolver as the
+          // JavaScript executor above; the segment logic must not drift.
+          const dir = resolveUserScopedRoot(options.persistenceEnvVar, options.runtime?.userId);
           env[options.persistenceEnvVar || 'ASSISTANT_HOME'] = dir;
           env['ASSISTANT_HOME'] = dir;
           // Same per-run proof as the JavaScript path: the root can differ per
-          // persistenceEnvVar, and a bad root must fail this run loudly
-          // rather than let every store write silently vanish.
-          checkPersistenceRoot(options.persistenceEnvVar);
+          // persistenceEnvVar and per user, and a bad root must fail this run
+          // loudly rather than let every store write silently vanish.
+          const probe = probePersistenceRoot(dir);
+          if (!probe.ok) {
+            throw new Error(
+              `Assistant persistence root ${dir} is not writable (${probe.error}).`,
+            );
+          }
         }
 
         for (const [key, value] of Object.entries(resolvedCreds)) {

@@ -20,6 +20,7 @@ export * from './middleware/healthRouter';
 export * from './middleware/requireServiceToken';
 export * from './middleware/requireTenantContext';
 export * from './data/mongo';
+export * from './utils/userScopedRoot';
 export * from './utils/stripTrailingSlashes';
 export * from './utils/brainClient';
 export * from './utils/actionReceiptVerifier';

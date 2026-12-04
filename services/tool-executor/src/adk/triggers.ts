@@ -25,7 +25,10 @@ export const TRIGGER_KINDS: TriggerKind[] = ['user', 'schedule', 'event'];
  * user: legacy records written before the owner field existed, and schedules
  * created by internal callers that never carried an identity (OD-25 D1).
  */
-export const SYSTEM_TRIGGER_OWNER = '_system';
+// Single source of truth in shared (OD-25 D2): the trigger owner and the
+// user-scoped-root resolver must agree on the `_system` segment.
+import { SYSTEM_USER_ID as SYSTEM_TRIGGER_OWNER } from '@stage7/shared';
+export { SYSTEM_TRIGGER_OWNER };
 
 /** The user a record or run belongs to: the captured owner, or the system bucket. */
 export function resolveRecordOwner(owner?: string): string {

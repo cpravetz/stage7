@@ -22,5 +22,10 @@ jobs:
           cache: npm
       - name: Install workspaces
         run: npm ci
+      # adk:validate runs ts-node without a workspace build; ADK sources now
+      # import @stage7/shared, whose main points at dist/, so shared must be
+      # compiled first or ts-node cannot resolve it.
+      - name: Build shared workspace
+        run: npm run build -w @stage7/shared
       - name: Validate Assistant blueprints
         run: npm run adk:validate -w @stage7/tool-executor
