@@ -388,7 +388,11 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
       ? `Couldn't load options${sourceLabel ? ` from ${sourceLabel}` : ''} — retrying...`
       : state.items.length
         ? `${state.items.length} available from ${sourceLabel || sourceId}.`
-        : `No saved ${sourceLabel || 'records'} yet — save one and it will appear here.`;
+        : sourceLabel
+          // Manifest labels are possessive phrases ("your saved profiles"), so the
+          // empty message must not add another one ("No saved your saved profiles").
+          ? `Nothing in ${sourceLabel} yet — save one and it will appear here.`
+          : 'No saved records yet — save one and it will appear here.';
 
   const toggle = (itemValue: string) => {
     if (!multiple) {
