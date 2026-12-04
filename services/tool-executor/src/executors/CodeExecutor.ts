@@ -61,6 +61,12 @@ export interface SandboxRuntimeOptions {
   executionId?: string;
   assistantId?: string;
   tenantId?: string;
+  /**
+   * The run's user, threaded from the API context, the trigger record's owner,
+   * or an event-fired parent (OD-25 D1). Consumed by per-user storage scoping
+   * in D2; D1 only carries it.
+   */
+  userId?: string;
   /** The Skill's declared record version; stamped on every write. */
   schemaVersion?: number;
   /** `{ collectionName: adapter[] }`, each adapter `{ toVersion, upgrade }`. */

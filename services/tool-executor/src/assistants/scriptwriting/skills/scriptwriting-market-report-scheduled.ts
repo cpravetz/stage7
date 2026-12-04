@@ -58,8 +58,8 @@ const SCRIPTWRITING_MARKET_REPORT_SCHEDULED = createDeclarativeCodeSkill({
     // the per-script cast rosters the Scene Copilot persists give the report the
     // character footprint of each script.
     const outlines: Array<Record<string, any>> = ctx.store.load('scene-beat-dialogue', []);
-    const pacingEvaluations: Array<Record<string, any>> = ctx.store.load('narrative-arc-pacing', []);
-    const genreEvaluations: Array<Record<string, any>> = ctx.store.load('genre-market-evaluations', []);
+    const pacingEvaluations: Array<Record<string, unknown>> = ctx.store.load('narrative-arc-pacing', []);
+    const genreEvaluations: Array<Record<string, unknown>> = ctx.store.load('genre-market-evaluations', []);
 
     // A "project" is a stored scene outline: the one record whose producer (the
     // Scene Copilot) stamps genre and audience on every save.

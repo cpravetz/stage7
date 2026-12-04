@@ -531,8 +531,9 @@ router.get(
           try {
             const data = JSON.parse(await readFile(join(dirPath, entry), 'utf-8'))
             if (!data || typeof data !== 'object' || Array.isArray(data)) continue
-            const name = typeof (data as any).personal?.name === 'string' ? (data as any).personal.name.trim() : ''
-            const headline = typeof (data as any).personal?.headline === 'string' ? (data as any).personal.headline.trim() : ''
+            const personal = (data as { personal?: { name?: unknown; headline?: unknown } }).personal
+            const name = typeof personal?.name === 'string' ? personal.name.trim() : ''
+            const headline = typeof personal?.headline === 'string' ? personal.headline.trim() : ''
             const label = name || headline || profileId
             seenProfileIds.add(profileId)
             profiles.push({ value: profileId, label })
@@ -576,7 +577,8 @@ router.get(
             if (!Array.isArray(data)) continue
             for (const record of data) {
               if (!record || typeof record !== 'object') continue
-              const name = typeof (record as any).name === 'string' ? (record as any).name.trim() : ''
+              const recordName = (record as { name?: unknown }).name
+              const name = typeof recordName === 'string' ? recordName.trim() : ''
               if (!name || seenNames.has(name)) continue
               seenNames.add(name)
               characters.push({ value: name, label: name })

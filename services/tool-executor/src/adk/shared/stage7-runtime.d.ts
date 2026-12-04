@@ -108,6 +108,8 @@ export interface Stage7RuntimeContextOptions {
   executionId?: string;
   assistantId?: string;
   tenantId?: string;
+  /** The run's user (OD-25 D1); per-user storage scoping consumes it in D2. */
+  userId?: string;
   /** `{ brainUrl, workerUrl, toolExecutorUrl }` for the llm / knowledge / chat ports. */
   endpoints?: {
     brainUrl?: string;

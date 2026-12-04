@@ -375,8 +375,8 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
         // keyed by normalized name so a re-run updates a character instead of
         // duplicating it. Every scriptwriting skill for this script reads the
         // same key, so the roster is written once and read everywhere.
-        const existingCast: Array<Record<string, any>> = ctx.store.load('characters/' + scriptId, []);
-        const byName: Record<string, any> = {};
+        const existingCast: Array<Record<string, unknown>> = ctx.store.load('characters/' + scriptId, []);
+        const byName: Record<string, Record<string, unknown>> = {};
         for (const entry of existingCast) {
           if (entry && entry.name) byName[String(entry.name)] = entry;
         }
