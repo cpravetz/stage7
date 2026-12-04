@@ -82,6 +82,17 @@ const JOB_MARKET_POSITIONING_EVALUATOR = createDeclarativeCodeSkill({
       // resume-type save only; cover-letter saves never fire it.
       eventId: 'career.resume.uploaded',
     },
+    {
+      kind: 'event',
+      eventSource: 'career',
+      // Announced by career-job-discovery-fit-ranking when a run finishes
+      // refreshing the shared `listings/default` store this Skill ranks against.
+      // Without it a discovery run re-ranked nothing until the next 6am cron or
+      // a resume upload — the market read went stale on exactly the runs that
+      // changed the market. The cron stays as the fallback for changes that
+      // arrive by other means.
+      eventId: 'career.job_search.ranked',
+    },
   ],
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
