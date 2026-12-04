@@ -27,7 +27,12 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/api/workers': {
-        target: 'http://localhost:3200',
+        // Through the gateway, as in production (nginx.conf routes every
+        // /api path there): the gateway verifies the bearer token and stamps
+        // x-stage7-user-id — worker-pool scopes skill-run storage to it, and
+        // without it a save executes ownerless where user-scoped picker reads
+        // never look.
+        target: 'http://localhost:3000',
         changeOrigin: true,
       },
       '/api/vault': {

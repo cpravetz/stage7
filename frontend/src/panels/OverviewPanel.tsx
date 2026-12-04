@@ -3,7 +3,7 @@ import { Entity } from '../stores/entityStore';
 import OutputTemplate from '../components/OutputTemplate';
 import FeedSelector, { buildFeedOptions, type SkillDef, type ProducedFeedEntry } from '../components/FeedSelector';
 import { useAssistantViewStore } from '../stores/assistantViewStore';
-import { SchemaFields, sfGetSchemaProperties as getSchemaProperties } from '../components/SchemaFields';
+import { SchemaFields, sfClearReferenceCache, sfRunTextLandedStoreWrites, sfGetSchemaProperties as getSchemaProperties } from '../components/SchemaFields';
 import WatchControls from '../components/WatchControls';
 import { ApiError } from '../utils/api';
 import { useSpendLimitStore } from '../stores/spendLimitStore';
@@ -136,6 +136,14 @@ export const OverviewPanel = ({
         recordSpendRefusal(new ApiError(res.status, res.statusText, executePath, body));
       }
       setField(entity.id, 'runResults', { ...runResults, [tool.name]: resultText });
+      // A run that landed a store write just changed what the reference pickers
+      // read. Drop the cache so mounted pickers re-fetch now — a cached empty
+      // or pre-save list would otherwise stick until a page reload. The run's
+      // own write log (`storeWrites[].ok`) decides; a run that wrote nothing
+      // leaves the cache — and the pickers — alone.
+      if (sfRunTextLandedStoreWrites(resultText)) {
+        sfClearReferenceCache();
+      }
     } catch (err) {
       setField(entity.id, 'runResults', { ...runResults, [tool.name]: String(err instanceof Error ? err.message : err) });
     } finally {

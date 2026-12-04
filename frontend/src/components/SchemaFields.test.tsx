@@ -14,6 +14,7 @@ import {
   sfReferenceItemsFrom,
   sfReferenceRetryConfig,
   sfRunLandedStoreWrites,
+  sfRunTextLandedStoreWrites,
   SchemaFields,
   type SchemaRecord,
 } from './SchemaFields';
@@ -988,6 +989,38 @@ describe('reference cache: empty-entry expiry and invalidation-driven refetch', 
       expect(sfRunLandedStoreWrites(null)).toBe(false);
       expect(sfRunLandedStoreWrites({ key: 'templates', ok: true })).toBe(false);
       expect(sfRunLandedStoreWrites('ok')).toBe(false);
+    });
+  });
+
+  describe('sfRunTextLandedStoreWrites (the MCP envelope the Overview panel clears on)', () => {
+    it('unwraps the MCP content envelope and accepts an ok:true write log', () => {
+      const body = JSON.stringify({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              output: 'saved',
+              exitCode: 0,
+              storeWrites: [{ key: 'templates', operation: 'created', ok: true }],
+            }),
+          },
+        ],
+      });
+      expect(sfRunTextLandedStoreWrites(body)).toBe(true);
+    });
+
+    it('rejects an envelope whose write log has no accepted entries', () => {
+      const body = JSON.stringify({
+        content: [{ type: 'text', text: JSON.stringify({ storeWrites: [{ key: 'templates', ok: false, error: 'mirror failed' }] }) }],
+      });
+      expect(sfRunTextLandedStoreWrites(body)).toBe(false);
+    });
+
+    it('rejects a body that is not the envelope — error strings, malformed JSON, no text part', () => {
+      expect(sfRunTextLandedStoreWrites('Tool executor returned 502: upstream error')).toBe(false);
+      expect(sfRunTextLandedStoreWrites('{not json')).toBe(false);
+      expect(sfRunTextLandedStoreWrites(JSON.stringify({ content: [{ type: 'text', text: 'plain prose, not json' }] }))).toBe(false);
+      expect(sfRunTextLandedStoreWrites(JSON.stringify({ content: [] }))).toBe(false);
     });
   });
 });
