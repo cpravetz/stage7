@@ -51,8 +51,8 @@ export const careerCanonicalSkills: Tool[] = [
   // Career panel renders, and assistants/career/assistant.json mirrors it. The
   // mirror is checked by worker-pool's assistant-manifest-skills test, so the
   // two cannot drift apart silently.
-  JOB_MARKET_POSITIONING_EVALUATOR,
   RESUME_TEMPLATE_MANAGER,
+  JOB_MARKET_POSITIONING_EVALUATOR,
   JOB_DISCOVERY_FIT_RANKING,
   APPLICATION_EXECUTION_ORCHESTRATOR,
   GOVERNED_APPLICATION_OUTREACH_MANAGER,
