@@ -120,7 +120,15 @@ export interface SfReferenceItem {
 // Fetched reference sets are cached by source so re-rendering a form (or opening a second
 // field off the same source) does not re-request them.
 const sfReferenceCache = new Map<string, SfReferenceItem[]>();
-const sfReferencePending = new Map<string, Promise<SfReferenceItem[]>>();
+const sfReferencePending = new Map<string, Promise<SfReferenceItem[] | null>>();
+
+/**
+ * Automatic retry schedule for a failed reference fetch, in milliseconds. A picker
+ * whose backend hiccups heals itself: fast backoff attempts first, then a steady
+ * poll until the source answers or the form unmounts. Recovery never waits on the
+ * user. Tests shorten or zero these to skip the waits.
+ */
+export const sfReferenceRetryConfig = { delaysMs: [1000, 2000, 4000], pollMs: 15000 };
 
 export const sfClearReferenceCache = (): void => {
   sfReferenceCache.clear();
@@ -340,15 +348,34 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
 
   useEffect(() => {
     let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     if (!sourceId) {
       setState(sfEmptyReferenceState);
       return () => { active = false; };
     }
     setState({ loading: true, items: [], failed: false });
-    void sfFetchReferenceItems(sourceId, valueField, referenceFilter).then((items) => {
-      if (active) setState(items ? { loading: false, items, failed: false } : { loading: false, items: [], failed: true });
-    });
-    return () => { active = false; };
+    // The picker heals itself: fast backoff, then a steady poll, until the source
+    // answers or the form unmounts. Recovery never waits on the user.
+    const attemptFetch = (n: number) => {
+      void sfFetchReferenceItems(sourceId, valueField, referenceFilter).then((items) => {
+        if (!active) return;
+        if (items) {
+          setState({ loading: false, items, failed: false });
+          return;
+        }
+        // Surface the failure immediately — "couldn't load, retrying" — rather than
+        // leaving the user on an indefinite "Loading..." through the backoff waits.
+        setState({ loading: false, items: [], failed: true });
+        const { delaysMs, pollMs } = sfReferenceRetryConfig;
+        const delay = n <= delaysMs.length ? delaysMs[n - 1] : pollMs;
+        // A zero delay retries immediately; retries stop only when the backoff list
+        // is spent AND polling is disabled (pollMs <= 0).
+        if (n > delaysMs.length && pollMs <= 0) return; // polling disabled: terminal failure (tests)
+        timer = setTimeout(() => attemptFetch(n + 1), delay);
+      });
+    };
+    attemptFetch(1);
+    return () => { active = false; if (timer) clearTimeout(timer); };
   }, [sourceId, valueField, referenceFilter]);
 
   const selected = new Set<string>(multiple
@@ -358,7 +385,7 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
   const hint = state.loading
     ? `Loading ${sourceLabel ? `options from ${sourceLabel}` : 'options'}...`
     : state.failed
-      ? `Couldn't load options${sourceLabel ? ` from ${sourceLabel}` : ''} — reopen this form to retry.`
+      ? `Couldn't load options${sourceLabel ? ` from ${sourceLabel}` : ''} — retrying...`
       : state.items.length
         ? `${state.items.length} available from ${sourceLabel || sourceId}.`
         : `No saved ${sourceLabel || 'records'} yet — save one and it will appear here.`;
@@ -407,7 +434,7 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
   if (!multiple) {
     // A select with no free-text escape hatch. The value has to come from the
     // source system, so allowing it to be typed invites an identifier the back end
-    // cannot match; an empty select says plainly that the source is not connected.
+    // cannot match; an empty select says plainly that nothing is saved yet.
     return (
       <div className="skill-reference-picker">
         <div className="skill-reference-picker__hint">{hint}</div>
