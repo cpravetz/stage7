@@ -522,7 +522,6 @@ const SfReferencePicker = ({ fieldId, schema, multiple, value, filter: reference
             <option key={item.value} value={item.value}>{item.label}</option>
           ))}
         </select>
-        {options}
       </div>
     );
   }

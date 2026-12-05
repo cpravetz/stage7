@@ -233,6 +233,113 @@ describe('OverviewPanel user-triggered skill configuration gate', () => {
   });
 });
 
+describe('OverviewPanel automatic-run visibility (OD-27 D2)', () => {
+  const autoTool = { name: 'career-job-market-positioning-evaluator', enabled: true } as unknown as ToolBinding;
+  const autoSkill = {
+    id: 'career-job-market-positioning-evaluator',
+    key: 'career-job-market-positioning-evaluator',
+    name: 'Market Positioning Advisor',
+    description: 'advises',
+    triggers: [{ kind: 'event', eventId: 'career.resume.uploaded' }],
+  };
+
+  function renderAuto(entity: Entity) {
+    return render(
+      <MemoryRouter>
+        <OverviewPanel
+          entity={entity}
+          toolBindings={[autoTool]}
+          availableSkills={[autoSkill as never]}
+          knowledgeEntries={[]}
+          transactionGuidanceEntries={[]}
+          memoryContext={{}}
+          missionInput=""
+          setMissionInput={vi.fn()}
+          recurrence={null}
+          setRecurrence={vi.fn()}
+          recurringMissions={[]}
+          stopRecurringMission={vi.fn()}
+          running={false}
+          runMission={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+  }
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders the latest successful run\'s output in place of the hint', async () => {
+    const entity = makeEntity();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/skill-store/internal/')) {
+        return new Response(JSON.stringify({
+          success: true,
+          data: {
+            skillId: 'career-job-market-positioning-evaluator',
+            runs: [
+              {
+                id: 'run-1',
+                outcome: 'success',
+                result: { success: true, summary: 'Positioning: enterprise reliability.' },
+                recordedAt: '2026-12-05T10:00:00.000Z',
+              },
+            ],
+          },
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    }));
+    renderAuto(entity);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Positioning: enterprise reliability/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/has not been used yet/)).not.toBeInTheDocument();
+  });
+
+  it('renders a failed run as a visible failure with its error text — never as success', async () => {
+    const entity = makeEntity();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/skill-store/internal/')) {
+        return new Response(JSON.stringify({
+          success: true,
+          data: {
+            runs: [{ id: 'run-2', outcome: 'failed', error: 'career-profile-intake returned blocked: no readable profile' }],
+          },
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    }));
+    renderAuto(entity);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Automatic run failed');
+    expect(alert).toHaveTextContent('career-profile-intake returned blocked: no readable profile');
+    expect(screen.queryByText(/has not been used yet/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the static hint when no staged run exists (404)', async () => {
+    const entity = makeEntity();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: false, error: 'Key not found' }), { status: 404 })));
+    renderAuto(entity);
+
+    expect(await screen.findByText(/has not been used yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('degrades gracefully when the event-stage fetch throws', async () => {
+    const entity = makeEntity();
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('network down'); }));
+    renderAuto(entity);
+
+    expect(await screen.findByText(/has not been used yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
 describe('Overview and Memory panel agreement', () => {
   afterEach(() => {
     cleanup();
