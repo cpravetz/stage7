@@ -91,7 +91,7 @@ The Career Assistant loads static domain knowledge from its `knowledge/` directo
 
 ### 3.4 `career-interview-compensation-battlecard-creator`
 * **Purpose:** Prepares custom interview strategy briefings, executive negotiation tactics, and compensation battlecards.
-* **Trigger:** **Event** — Interview scheduled
+* **Trigger:** **User** — "prepare me for this interview" (declared User with phrases; the Event row did not match code)
 * **Inputs Schema:**
   ```json
   {

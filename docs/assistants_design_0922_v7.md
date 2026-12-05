@@ -609,7 +609,7 @@ All three are real, implemented, design-matched Skills. The open item is confirm
 | Executive | 4 | 4 | 2 Skills missing entirely; Domain KB delivery TBD, verify |
 | Legal | 4 | 4 | `matter-document-ops` still exposes `operation`; Domain KB delivery TBD, verify |
 | Sales | 3 | 3 | `outreach-drafting` missing account-brief generation; Domain KB delivery TBD, verify |
-| Event | 3 | 3 | `event-day-of-operations` exposes `operation` (newly flagged); Domain KB delivery TBD, verify |
+| Event | 3 | 3 | `event-day-of-operations` settled as User (OD-28); Domain KB delivery TBD, verify |
 | Restaurant | 5 | 5 | `restaurant-reservations-guest-profile-manager` exposes `operation` (newly flagged); descriptions derived, verify; Domain KB delivery TBD |
 | Content | 1 | 3 | Sequential wiring unverified (§2); descriptions derived, verify; Domain KB delivery TBD |
 | Songwriter | 3 | 4 | Descriptions derived, verify; Domain KB delivery TBD |

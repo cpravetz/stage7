@@ -45,7 +45,7 @@ The Event Assistant loads static domain knowledge from its `knowledge/` director
 
 ### 3.2 `event-vendor-contract-management`
 * **Purpose:** Evaluates vendor bids, tracks contract milestones, and dispatches vendor comms.
-* **Trigger:** **Event** — Vendor milestone reached
+* **Trigger:** **User** — "manage this vendor contract" (OD-28: the contractId is a person's; no producer exists)
 * **Inputs Schema:**
   ```json
   {
