@@ -748,7 +748,7 @@ describe('executeToolCall spend-refusal surfacing (OD-5 finding B)', () => {
           headers: { 'Content-Type': 'application/json' },
         }) as any;
       }
-      return defaultImpl(url, init);
+      return defaultImpl!(url, init);
     });
     return () => (global.fetch as jest.Mock).mockImplementation(defaultImpl);
   }
@@ -840,7 +840,7 @@ describe('chat-driven user identity on skill runs (OD-25 review F2)', () => {
           text: async () => '',
         } as unknown as Response;
       }
-      return defaultImpl(url, init);
+      return defaultImpl!(url, init);
     });
     return () => (global.fetch as jest.Mock).mockImplementation(defaultImpl);
   }

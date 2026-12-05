@@ -8,7 +8,9 @@ import request from 'supertest';
  */
 
 describe('worker-pool terminal error handling (OD-19 D4)', () => {
-  let app: import('express').Express;
+  // Same type the service declares (src/index.ts): express.Application, not the
+  // e.Express factory type — they are not mutually assignable under @types/express 4.
+  let app: import('express').Application;
   const previousEnv = process.env.NODE_ENV;
 
   beforeAll(async () => {
