@@ -1,5 +1,5 @@
 # Stage7 Setup and Launch Script for Windows
-# PowerShell version of setup.sh
+# PowerShell equivalent of setup.sh
 
 $ErrorActionPreference = "Stop" # Exit immediately if a command exits with a non-zero status
 
@@ -62,6 +62,26 @@ function Press-Any-Key-To-Continue {
     Write-Host ""
 }
 
+# Function to test whether an HTTP(S) URL is reachable (curl preferred, Invoke-WebRequest fallback)
+function Test-Url {
+    param (
+        [string]$Url
+    )
+
+    $curl = Get-Command "curl.exe" -ErrorAction SilentlyContinue
+    if ($curl) {
+        $result = & curl.exe -fsS --max-time 3 "$Url" 2>$null
+        return $LASTEXITCODE -eq 0
+    }
+
+    try {
+        $response = Invoke-WebRequest -Uri $Url -TimeoutSec 3 -ErrorAction Stop
+        return $response.StatusCode -lt 400
+    } catch {
+        return $false
+    }
+}
+
 Write-Host "🚀 Stage7 Setup and Launch Script 🚀"
 Write-Host ""
 Write-Host "Profile Structure:"
@@ -72,13 +92,10 @@ Write-Host "  - Use -Assistants to select one, many, or custom assistants"
 Write-Host ""
 
 # --- Parse parameters ---
-$SelectedAssistants = ""
 param(
     [string]$Assistants = ""
 )
-if ($Assistants) {
-    $SelectedAssistants = $Assistants
-}
+$SelectedAssistants = $Assistants
 
 # --- 1. Check for Docker and Docker Compose prerequisites ---
 Write-Host "Checking prerequisites: Docker and Docker Compose..."
@@ -123,7 +140,7 @@ Write-Host "  - Fill in your API keys (e.g., GROQ_API_KEY) and any other custom 
 Write-Host "  - Ensure 'SHARED_SECRET' and 'ADMIN_SECRET' are left blank for auto-generation,"
 Write-Host "    unless you want to set them manually."
 Write-Host "  - Set STAGE7_ASSISTANTS to select specific assistants (optional)."
-Write-Host "    Format: comma-separated assistant IDs (e.g., cto-canonical-assistant,hr-canonical-assistant)"
+Write-Host "    Format: comma-separated assistant IDs (e.g., cto,hr)"
 Write-Host "    Leave empty to load all assistants."
 Write-Host "============================================================================"
 Press-Any-Key-To-Continue
@@ -175,9 +192,29 @@ if ([string]::IsNullOrWhiteSpace($SelectedAssistants)) {
     Write-Host "You can select which assistants to deploy:"
     Write-Host "  1) All assistants (default - leave empty)"
     Write-Host "  2) Specific assistants by ID (comma-separated)"
-    Write-Host "     Example: cto-canonical-assistant,hr-canonical-assistant"
+    Write-Host "     Example: cto,hr"
     Write-Host ""
-    Write-Host "Run with -Assistants=<id1,id2,...> or edit STAGE7_ASSISTANTS in .env"
+    Write-Host "Available assistant IDs (from services/worker-pool/assistants/):"
+    $ASSISTANT_DIR = "services/worker-pool/assistants"
+    if (Test-Path $ASSISTANT_DIR) {
+        foreach ($d in Get-ChildItem -Path $ASSISTANT_DIR -Directory) {
+            $id = $d.Name
+            $name = $id
+            $assistantJson = Join-Path $d.FullName "assistant.json"
+            if (Test-Path $assistantJson) {
+                try {
+                    $json = Get-Content $assistantJson -Raw | ConvertFrom-Json
+                    if ($json.name) { $name = "$id ($($json.name))" }
+                } catch {
+                    # fall back to folder name
+                }
+            }
+            Write-Host "    - $name"
+        }
+    } else {
+        Write-Host "    (assistant folder not found at $ASSISTANT_DIR)"
+    }
+    Write-Host "    (Run with -Assistants=<id1,id2,...> or edit STAGE7_ASSISTANTS in .env)"
     Write-Host "============================================================================"
     $SelectedAssistants = Read-Host "Enter STAGE7_ASSISTANTS value (or press Enter for all)"
 }
@@ -194,15 +231,19 @@ if (-not [string]::IsNullOrWhiteSpace($SelectedAssistants)) {
 # --- 3. Tear down any old / orphan containers before rebuilding ---
 Write-Host ""
 Write-Host "Tearing down previous deployment (if any) to free ports and remove orphans..."
-docker compose down --remove-orphans --timeout 30
+docker compose down --remove-orphans
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Warning: docker compose down returned a non-zero exit code. Continuing." -ForegroundColor Yellow
 }
 
 # --- 4. Build Docker images ---
+# Cap BuildKit's internal parallelism to avoid snapshot corruption and
+# context deadline errors when running many builds concurrently under
+# Docker Desktop. 4 is a safe default; lower it if you still see failures.
 Write-Host ""
-Write-Host "Building Docker images..."
-docker compose build --no-cache
+Write-Host "Building Docker images (parallel, BuildKit parallelism capped)..."
+$env:DOCKER_BUILDKIT_MAX_PARALLEL = "4"
+docker compose build --parallel
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Error: Docker compose build failed." -ForegroundColor Red
     exit 1
@@ -214,13 +255,79 @@ Press-Any-Key-To-Continue
 Write-Host ""
 Write-Host "--- Starting Stage7 Services ---"
 Write-Host "Initiating Docker Compose..."
-# The --wait flag ensures Docker Compose waits for services to be healthy
-# The --timeout flag specifies how long to wait for containers to become healthy
-$composeCommand = "docker compose up -d --wait --timeout 300"
-Invoke-Expression $composeCommand
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Error: Docker compose up failed." -ForegroundColor Red
-    Write-Host "Tip: Check container logs with 'docker compose logs <service-name>' for more details." -ForegroundColor Yellow
+
+# Start in dependency tiers. A single monolithic Compose start can leave
+# downstream containers in "Created" when one branch (for example frontend)
+# is slow to initialize.
+function Start-Tier {
+    param (
+        [string[]]$Services
+    )
+    $tierName = $Services -join " "
+    Write-Host "Starting: $tierName"
+    if (-not (docker compose up -d --remove-orphans @Services)) {
+        Write-Host "Error: Docker compose could not start tier: $tierName" -ForegroundColor Red
+        Write-Host ""
+        Write-Host "Container status:"
+        docker compose ps -a
+        Write-Host ""
+        Write-Host "Recent container logs:"
+        docker compose logs --no-color --tail=100 2>&1
+        exit 1
+    }
+}
+
+Start-Tier mongo redis
+Start-Sleep -Seconds 5
+Start-Tier gateway
+Start-Sleep -Seconds 5
+Start-Tier artifacts auth vault worker-pool tool-executor
+Start-Sleep -Seconds 5
+Start-Tier brain agent-runtime temporal frontend
+
+# --- 6. Wait for core service health endpoints ---
+Write-Host ""
+Write-Host "Waiting for core service health endpoints..."
+$WAIT_SECONDS = 300
+$ELAPSED = 0
+$HEALTH_URLS = @(
+    "http://127.0.0.1:3900/api/gateway/health",
+    "http://127.0.0.1:3100/api/brain/health",
+    "http://127.0.0.1:3400/api/agent-runtime/health",
+    "http://127.0.0.1:4100/api/temporal/health",
+    "http://127.0.0.1:4200/api/artifacts/health",
+    "http://127.0.0.1:3500/api/tool-executor/health",
+    "http://127.0.0.1:8080/"
+)
+
+$ALL_READY = $false
+while ($ELAPSED -lt $WAIT_SECONDS) {
+    $ALL_READY = $true
+    foreach ($URL in $HEALTH_URLS) {
+        if (-not (Test-Url -Url $URL)) {
+            $ALL_READY = $false
+            break
+        }
+    }
+    if ($ALL_READY) {
+        break
+    }
+    if ($ELAPSED -eq 60) {
+        Write-Host "Core services are still warming; restarting the application tier once..."
+        docker compose restart brain agent-runtime temporal tool-executor frontend >$null 2>&1
+    }
+    Start-Sleep -Seconds 5
+    $ELAPSED += 5
+}
+
+if (-not $ALL_READY) {
+    Write-Host "Error: Stage7 services did not become ready within ${WAIT_SECONDS} seconds." -ForegroundColor Red
+    Write-Host ""
+    Write-Host "Container status:"
+    docker compose ps -a
+    Write-Host ""
+    Write-Host "Recent container logs:"
+    docker compose logs --no-color --tail=100 2>&1
     exit 1
 }
 
