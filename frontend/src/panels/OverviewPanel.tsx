@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react';
 import { ToolBinding } from '../types/workspace';
 import { Entity } from '../stores/entityStore';
 import OutputTemplate from '../components/OutputTemplate';
@@ -37,6 +38,91 @@ const skillRequiresConfiguration = (
     return required.some((key) => isConfigValueMissing(values[String(key)]));
   }
   return !Object.values(values).some((value) => !isConfigValueMissing(value));
+};
+
+// ---------------------------------------------------------------------------
+// Automatic-run visibility (OD-27 D2)
+//
+// Event- and schedule-triggered skills never show a Run button, so their
+// outcomes were invisible: runResults in assistantViewStore is written only by
+// the Run button's handler. The tool-executor already persists every
+// event-triggered run — envelope, outcome, result, error — in the user-scoped
+// `internal` collection under `event-stage/<skillId>` (EventRunStaging.ts).
+// This panel is the deliberate, owner-scoped read of that record: the latest
+// run's outcome renders in place of the static hint. The collection stays
+// closed to pickers and dashboards; only this panel reads it, and only for the
+// signed-in user's own records.
+// ---------------------------------------------------------------------------
+
+interface EventStageRun {
+  id?: string;
+  outcome?: string;
+  result?: unknown;
+  error?: string;
+  recordedAt?: string;
+  emittedAt?: string;
+}
+
+interface EventStageRecord {
+  runs?: EventStageRun[];
+}
+
+/** The latest non-staged run, newest first — a run still marked `staged` never happened yet. Pure. */
+export const opLatestFinishedRun = (record: EventStageRecord | null | undefined): EventStageRun | null => {
+  const runs = record && Array.isArray(record.runs) ? record.runs : [];
+  const finished = runs.filter((run) => run && (run.outcome === 'success' || run.outcome === 'failed' || run.outcome === 'aborted'));
+  return finished.length > 0 ? finished[0] : null;
+};
+
+/**
+ * Fetch the user-scoped event-stage record for one skill through the gateway.
+ * Resolves null when no record exists (404 — the skill simply has not run) or
+ * when the fetch fails; the caller cannot and must not distinguish the two as
+ * a crash — both degrade to the static hint.
+ */
+export const opFetchEventStage = async (skillId: string): Promise<EventStageRecord | null> => {
+  try {
+    const url = `/api/tool-executor/skill-store/internal/${encodeURIComponent(`event-stage/${skillId}`)}`;
+    const res = await fetch(url, withAuthHeaders());
+    if (!res.ok) return null;
+    const body = await res.json();
+    // The route answers `{ success, source, ...storeRecord }` — the staged
+    // payload rides under the store wrapper's `data` field, and inside it the
+    // skill-store record carries its own `data` field holding `{ skillId, runs }`
+    // (observed live: body.data.data.runs). Unwrap both levels, stopping at the
+    // object that actually holds the runs array so a shape change degrades to
+    // the hint rather than a crash.
+    let record: unknown = body && typeof body === 'object' && (body as Record<string, unknown>).data !== undefined
+      ? (body as Record<string, unknown>).data
+      : body;
+    if (
+      record && typeof record === 'object' && !Array.isArray((record as Record<string, unknown>).runs)
+      && (record as Record<string, unknown>).data && typeof (record as Record<string, unknown>).data === 'object'
+    ) {
+      record = (record as Record<string, unknown>).data;
+    }
+    return record && typeof record === 'object' ? (record as EventStageRecord) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Renders one automatic run's outcome honestly: success shows the result, failure shows the error. */
+const AutomaticRunOutcome = ({ run, outputSchema }: { run: EventStageRun; outputSchema: Record<string, unknown> | undefined }) => {
+  if (run.outcome === 'failed' || run.outcome === 'aborted') {
+    return (
+      <div className="skill-result error" role="alert">
+        <h6>Automatic run {run.outcome}</h6>
+        <div className="result-field">{run.error || 'The run reported failure without an error message.'}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="skill-result success">
+      <h6>Latest automatic run</h6>
+      <OutputTemplate outputSchema={outputSchema} result={run.result} />
+    </div>
+  );
 };
 
 interface OverviewPanelProps {
@@ -108,6 +194,29 @@ export const OverviewPanel = ({
     const skillTriggers = skill?.triggers as Array<{ kind: string }> | undefined;
     return Array.isArray(skillTriggers) && skillTriggers.some((t) => t.kind === 'user');
   };
+
+  // OD-27 D2: hydrate automatic-run outcomes from the user-scoped event-stage
+  // records. Only non-user-triggered skills are fetched — user-triggered skills
+  // already surface their results through runResults. The fetch re-runs when a
+  // user-triggered run lands (runResults identity changes), so an automatic run
+  // dispatched by that save appears without a page reload.
+  const automaticSkillIds = useMemo(
+    () => toolBindings
+      .filter((t) => t.enabled && !isUserTriggered(t))
+      .map((t) => t.name),
+    [toolBindings, availableSkills],
+  );
+  const [eventStage, setEventStage] = useState<Record<string, EventStageRecord | null>>({});
+
+  useEffect(() => {
+    let active = true;
+    automaticSkillIds.forEach((skillId) => {
+      void opFetchEventStage(skillId).then((record) => {
+        if (active) setEventStage((prev) => ({ ...prev, [skillId]: record }));
+      });
+    });
+    return () => { active = false; };
+  }, [automaticSkillIds, runResults]);
 
   const feedOptions = buildFeedOptions(availableSkills as SkillDef[], enabledSkills);
 
@@ -302,11 +411,19 @@ export const OverviewPanel = ({
                             )}
                           </div>
                         </>
-                      ) : hasOutput ? null : (
-                        <p className="hint">
-                          This automatic tool has not been used yet. Output will appear here when it has been used.
-                        </p>
-                      )}
+                      ) : hasOutput ? null : (() => {
+                        // OD-27 D2: an automatic skill's outcome comes from the
+                        // backend event-stage record, not ephemeral runResults.
+                        const stagedRun = opLatestFinishedRun(eventStage[tool.name]);
+                        if (stagedRun) {
+                          return <AutomaticRunOutcome run={stagedRun} outputSchema={outputSchema} />;
+                        }
+                        return (
+                          <p className="hint">
+                            This automatic tool has not been used yet. Output will appear here when it has been used.
+                          </p>
+                        );
+                      })()}
                       {hasOutput && (
                         <OutputTemplate outputSchema={outputSchema} result={toolRunResult} />
                       )}

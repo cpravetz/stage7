@@ -157,6 +157,10 @@ describe('SchemaFields reference picker rendering', () => {
     const select = picker?.querySelector('select');
     expect(select).toBeInTheDocument();
     expect(select).not.toHaveAttribute('multiple');
+    // OD-27 D1: the select is the only control — no radio/checkbox option list
+    // beside it repeating the same choices.
+    expect(picker?.querySelector('.skill-reference-picker__options')).toBeNull();
+    expect(picker?.querySelectorAll('input[type="radio"]')).toHaveLength(0);
   });
 
   it('renders a multi-value (div-based) picker for array-typed reference fields', () => {
@@ -465,7 +469,10 @@ describe('SchemaFields reference picker loads the set another skill produced', (
     await waitFor(() => {
       expect(container.querySelector('.skill-reference-picker__hint')?.textContent).toContain('Nothing in Hotel Reservations Guest Profile yet');
     });
-    expect(screen.queryByText('No saved records yet.')).toBeInTheDocument();
+    // OD-27 D1: the old options list (which rendered its own "No saved records
+    // yet." span) is gone — the select's placeholder option is the only notice.
+    expect(screen.queryByText('No saved records yet.')).not.toBeInTheDocument();
+    expect(container.querySelector('.skill-reference-picker__options')).toBeNull();
     // No free-text fallback: the identifier has to come from the source system,
     // and a typed value the back end cannot match is worse than an empty list.
     expect(screen.queryByPlaceholderText('Or type a value')).not.toBeInTheDocument();
@@ -496,12 +503,18 @@ describe('SchemaFields reference picker loads the set another skill produced', (
       },
     };
     const { container } = render(<SchemaFields schema={scalarSchema} values={{}} onChange={onChange} />);
+    // OD-27 D1: the fetched options land in the select only. The old radio
+    // list beside it is gone — no option nodes, no radio inputs, no options
+    // container outside the select.
     await waitFor(() => {
-      expect(container.querySelectorAll('.skill-reference-picker__option')).toHaveLength(2);
+      expect((container.querySelector('.skill-reference-picker select') as HTMLSelectElement).options.length).toBe(3);
     });
-    const radios = container.querySelectorAll('.skill-reference-picker__option input');
-    expect(radios[0].getAttribute('type')).toBe('radio');
-    (radios[1] as HTMLInputElement).click();
+    expect(container.querySelector('.skill-reference-picker__options')).toBeNull();
+    expect(container.querySelectorAll('.skill-reference-picker__option')).toHaveLength(0);
+    expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    const select = container.querySelector('.skill-reference-picker select') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'Senior Engineer, Payments' } });
     expect(onChange).toHaveBeenCalledWith('targetRole', 'Senior Engineer, Payments');
   });
 });
@@ -595,6 +608,9 @@ describe('converted record-ID selects (OD-24 D1)', () => {
     });
     // No plain textbox for the id any more.
     expect(container.querySelector('input[type="text"]')).toBeNull();
+    // OD-27 D1: and no duplicate radio list beside the select.
+    expect(container.querySelector('.skill-reference-picker__options')).toBeNull();
+    expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(0);
 
     const options = Array.from(container.querySelectorAll('option')) as HTMLOptionElement[];
     expect(options.map((o) => o.textContent)).toContain('Senior Engineer Resume');
@@ -651,6 +667,9 @@ describe('converted record-ID selects (OD-24 D1)', () => {
     const options = Array.from(container.querySelectorAll('option')) as HTMLOptionElement[];
     expect(options.map((o) => o.textContent)).toContain('Ada Lovelace');
     expect(options.map((o) => o.textContent)).not.toContain('default');
+    // OD-27 D1: select only — no duplicate radio list beside it.
+    expect(container.querySelector('.skill-reference-picker__options')).toBeNull();
+    expect(container.querySelectorAll('input[type="radio"]')).toHaveLength(0);
 
     const select = container.querySelector('select') as HTMLSelectElement;
     fireEvent.change(select, { target: { value: 'second' } });
@@ -665,7 +684,12 @@ describe('converted record-ID selects (OD-24 D1)', () => {
     sfClearReferenceCache();
     const { container } = render(<SchemaFields schema={profileIdSchema} values={{}} onChange={onChange} />);
 
-    await waitFor(() => expect(container.querySelector('.skill-reference-picker__empty')).not.toBeNull());
+    // OD-27 D1: the options list is gone; emptiness shows in the select's
+    // placeholder option and the hint, not in a separate list.
+    await waitFor(() => {
+      const select = container.querySelector('select') as HTMLSelectElement | null;
+      expect(select?.options[0]?.textContent).toBe('No saved records yet');
+    });
     expect(container.querySelector('input[type="text"]')).toBeNull();
     // Nothing to pick: the schema's `default: 'default'` keeps the run working.
     expect(onChange).not.toHaveBeenCalled();
