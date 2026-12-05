@@ -73,7 +73,9 @@ const KNOWN_ORDER_DIVERGENCES = ['marketing', 'scriptwriter'];
 
 function folderSkillIds(assistantId: string): string[] {
   const source = SKILL_SOURCES[assistantId];
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  // The tool-executor sources are plain TS files; the sync runtime load is what
+  // keeps this check build-order independent.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const skills = require(path.join(SKILLS_DIR, source[0], 'index.ts'))[source[1]] as Array<{ id: string }>;
   return skills.map((s) => s.id);
 }
@@ -143,15 +145,16 @@ describe('assistant manifests agree with the tool-executor skill folders', () =>
   });
 
   it('keeps the career panel in the intended candidate-workflow order', () => {
-    // The order a candidate actually works in: shape the profile, then resume
-    // and templates, then search, apply, follow up, track, prepare, upskill.
-    // Job Search is deliberately third, not first: it depends on the profile
-    // and the resume being in place, and the ranking it produces is what the
-    // positioning advisor reads.
+    // The order a candidate actually works in: resume and templates first
+    // (reordered deliberately in 8d7eec7), then positioning and the rest of
+    // the workflow: search, apply, follow up, track, prepare, upskill.
+    // Job Search remains third: it depends on the profile and the resume
+    // being in place, and the ranking it produces is what the positioning
+    // advisor reads.
     const career = catalog.find((a) => a.id === 'career')!;
     expect(career.tools.map((t) => t.name)).toEqual([
-      'career-job-market-positioning-evaluator',
       'career-resume-template-manager',
+      'career-job-market-positioning-evaluator',
       'career-job-discovery-fit-ranking',
       'career-application-execution-orchestrator',
       'career-governed-application-outreach-manager',

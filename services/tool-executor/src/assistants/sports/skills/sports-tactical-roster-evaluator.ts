@@ -1,4 +1,3 @@
-// @ts-nocheck
 
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
@@ -78,7 +77,7 @@ export const TACTICAL_ROSTER_EVALUATOR = createDeclarativeCodeSkill({
       const loaded = ctx.store.load('tactical-roster-eval', defaults);
       const store = loaded && typeof loaded === 'object' && !Array.isArray(loaded) ? { ...defaults, ...loaded } : defaults;
 
-      function parseTimeframe(tf) {
+      function parseTimeframe(tf: string): Date {
         const now = new Date();
         if (tf === '7d') return new Date(now.getTime() - 7 * 86400000);
         if (tf === '30d') return new Date(now.getTime() - 30 * 86400000);
@@ -93,7 +92,7 @@ export const TACTICAL_ROSTER_EVALUATOR = createDeclarativeCodeSkill({
       const statsKey = ctx.getCredential ? ctx.getCredential('statsApiKey') : undefined;
       const requestTimeoutMs = Number(ctx.config?.requestTimeoutMs) || 10000;
 
-      async function resolvePlayerMetrics(entityId, opponentId) {
+      async function resolvePlayerMetrics(entityId: string, opponentId: string) {
         const localPlayer = input.playerMetrics || {};
         const localOpponent = input.opponentMetrics || {};
 
@@ -121,7 +120,7 @@ export const TACTICAL_ROSTER_EVALUATOR = createDeclarativeCodeSkill({
               error: 'HTTP ' + res.status,
             };
           }
-          const data = await res.json();
+          const data = (await res.json()) as Record<string, unknown>;
           clearTimeout(timer);
           return {
             playerMetrics: data.player || localPlayer,
@@ -131,17 +130,18 @@ export const TACTICAL_ROSTER_EVALUATOR = createDeclarativeCodeSkill({
           };
         } catch (err) {
           clearTimeout(timer);
+          const message = (err as { message?: string })?.message || String(err);
           return {
             playerMetrics: localPlayer,
             opponentMetrics: localOpponent,
             source: 'local-input-fallback',
             connectivityStatus: 'network-error',
-            error: err && err.message ? err.message : String(err),
+            error: message,
           };
         }
       }
 
-      function computeTacticalEvaluation(entityId, opponentId, playerMetrics, opponentMetrics) {
+      function computeTacticalEvaluation(entityId: string, opponentId: string, playerMetrics: any, opponentMetrics: any, source: string, connectivityStatus: string) {
         const synergyScores = [];
         const weaknessIndices = [];
         const recommendations = [];
@@ -190,6 +190,10 @@ export const TACTICAL_ROSTER_EVALUATOR = createDeclarativeCodeSkill({
         };
 
         return {
+          id: 'tre_' + Buffer.from(entityId + opponentId).toString('base64').slice(0, 12),
+          generatedAt: new Date().toISOString(),
+          source,
+          connectivityStatus,
           entity: entityId,
           opponent: opponentId,
           sport,
@@ -203,11 +207,7 @@ export const TACTICAL_ROSTER_EVALUATOR = createDeclarativeCodeSkill({
       }
 
       const fetched = await resolvePlayerMetrics(entity, opponent);
-      const evaluation = computeTacticalEvaluation(entity, opponent, fetched.playerMetrics, fetched.opponentMetrics);
-      evaluation.id = 'tre_' + Buffer.from(entity + opponent).toString('base64').slice(0, 12);
-      evaluation.generatedAt = new Date().toISOString();
-      evaluation.source = fetched.source;
-      evaluation.connectivityStatus = fetched.connectivityStatus;
+      const evaluation = computeTacticalEvaluation(entity, opponent, fetched.playerMetrics, fetched.opponentMetrics, fetched.source, fetched.connectivityStatus);
 
       store.evaluations.push(evaluation);
       ctx.store.save('tactical-roster-eval', store);

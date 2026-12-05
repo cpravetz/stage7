@@ -90,6 +90,22 @@ describe('tool-executor execution recovery/idempotency', () => {
     expect(retrieved?.status).toBe('completed');
   });
 
+  it('distinguishes a missing execution from an execution still in progress', async () => {
+    const store = createExecutionRecordStore();
+    const exec = new ToolExecutor(new Map(), undefined, createInMemoryEventLog(), store);
+    await expect(exec.submitCredentials('missing-execution', { credentials: {} })).rejects.toMatchObject({
+      statusCode: 409,
+      details: { code: 'EXECUTION_RECORD_UNAVAILABLE' },
+    });
+    await store.save({
+      executionId: 'in-progress', toolId: 'tool', toolName: 'Tool', input: {}, status: 'in_progress', startedAt: new Date(), version: 1,
+    });
+    await expect(exec.submitCredentials('in-progress', { credentials: {} })).rejects.toMatchObject({
+      statusCode: 409,
+      details: { status: 'in_progress' },
+    });
+  });
+
   it('retrieves durable pending credential state and resumes after fresh executor instance', async () => {
     const store = createExecutionRecordStore();
     const exec = new ToolExecutor(new Map(), undefined, createInMemoryEventLog(), store);
@@ -101,22 +117,6 @@ describe('tool-executor execution recovery/idempotency', () => {
         toolName: 'Cred Tool',
         missingCredentials: [{ key: 'api_key', label: 'API Key', source: { envVar: 'API_KEY' } }],
         message: 'missing',
-      });
-
-      it('distinguishes a missing execution from an execution still in progress', async () => {
-        const store = createExecutionRecordStore();
-        const exec = new ToolExecutor(new Map(), undefined, createInMemoryEventLog(), store);
-        await expect(exec.submitCredentials('missing-execution', { credentials: {} })).rejects.toMatchObject({
-          statusCode: 409,
-          details: { code: 'EXECUTION_RECORD_UNAVAILABLE' },
-        });
-        await store.save({
-          executionId: 'in-progress', toolId: 'tool', status: 'in_progress', startedAt: new Date(), version: 1,
-        });
-        await expect(exec.submitCredentials('in-progress', { credentials: {} })).rejects.toMatchObject({
-          statusCode: 409,
-          details: { status: 'in_progress' },
-        });
       });
     });
     const tool: Tool = { ...makeTool('cred-tool', 'webhook'), id: 'cred-tool', name: 'Cred Tool' };

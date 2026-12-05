@@ -210,7 +210,7 @@ describe('trigger record ownership', () => {
 
 describe('event-fired run ownership', () => {
   it('passes the upstream run user to the nested executor', async () => {
-    const nested = jest.fn(async () => execution());
+    const nested = jest.fn(async (_toolId: string, _input: Record<string, unknown>): Promise<Record<string, unknown>> => ({ ...execution() }));
     const dispatcher = new ToolEventDispatcher(null, createInMemoryEventLog(), nested);
     const target = tool({
       id: 'downstream-skill',
@@ -226,7 +226,7 @@ describe('event-fired run ownership', () => {
   });
 
   it('resolves an ownerless event to the system bucket', async () => {
-    const nested = jest.fn(async () => execution());
+    const nested = jest.fn(async (_toolId: string, _input: Record<string, unknown>): Promise<Record<string, unknown>> => ({ ...execution() }));
     const dispatcher = new ToolEventDispatcher(null, createInMemoryEventLog(), nested);
     const target = tool({
       id: 'downstream-skill',

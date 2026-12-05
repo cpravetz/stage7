@@ -1,4 +1,3 @@
-// @ts-nocheck
 
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
@@ -59,7 +58,7 @@ export const BANKROLL_CO_PILOT = createDeclarativeCodeSkill({
       }
       const session = store.sessions[sessionId];
 
-      function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
+      function clamp(n: number, lo: number, hi: number): number { return Math.max(lo, Math.min(hi, n)); }
 
       const kellyFraction = (winProb != null && odds > 1)
         ? clamp(((winProb * odds - 1) / (odds - 1)), 0, 0.25)
