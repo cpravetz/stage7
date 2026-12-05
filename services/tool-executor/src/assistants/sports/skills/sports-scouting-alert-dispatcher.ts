@@ -33,7 +33,18 @@ export const SCOUTING_ALERT_DISPATCHER = createDeclarativeCodeSkill({
   emitEvent: 'sports.scouting_alert.dispatched',
   domainKnowledge: 'Sports scouting, player health monitoring, transfer market tracking',
   triggers: [
-    { kind: 'event', on: 'Player health or transfer state change detected', externalEvent: true, eventId: 'sports.external.transfer_news.published' }
+    // OD-28 D1: was an Event trigger on an external transfer-news event id
+    // with no producer anywhere in `services/`. Per v7 §0.14 — who can produce
+    // the required input — the honest trigger is User; the fetch capability and
+    // its config-supplied `wearableEndpoint` remain unchanged.
+    {
+      kind: 'user',
+      phrase_examples: [
+        'Flag any transfer news on this player',
+        'Set up a scouting alert for Marcus Vale',
+        'Check injury and transfer status for this athlete',
+      ],
+    },
   ],
   isSkill: true,
   manifest: {

@@ -78,7 +78,19 @@ isSkill: true,
 
 DAY_OF_OPERATIONS.domainKnowledge = 'Event day-of operations: check-in workflows, seating assignment, real-time attendance monitoring, issue escalation, and run-of-show execution across event management platforms';
 DAY_OF_OPERATIONS.triggers = [
-  { kind: 'event', on: 'Event day begins', externalEvent: true, eventId: 'event.external.event_day.started' },
+  // OD-28 D1: was an Event trigger on an external event-day event id with no
+  // producer anywhere in `services/`. The required `event` input is a bare
+  // identifier a person supplies — per v7 §0.14 the honest trigger is User.
+  // The unproducible edge is removed entirely (response-drafting precedent:
+  // no declared edge without a producer).
+  {
+    kind: 'user',
+    phrase_examples: [
+      'Run day-of operations for event Austin Gala 2026',
+      'Open the operations dashboard for this event',
+      'Start check-in monitoring for my event',
+    ],
+  },
 ];
 
 export { DAY_OF_OPERATIONS };

@@ -36,7 +36,20 @@ export const MATCHUP_ODDS_EXPLAINER = createDeclarativeCodeSkill({
   outputSchema: sportsResultSchema('Odds explanation result'),
   domainKnowledge: 'Sports odds analysis, implied probability, line movement, expected value',
   triggers: [
-    { kind: 'event', on: 'Odds become available or line movement detected', externalEvent: true, eventId: 'sports.external.odds.updated' },
+    // OD-28 D1: was an Event trigger on an external odds event id with no
+    // producer anywhere in `services/`. Per v7 §0.14 — who can produce the
+    // required input — the honest trigger is User: the odds to explain come
+    // from the person pasting them (oddsA/oddsB are required inputs and the
+    // fallback data source). The fetch capability and its config-supplied
+    // `oddsEndpoint` remain unchanged.
+    {
+      kind: 'user',
+      phrase_examples: [
+        'Explain why the odds moved on this game',
+        'What do these odds imply for Lakers vs Celtics? Odds are -150 / +130.',
+        'Break down the implied probability of this matchup at 2.5 / 1.9',
+      ],
+    },
   ],
   isSkill: true,
   manifest: {

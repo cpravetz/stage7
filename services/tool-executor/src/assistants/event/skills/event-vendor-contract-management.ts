@@ -75,7 +75,19 @@ const VENDOR_CONTRACT_MANAGEMENT = createExternalActionSkill({
 
 VENDOR_CONTRACT_MANAGEMENT.domainKnowledge = 'Event vendor management: vendor sourcing and categorization, contract negotiation and signing, payment scheduling and tracking, invoice generation, and 1099 tax preparation for event vendors';
 VENDOR_CONTRACT_MANAGEMENT.triggers = [
-  { kind: 'event', on: 'Vendor contract request', externalEvent: true, eventId: 'event.external.vendor_contract.requested' },
+  // OD-28 D1: was an Event trigger on an external vendor-contract event id
+  // with no producer anywhere in `services/`. The required `contractId` input
+  // is a person's contract selection — per v7 §0.14 the honest trigger is
+  // User. The unproducible edge is removed entirely (response-drafting
+  // precedent: no declared edge without a producer).
+  {
+    kind: 'user',
+    phrase_examples: [
+      'Pull up this vendor contract for me',
+      'Manage the contract with Kato Catering',
+      'Review the terms of vendor contract VC-1042',
+    ],
+  },
 ];
 
 export { VENDOR_CONTRACT_MANAGEMENT };

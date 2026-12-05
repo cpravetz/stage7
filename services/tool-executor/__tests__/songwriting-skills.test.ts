@@ -113,16 +113,20 @@ describe('Songwriter Creative — Batch A', () => {
   });
 
   describe('trigger classification', () => {
-    it('Songwriter has exactly three user-triggered skills (design §9)', () => {
+    it('Songwriter has exactly four user-triggered skills (design §9)', () => {
       // The prosody evaluator joins the co-creation and lead-sheet skills: it
       // takes the lyrics as its input and blocks without them, so it cannot be
       // driven by an event the way it was declared.
+      // OD-28 D1 (2026-12-05): the genre trend evaluator joins them — reassigned
+      // from a weekly schedule that could never supply its required `genre`
+      // input (no local market-data store exists to sweep).
       const userTriggered = songwritingSkills.filter((s) =>
         (s.triggers || []).some((t) => t.kind === 'user')
       );
-      expect(userTriggered.length).toBe(3);
+      expect(userTriggered.length).toBe(4);
       const userTriggerIds = userTriggered.map((s) => s.id).sort();
       expect(userTriggerIds).toEqual([
+        'songwriter_genre_trend_evaluator',
         'songwriting_lead_sheet_demo_dispatcher',
         'songwriting_lyric_prosody_evaluator',
         'songwriting_musical_lyric_cocreation',

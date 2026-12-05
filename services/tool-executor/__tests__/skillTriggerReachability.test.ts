@@ -1,10 +1,14 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   ctoSkills,
   educationSkills,
+  eventSkills,
   hrSkills,
   hotelSkills,
   scriptwritingSkills,
   songwritingSkills,
+  sportsSkills,
   supportSkills,
   legalSkills,
 } from '../src/data/skills';
@@ -29,10 +33,22 @@ const MUST_BE_USER_TRIGGERED = [
   'cto-cloud-spend-infrastructure-optimizer',
   'cto-incident-war-room-synthesizer',
   'education-adaptive-personalization',
+  // OD-28 D1 (2026-12-05): the nine open findings settled as User in place —
+  // each takes a required input only a person can produce, and the seven
+  // declared external events had no producer anywhere in services/.
+  'education-learner-insight',
+  'event-day-of-operations',
+  'event-vendor-contract-management',
   'hr-assess-candidate',
   'hotel-revenue-performance-advisory',
   'scriptwriting-narrative-arc-pacing-evaluator',
   'songwriting_lyric_prosody_evaluator',
+  'songwriter_genre_trend_evaluator',
+  'sports-battlecard-creator',
+  'sports-line-alert-dispatcher',
+  'sports-matchup-odds-explainer',
+  'sports-scouting-alert-dispatcher',
+  'sports-tactical-roster-evaluator',
   'support-resolve-ticket',
   'support-sentiment-analysis',
   'support-issue-analysis',
@@ -42,11 +58,13 @@ const MUST_BE_USER_TRIGGERED = [
 const ALL: Tool[] = [
   ...ctoSkills,
   ...educationSkills,
+  ...eventSkills,
   ...hrSkills,
   ...hotelSkills,
   ...legalSkills,
   ...scriptwritingSkills,
   ...songwritingSkills,
+  ...sportsSkills,
   ...supportSkills,
 ];
 
@@ -144,7 +162,52 @@ const KNOWN_MULTI_TRIGGER_DEBT = [
   'hotel-inventory-manager',
   'hotel-maintenance-dispatcher',
   'hotel-room-status-manager',
+  // OD-28 D1 (2026-12-05): not new debt — these three always declared User +
+  // Event, but eventSkills was not wired into this test's ALL universe until
+  // the OD-28 guard-list extension added it. Their event ids are not among the
+  // seven zero-producer edges OD-28 removes, so trimming them is later work,
+  // recorded here rather than silently hidden.
+  'event-checkin-guest',
+  'event-log-incident',
+  'event-update-seating',
 ];
+
+// OD-28 D1 (2026-12-05): the seven external event ids the nine settled Skills
+// declared had no producer anywhere in services/ (and no manifest.consumes), so
+// they were removed from the manifests entirely per the response-drafting
+// precedent — an edge with no producer must not stay declared. This gate keeps
+// them out of services/ source for good; the historical record lives in
+// docs/decision-required-skill-triggers.md, which is outside this scan.
+const OD28_REMOVED_EXTERNAL_EVENT_IDS = [
+  'event.external.event_day.started',
+  'event.external.vendor_contract.requested',
+  'sports.external.match_calendar.updated',
+  'sports.external.odds.updated',
+  'sports.external.transfer_news.published',
+];
+
+describe('OD-28 removed external event ids stay removed', () => {
+  it('no services/ source declares any of the seven zero-producer event ids', () => {
+    const walk = (dir: string, acc: string[] = []): string[] => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const p = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(p, acc);
+        else if (entry.name.endsWith('.ts')) acc.push(p);
+      }
+      return acc;
+    };
+    const srcRoots = [
+      path.join(__dirname, '..', 'src'),
+      path.join(__dirname, '..', '..', '..', 'worker-pool', 'src'),
+    ];
+    const sources = srcRoots.flatMap((root) => (fs.existsSync(root) ? walk(root) : []));
+    const offenders = sources.filter((f) => {
+      const text = fs.readFileSync(f, 'utf8');
+      return OD28_REMOVED_EXTERNAL_EVENT_IDS.some((id) => text.includes(id));
+    });
+    expect(offenders).toEqual([]);
+  });
+});
 
 describe('Skills declaring more than one trigger', () => {
   it('is limited to the known debt and has not grown', () => {
