@@ -1,4 +1,3 @@
-// @ts-nocheck
 
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
@@ -76,7 +75,7 @@ export const MATCHUP_ODDS_EXPLAINER = createDeclarativeCodeSkill({
       const oddsApi = String(ctx.config?.oddsEndpoint || '');
       const requestTimeoutMs = Number(ctx.config?.requestTimeoutMs) || 10000;
 
-      async function fetchSportsbookOdds(apiUrl, event) {
+      async function fetchSportsbookOdds(apiUrl: string, event: string) {
         if (!apiUrl) {
           return { ok: false, status: 'not-configured', data: null, error: 'No odds provider configured: set oddsEndpoint in this Skill\'s configuration' };
         }
@@ -88,12 +87,13 @@ export const MATCHUP_ODDS_EXPLAINER = createDeclarativeCodeSkill({
           if (!res.ok) {
             return { ok: false, status: 'http-error', data: null, error: 'HTTP ' + res.status };
           }
-          const data = await res.json();
+          const data = (await res.json()) as Record<string, unknown>;
           clearTimeout(timer);
           return { ok: true, status: 'ok', data };
         } catch (err) {
           clearTimeout(timer);
-          return { ok: false, status: 'network-error', data: null, error: err && err.message ? err.message : String(err) };
+          const message = (err as { message?: string })?.message || String(err);
+          return { ok: false, status: 'network-error', data: null, error: message };
         }
       }
 
@@ -111,12 +111,12 @@ export const MATCHUP_ODDS_EXPLAINER = createDeclarativeCodeSkill({
 
       const stake = Number(input.stake) || 0;
 
-      function impliedProbability(odds) {
+      function impliedProbability(odds: number): number {
         if (odds <= 0) return 0;
         return 1 / odds;
       }
 
-      function calculateEV(odds, winProb, stakeAmount) {
+      function calculateEV(odds: number, winProb: number, stakeAmount: number): number {
         const payout = odds * stakeAmount;
         const ev = (winProb * payout) - stakeAmount;
         return ev;
@@ -137,7 +137,7 @@ export const MATCHUP_ODDS_EXPLAINER = createDeclarativeCodeSkill({
 
       const lineMovement = Array.isArray(input.lineMovement) ? input.lineMovement : [];
       const marketVariance = lineMovement.length > 0
-        ? lineMovement.reduce((sum, lm) => sum + (Math.abs(lm.movement) || 0), 0) / lineMovement.length
+        ? lineMovement.reduce((sum: number, lm: any) => sum + (Math.abs(lm.movement) || 0), 0) / lineMovement.length
         : 0;
 
       const responsiblePlay = {

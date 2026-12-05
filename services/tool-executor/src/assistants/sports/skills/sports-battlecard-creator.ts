@@ -1,4 +1,3 @@
-// @ts-nocheck
 
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
@@ -91,7 +90,7 @@ export const BATTLECARD_CREATOR = createDeclarativeCodeSkill({
       const statsKey = ctx.getCredential ? ctx.getCredential('statsApiKey') : undefined;
       const requestTimeoutMs = Number(ctx.config?.requestTimeoutMs) || 10000;
 
-      async function fetchStatsData(apiUrl) {
+      async function fetchStatsData(apiUrl: string) {
         if (!apiUrl) {
           return { ok: false, status: 'not-configured', data: null, error: 'No stats provider configured: set statsEndpoint in this Skill\'s configuration' };
         }
@@ -107,7 +106,8 @@ export const BATTLECARD_CREATOR = createDeclarativeCodeSkill({
           return { ok: true, status: 'ok', data };
         } catch (err) {
           clearTimeout(timer);
-          return { ok: false, status: 'network-error', data: null, error: err && err.message ? err.message : String(err) };
+          const message = (err as { message?: string })?.message || String(err);
+          return { ok: false, status: 'network-error', data: null, error: message };
         }
       }
 
@@ -118,7 +118,7 @@ export const BATTLECARD_CREATOR = createDeclarativeCodeSkill({
       const keyMatchups = Array.isArray(input.keyMatchups) ? input.keyMatchups : [];
       const situationalPlays = Array.isArray(input.situationalPlays) ? input.situationalPlays : [];
 
-      const matchupCheatSheet = keyMatchups.map((m, i) => ({
+      const matchupCheatSheet = keyMatchups.map((m: any, i: number) => ({
         id: 'mm_' + i,
         player: m.player || 'TBD',
         opponentPlayer: m.opponentPlayer || 'TBD',
@@ -128,22 +128,21 @@ export const BATTLECARD_CREATOR = createDeclarativeCodeSkill({
       }));
 
       const playbook = {
+        id: 'bpc_' + Buffer.from(entity + opponent + situation).toString('base64').slice(0, 12),
+        generatedAt: new Date().toISOString(),
+        source: dataConnected ? 'api-connected' : 'local',
+        connectivityStatus: statsResult.status,
         entity,
         opponent,
         sport,
         situation,
         dataProvider: dataConnected ? 'connected' : 'local-fallback',
         keyMatchups: matchupCheatSheet,
-        situationalPlays: situationalPlays.map((p, i) => ({ id: 'sp_' + i, ...(typeof p === 'string' ? { description: p } : p) })),
+        situationalPlays: situationalPlays.map((p: any, i: number) => ({ id: 'sp_' + i, ...(typeof p === 'string' ? { description: p } : p) })),
         formation: input.formation || 'standard',
         defensiveScheme: input.defensiveScheme || 'standard',
         offensiveScheme: input.offensiveScheme || 'standard',
       };
-
-      playbook.id = 'bpc_' + Buffer.from(entity + opponent + situation).toString('base64').slice(0, 12);
-      playbook.generatedAt = new Date().toISOString();
-      playbook.source = dataConnected ? 'api-connected' : 'local';
-      playbook.connectivityStatus = statsResult.status;
 
       store.cards.push(playbook);
       ctx.store.save('battlecard-archives', store);

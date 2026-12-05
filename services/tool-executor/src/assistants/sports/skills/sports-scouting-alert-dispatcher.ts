@@ -1,4 +1,3 @@
-// @ts-nocheck
 
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
@@ -74,7 +73,7 @@ export const SCOUTING_ALERT_DISPATCHER = createDeclarativeCodeSkill({
       const telemetryApi = String(ctx.config?.wearableEndpoint || '');
       const requestTimeoutMs = Number(ctx.config?.requestTimeoutMs) || 10000;
 
-      async function fetchTelemetryData(apiUrl) {
+      async function fetchTelemetryData(apiUrl: string) {
         if (!apiUrl) {
           return { ok: false, status: 'not-configured', data: null, error: 'No wearable telemetry provider configured: set wearableEndpoint in this Skill\'s configuration' };
         }
@@ -90,7 +89,8 @@ export const SCOUTING_ALERT_DISPATCHER = createDeclarativeCodeSkill({
           return { ok: true, status: 'ok', data };
         } catch (err) {
           clearTimeout(timer);
-          return { ok: false, status: 'network-error', data: null, error: err && err.message ? err.message : String(err) };
+          const message = (err as { message?: string })?.message || String(err);
+          return { ok: false, status: 'network-error', data: null, error: message };
         }
       }
 

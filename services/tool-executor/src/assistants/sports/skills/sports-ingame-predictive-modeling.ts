@@ -1,4 +1,3 @@
-// @ts-nocheck
 
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
@@ -74,25 +73,25 @@ export const SPORTS_PREDICTOR_AD_HOC = createDeclarativeCodeSkill({
       const momentum = input.momentum || 'neutral';
       const timeRemaining = input.timeRemaining || '';
 
-      function computeWinProbability(playByPlay, lineup, momentum) {
+      function computeWinProbability(playByPlay: any[], lineup: any, momentum: string): number {
         let baseProb = 0.5;
         if (lineup && lineup.homeAdvantage) baseProb += 0.05;
         if (momentum === 'strong') baseProb += 0.08;
         else if (momentum === 'weak') baseProb -= 0.08;
         const recentPlays = playByPlay.slice(-10);
-        const scoringRun = recentPlays.filter(p => p.scoringTeam).length;
+        const scoringRun = recentPlays.filter((p: any) => p.scoringTeam).length;
         if (scoringRun > 6) baseProb += 0.06;
         else if (scoringRun < 3) baseProb -= 0.04;
         return Math.max(0.05, Math.min(0.95, baseProb));
       }
 
-      function predictKeyEvents(playByPlay) {
+      function predictKeyEvents(playByPlay: any[]): any[] {
         const predictions = [];
         const recentPlays = playByPlay.slice(-10);
         if (recentPlays.length > 5) {
           predictions.push({ type: 'momentum-shift', confidence: 0.65, window: 'next 5 min' });
         }
-        const turnovers = playByPlay.filter(p => p.eventType === 'turnover');
+        const turnovers = playByPlay.filter((p: any) => p.eventType === 'turnover');
         if (turnovers.length > 4) {
           predictions.push({ type: 'fatigue', confidence: 0.6, window: 'next 8 min' });
         }

@@ -1,4 +1,3 @@
-// @ts-nocheck
 
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
@@ -78,7 +77,7 @@ export const LINE_ALERT_DISPATCHER = createDeclarativeCodeSkill({
       const oddsApi = String(ctx.config?.oddsEndpoint || '');
       const requestTimeoutMs = Number(ctx.config?.requestTimeoutMs) || 10000;
 
-      async function fetchOddsData(apiUrl) {
+      async function fetchOddsData(apiUrl: string) {
         if (!apiUrl) {
           return { ok: false, status: 'not-configured', data: null, error: 'No odds provider configured: set oddsEndpoint in this Skill\'s configuration' };
         }
@@ -94,7 +93,8 @@ export const LINE_ALERT_DISPATCHER = createDeclarativeCodeSkill({
           return { ok: true, status: 'ok', data };
         } catch (err) {
           clearTimeout(timer);
-          return { ok: false, status: 'network-error', data: null, error: err && err.message ? err.message : String(err) };
+          const message = (err as { message?: string })?.message || String(err);
+          return { ok: false, status: 'network-error', data: null, error: message };
         }
       }
 

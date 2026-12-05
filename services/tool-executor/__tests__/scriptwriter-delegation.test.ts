@@ -23,7 +23,7 @@ function runEvaluator(input: Record<string, unknown>, bridge: (toolId: string, a
 
 describe('scriptwriter-genre-market-evaluator delegation', () => {
   it('passes the per-script scriptId to both delegated evaluators', async () => {
-    const bridge = jest.fn(async () => ({ success: false, error: 'unavailable in test' }));
+    const bridge = jest.fn(async (_toolId: string, _args: unknown) => ({ success: false, error: 'unavailable in test' }));
 
     await runEvaluator({ script: 'INT. DINER - NIGHT\n\nANNA\nWe go tonight.', scriptId: 'the-heist' }, bridge);
 
@@ -36,7 +36,7 @@ describe('scriptwriter-genre-market-evaluator delegation', () => {
   });
 
   it('falls back to the shared default roster when the caller sends no scriptId', async () => {
-    const bridge = jest.fn(async () => ({ success: false, error: 'unavailable in test' }));
+    const bridge = jest.fn(async (_toolId: string, _args: unknown) => ({ success: false, error: 'unavailable in test' }));
 
     await runEvaluator({ topic: 'A diner that never closes' }, bridge);
 
