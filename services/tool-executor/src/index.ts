@@ -172,8 +172,13 @@ app.use('/api/tool-executor', chatRoutes);
 
 // Skill persistence. Mounted at the root because the runtime in spawned
 // skill processes addresses it as /api/skill-store, not under the
-// tool-executor prefix.
+// tool-executor prefix. A second mount under the tool-executor prefix keeps
+// the same router reachable through the gateway's /api/tool-executor proxy —
+// the path frontend panels use (OD-27 D2: the Overview panel reads the
+// user-scoped event-stage record through it). One router, two addresses;
+// the owner-scoping lives in the router, not the mount.
 app.use('/api/skill-store', skillStoreRoutes);
+app.use('/api/tool-executor/skill-store', skillStoreRoutes);
 
 // Harness² — the propose–probe–compose loop.
 app.use('/api/tool-executor', harnessRoutes);
