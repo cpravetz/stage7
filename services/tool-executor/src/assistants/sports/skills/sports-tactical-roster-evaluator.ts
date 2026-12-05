@@ -37,7 +37,18 @@ export const TACTICAL_ROSTER_EVALUATOR = createDeclarativeCodeSkill({
   outputSchema: sportsResultSchema('Tactical evaluation result'),
   domainKnowledge: 'Sports tactical analysis, roster optimization, opponent matchup evaluation',
   triggers: [
-    { kind: 'event', on: 'Match calendar entering pre-match window', externalEvent: true, eventId: 'sports.external.match_calendar.updated' },
+    // OD-28 D1: was an Event trigger on an external match-calendar event id
+    // with no producer anywhere in `services/`. Per v7 §0.14 — who can produce
+    // the required input — the honest trigger is User; the fetch capability and
+    // its config-supplied stats-provider endpoint remain unchanged.
+    {
+      kind: 'user',
+      phrase_examples: [
+        'Evaluate the roster for this matchup',
+        'Assess my lineup against the Celtics',
+        'Run a tactical evaluation of tonight’s rotation',
+      ],
+    },
   ],
   isSkill: true,
   manifest: {

@@ -76,7 +76,17 @@ export const songwriterGenreTrendEvaluator = createExternalActionSkill({
   },
   outputSchema: GENRE_TREND_OUTPUT_SCHEMA,
   triggers: [
-    { kind: 'schedule', cadence: 'weekly' },
+    // OD-28 D1: was `{ kind: 'schedule', cadence: 'weekly' }`. The required
+    // `genre` input is a selector only a person can supply — no local market
+    // data store exists to sweep — so per v7 §0.14 the honest trigger is User.
+    {
+      kind: 'user',
+      phrase_examples: [
+        'Evaluate genre trends for indie folk',
+        "What's the market fit for my synth-pop track?",
+        'Analyze pop trends in the US market this month',
+      ],
+    },
   ],
   domainKnowledge: 'Music industry trend analysis, genre evolution tracking, chart performance metrics, streaming data interpretation, audience preference shifts',
   timeoutMs: 120000,

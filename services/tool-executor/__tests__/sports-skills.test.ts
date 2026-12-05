@@ -251,3 +251,93 @@ describe('Handler returns its rendered result', () => {
     expect(result.present[0].body).toBeTruthy();
   });
 });
+
+// OD-28 D3: the same handler-through-executor coverage the line-alert and
+// tactical-roster tests pin, extended to the three skills that only had static
+// source assertions. With the Skill's endpoint config unset, each handler must
+// still succeed — building from the supplied input, marking where the data
+// really came from (connectivityStatus 'not-configured', local-fallback
+// source), persisting the record, and inventing no external data.
+describe('Unconfigured-endpoint path is honest (no fabricated external data)', () => {
+  const runSkill = async (id: string, input: Record<string, unknown>) => {
+    const skill = sportsSkills.find(s => s.id === id)!;
+    const executor = new ToolExecutor(new Map([[skill.id, skill]]));
+    const out = await executor.execute(skill, input);
+    const raw = (out as { output?: { output?: string } }).output?.output;
+    if (typeof raw !== 'string') return raw;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return { success: false, raw };
+    }
+  };
+
+  it('Battlecard-creator reports local-fallback and lands the card in the store', async () => {
+    const result = await runSkill('sports-battlecard-creator', {
+      entity: 'Lakers',
+      opponent: 'Celtics',
+      situation: 'playoff',
+      keyMatchups: [{ player: 'LeBron', opponentPlayer: 'Tatum', advantage: 'experience' }],
+    });
+    expect(result.success).toBe(true);
+    // Honest markers: the stats endpoint is unset, so nothing was fetched.
+    expect(result.connectivityStatus).toBe('not-configured');
+    expect(result.source).toBe('local');
+    expect(result.data.playbook.dataProvider).toBe('local-fallback');
+    expect(result.data.playbook.connectivityStatus).toBe('not-configured');
+    // No fabricated external data: every playbook field traces to the input
+    // or a declared default, and the summary says the stats source was local.
+    expect(result.data.playbook.entity).toBe('Lakers');
+    expect(result.data.playbook.opponent).toBe('Celtics');
+    expect(result.data.playbook.formation).toBe('standard');
+    expect(result.data.playbook.keyMatchups[0].player).toBe('LeBron');
+    expect(result.present[0].body).toContain('local input only');
+    // The store write lands: the archived card is the returned one.
+    expect(result.data.cards.at(-1).id).toBe(result.data.playbook.id);
+  });
+
+  it('Matchup-odds-explainer uses the supplied odds and marks the algorithmic fallback', async () => {
+    const result = await runSkill('sports-matchup-odds-explainer', {
+      event: 'lal-bos-2026',
+      teamA: 'Lakers',
+      teamB: 'Celtics',
+      oddsA: 2.5,
+      oddsB: 1.9,
+    });
+    expect(result.success).toBe(true);
+    expect(result.connectivityStatus).toBe('not-configured');
+    expect(result.source).toBe('algorithmic');
+    expect(result.data.analysis.connectivityStatus).toBe('not-configured');
+    // No fabricated external data: the odds used are exactly the ones the
+    // caller supplied, not numbers from a provider that was never contacted.
+    expect(result.data.analysis.odds.oddsA).toBe(2.5);
+    expect(result.data.analysis.odds.oddsB).toBe(1.9);
+    expect(result.present[0].body).toContain('algorithmic fallback');
+    // The store write lands: the archived analysis is the returned one.
+    expect(result.data.analyses.at(-1).id).toBe(result.data.analysis.id);
+  });
+
+  it('Scouting-alert-dispatcher reports local-only telemetry and lands the alert', async () => {
+    const result = await runSkill('sports-scouting-alert-dispatcher', {
+      entity: 'Marcus Vale',
+      alertType: 'transfer',
+      sport: 'soccer',
+      // Gated Skill: dry-run passes the confirmation check, matching the
+      // handler's own represent default (nothing is ever sent live).
+      dryRun: true,
+    });
+    expect(result.success).toBe(true);
+    expect(result.connectivityStatus).toBe('not-configured');
+    expect(result.source).toBe('local');
+    expect(result.data.alert.connectivityStatus).toBe('not-configured');
+    // No fabricated external data: nothing was read from telemetry, and the
+    // alert says so in both the record and the rendered block.
+    expect(result.data.alert.dataConnected).toBe(false);
+    expect(result.data.alert.healthStatus).toBe('monitoring');
+    expect(result.data.alert.performanceAnomaly).toBeNull();
+    expect(result.present[0].body).toContain('local only');
+    // The store write lands: the archived alert is the returned one.
+    expect(result.data.alerts.at(-1).id).toBe(result.data.alert.id);
+  });
+});
+

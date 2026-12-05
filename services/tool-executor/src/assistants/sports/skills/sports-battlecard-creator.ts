@@ -44,7 +44,18 @@ export const BATTLECARD_CREATOR = createDeclarativeCodeSkill({
   outputSchema: sportsResultSchema('Battlecard result'),
   domainKnowledge: 'Sports scouting, opposition analysis, situational playbook creation',
   triggers: [
-    { kind: 'event', on: 'Match calendar entering pre-match window', externalEvent: true, eventId: 'sports.external.match_calendar.updated' },
+    // OD-28 D1: was an Event trigger on an external match-calendar event id
+    // with no producer anywhere in `services/`. Per v7 §0.14 — who can produce
+    // the required input — the honest trigger is User; the fetch capability and
+    // its config-supplied `statsEndpoint` remain unchanged.
+    {
+      kind: 'user',
+      phrase_examples: [
+        'Build a battlecard for Lakers vs Celtics',
+        'Create the scouting battlecard for this opponent',
+        "Prepare a matchup battlecard for Friday's game",
+      ],
+    },
   ],
   isSkill: true,
   manifest: {

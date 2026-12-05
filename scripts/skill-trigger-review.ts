@@ -42,7 +42,9 @@ function designFor(id: string): { trigger: string } {
   const line = fs.readFileSync(DESIGN, 'utf8').split('\n').find((l) => l.startsWith(`| ${id} |`) || l.startsWith(`| ${id} `));
   if (!line) return { trigger: 'not-in-doc' };
   const c = line.split('|').map((x) => x.trim());
-  return { trigger: (c[4] ?? '?').replace(/\*\*/g, '').split('—')[0].trim() };
+  // Column layout: c[1] id, c[2] description, c[3] trigger, c[4] inputs.
+  // c[4] was the 2026-12-02 defect — it reported the inputs cell as the trigger.
+  return { trigger: (c[3] ?? '?').replace(/\*\*/g, '').split('—')[0].trim() };
 }
 
 const byId = new Map<string, Toolish>();
@@ -133,7 +135,12 @@ for (const [id, tool] of byId) {
   const unused = required.filter((r) => !reads(r));
 
   let obtainsData: string | null = null;
-  if (/\bfetch\s*\(/.test(src)) obtainsData = 'fetch() in handler';
+  // createExternalActionSkill's fetch lives in a generated handler string
+  // (code-skill-factory.ts), not in the skill's own source slice, so the text
+  // searches below cannot see it. The `reads` exemption above already treats
+  // these skills as forwarding every input; they obtain their data the same way.
+  if (isExternalAction) obtainsData = 'generated handler: createExternalActionSkill fetches the configured endpoint';
+  else if (/\bfetch\s*\(/.test(src)) obtainsData = 'fetch() in handler';
   else if (lower.length) obtainsData = `base tool: ${lower.join(', ')}`;
   else if (/tools\.(execute|run|invoke)|__execute_tool|ctx\.tools/.test(src)) obtainsData = 'calls tools.*';
 

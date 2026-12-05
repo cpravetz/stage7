@@ -70,7 +70,17 @@ export const LEARNER_INSIGHT = createExternalActionSkill({
   manifest: { actionLabel: 'Review learner insights' },
   isSkill: true,
   triggers: [
-    { kind: 'schedule', cadence: 'daily' },
+    // OD-28 D1: was `{ kind: 'schedule', cadence: 'daily' }`. The required
+    // `learner` input is a selector only a person can supply — no local learner
+    // store exists to sweep — so per v7 §0.14 the honest trigger is User.
+    {
+      kind: 'user',
+      phrase_examples: [
+        'Check how this learner is progressing',
+        'Pull the insight report for learner Sarah Chen',
+        'Analyze learner performance in my LMS for this student',
+      ],
+    },
   ],
 });
 

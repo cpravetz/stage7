@@ -38,7 +38,18 @@ export const LINE_ALERT_DISPATCHER = createDeclarativeCodeSkill({
   emitEvent: 'sports.line_alert.dispatched',
   domainKnowledge: 'Sports line movement analysis, market odds monitoring, bankroll exposure',
   triggers: [
-    { kind: 'event', on: 'Line movement or odds change detected', externalEvent: true, eventId: 'sports.external.odds.updated' }
+    // OD-28 D1: was an Event trigger on an external odds event id with no
+    // producer anywhere in `services/`. Per v7 §0.14 — who can produce the
+    // required input — the honest trigger is User; the fetch capability and its
+    // config-supplied `oddsEndpoint` remain unchanged.
+    {
+      kind: 'user',
+      phrase_examples: [
+        'Alert me when the line moves on this game',
+        'Watch the spread for Lakers vs Celtics and notify me',
+        'Track the moneyline for tonight’s matchup',
+      ],
+    },
   ],
   isSkill: true,
   manifest: {
