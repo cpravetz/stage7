@@ -5,7 +5,7 @@ import { SecretStore } from './services/SecretStore';
 import { logger } from './utils/logger';
 import { errorHandler, requestId } from '@stage7/shared';
 
-const app: ReturnType<typeof express> = express();
+const app: express.Application = express();
 app.use(requestId());
 app.use(express.json({ limit: '50mb' }));
 

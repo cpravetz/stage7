@@ -8,7 +8,7 @@ import request from 'supertest';
  */
 
 describe('auth terminal error handling (OD-19 D4)', () => {
-  let app: import('express').Express;
+  let app: import('express').Application;
   const previousEnv = process.env.NODE_ENV;
 
   beforeAll(async () => {

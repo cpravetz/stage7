@@ -40,6 +40,7 @@ describe('MissionClient spend attribution', () => {
         taskTitle: 'Answer',
         agentRole: 'mission-director',
         question: 'What is the answer?',
+        resumeCount: 0,
       },
     )
 
@@ -79,6 +80,7 @@ describe('MissionClient spend attribution', () => {
         taskTitle: 'Retry',
         agentRole: 'mission-director',
         question: 'What should change?',
+        resumeCount: 0,
       },
     )
 

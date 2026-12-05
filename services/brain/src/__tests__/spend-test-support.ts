@@ -19,7 +19,7 @@ export class FakeSpendLedger implements SpendLedger {
   reserveCalls = 0;
   reconciles: Array<{ userId: string; periodStart: Date; delta: number }> = [];
 
-  constructor(private failReserves = false) {}
+  constructor(public failReserves = false) {}
 
   private key(userId: string, periodStart: Date): string {
     return `${userId}\u0000${periodStart.toISOString()}`;

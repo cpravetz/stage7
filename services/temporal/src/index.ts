@@ -7,7 +7,7 @@ import { healthRouter, errorHandler, requestId, logger } from '@stage7/shared';
 export { MissionClient } from './client/MissionClient';
 export { TemporalClient } from './client/TemporalClient';
 
-const app: express.Express = express();
+const app: express.Application = express();
 
 app.use(requestId());
 app.use(express.json({ limit: '50mb' }));
