@@ -3,6 +3,7 @@ import request from 'supertest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { requireTenantContext } from '@stage7/shared';
 
 // OD-24 D1: the reference-data endpoint gained `career-profiles` over
 // profiles/<profileId> and `scriptwriting-characters` over the per-script
@@ -14,6 +15,11 @@ import path from 'path';
 describe('reference-data sources for the converted record-ID fields (OD-24 D1, OD-25 D6)', () => {
   const app: Application = express();
   app.use(express.json());
+  // Production mounts every router behind this middleware, which is what turns
+  // the gateway-stamped `x-stage7-user-id` header into the request's user. Without
+  // it the owner-scoped sources silently read the ownerless deployment scope and
+  // a scoping regression would look exactly like "no data yet".
+  app.use(requireTenantContext());
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const toolsRouter = require('../src/routes/tools').default;
   app.use('/', toolsRouter);
@@ -22,6 +28,7 @@ describe('reference-data sources for the converted record-ID fields (OD-24 D1, O
   // endpoint, so a save-then-select round-trip can run against the real pair.
   const storeApp: Application = express();
   storeApp.use(express.json());
+  storeApp.use(requireTenantContext());
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const skillStoreRouter = require('../src/routes/skill-store').default;
   storeApp.use('/skill-store', skillStoreRouter);
@@ -61,18 +68,34 @@ describe('reference-data sources for the converted record-ID fields (OD-24 D1, O
 
   describe('career-profiles source', () => {
     it('returns one option per saved profile, valued by profileId and labelled by name', async () => {
-      writeProfile('default', {
-        id: 'default',
-        personal: { name: 'Ada Lovelace', headline: 'Systems thinker' },
-        targetTitles: ['Engineer'],
+      // Seed where a real run writes (the profile is saved as the skill-store
+      // record `profiles/<id>`); the raw-file probe is the last-resort fallback.
+      // Writing `<home>/profiles/<id>.json` here would only exercise that
+      // fallback — a shape the runtime does not produce — and would pass even if
+      // the canonical read-through were broken.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { writeSkillStoreRecord } = require('../src/services/skillStoreRecords');
+      // A profile is a single document, which the runtime saves with
+      // `reconcile: false` (the document-save path); reconciling it as a
+      // collection would collapse it to an empty array.
+      await writeSkillStoreRecord({
+        collection: 'assistant',
+        key: 'profiles/default',
+        data: { id: 'default', personal: { name: 'Ada Lovelace', headline: 'Systems thinker' }, targetTitles: ['Engineer'] },
+        owner: 'user-a',
+        reconcile: false,
       });
-      writeProfile('second', {
-        id: 'second',
-        personal: { name: 'Grace Hopper', headline: 'Compiler pioneer' },
+      await writeSkillStoreRecord({
+        collection: 'assistant',
+        key: 'profiles/second',
+        data: { id: 'second', personal: { name: 'Grace Hopper', headline: 'Compiler pioneer' } },
+        owner: 'user-a',
+        reconcile: false,
       });
 
       const response = await request(app)
         .get('/tools/reference-data/career-profiles')
+        .set('x-stage7-user-id', 'user-a')
         .expect(200);
 
       expect(response.body).toHaveProperty('success', true);
@@ -173,6 +196,43 @@ describe('reference-data sources for the converted record-ID fields (OD-24 D1, O
 
       expect(response.body).toHaveProperty('success', true);
       expect(response.body.data.listings).toEqual([]);
+    });
+
+    it('reads the canonical user-scoped roster the scene copilot actually writes (not the legacy raw file)', async () => {
+      // The three tests above exercise the last-resort raw-file probe. This one
+      // seeds the canonical `characters/<scriptId>` record under the run's user,
+      // which is what `ctx.store.save` produces at runtime, and reads it as that
+      // user. A regression in the canonical read-through fails here even though
+      // the raw-file tests still pass.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { writeSkillStoreRecord } = require('../src/services/skillStoreRecords');
+      await writeSkillStoreRecord({
+        collection: 'assistant',
+        key: 'characters/canonical-spec',
+        data: [
+          { id: 'char_sarah', name: 'SARAH' },
+          { id: 'char_marcus', name: 'MARCUS' },
+        ],
+        owner: 'writer-1',
+      });
+
+      const response = await request(app)
+        .get('/tools/reference-data/scriptwriting-characters')
+        .set('x-stage7-user-id', 'writer-1')
+        .query({ filter: 'scriptId=canonical-spec' })
+        .expect(200);
+
+      expect(response.body).toHaveProperty('success', true);
+      expect((response.body.data.listings as Array<{ label: string }>).map((l) => l.label).sort())
+        .toEqual(['MARCUS', 'SARAH']);
+
+      // Another user's picker does not see this roster.
+      const other = await request(app)
+        .get('/tools/reference-data/scriptwriting-characters')
+        .set('x-stage7-user-id', 'writer-2')
+        .query({ filter: 'scriptId=canonical-spec' })
+        .expect(200);
+      expect(other.body.data.listings).toEqual([]);
     });
 
     // The work order's named acceptance test for D6: save a roster through the

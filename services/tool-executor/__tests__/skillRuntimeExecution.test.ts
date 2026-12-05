@@ -151,9 +151,22 @@ const CASES: Case[] = [
 
 const GLOBAL_STORE = '/tmp/stage7-store';
 
-function persistenceDir(envVar: string | undefined): string {
-  const key = envVar && PERSIST_ENV[envVar] ? envVar : 'STORAGE_DIR';
-  return path.join(TEST_ROOT, PERSIST_ENV[key]);
+/**
+ * Where the runtime for one Skill actually reads and writes.
+ *
+ * A code Skill's `stage7-runtime.js` resolves its store at
+ * `process.env.ASSISTANT_HOME || process.env[persistenceEnvVar]`, and
+ * CodeExecutor injects `resolveUserScopedRoot(envVar, userId)` — i.e.
+ * `<ASSISTANT_HOME>/users/<userId>`. The old fixture wrote
+ * `<TEST_ROOT>/LEGAL_HOME/<key>.json` and pointed `LEGAL_HOME` at that same
+ * directory, but injected `ASSISTANT_HOME` elsewhere wins, so the seeded records
+ * were invisible: the scheduled sweeps reviewed nothing while the
+ * envelope-only assertion passed. This resolves the same root the executor will.
+ */
+const RUN_USER_ID = 'skill-exec-user';
+
+function runRoot(): string {
+  return path.join(TEST_ROOT, 'users', RUN_USER_ID);
 }
 
 let TEST_ROOT = '';
@@ -161,7 +174,11 @@ let TEST_ROOT = '';
 function seed(dir: string, seedData: Record<string, unknown> | undefined) {
   if (!seedData) return;
   fs.mkdirSync(dir, { recursive: true });
-  for (const [k, v] of Object.entries(seedData)) fs.writeFileSync(path.join(dir, `${k}.json`), JSON.stringify(v));
+  for (const [k, v] of Object.entries(seedData)) {
+    const file = path.join(dir, `${k}.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(v));
+  }
 }
 
 function shim(tool: Tool): Tool {
@@ -418,8 +435,8 @@ async function execute(c: Case): Promise<{
   (skill as { configSchema?: unknown }).configSchema = (original as { configSchema?: unknown }).configSchema;
   shim(skill);
   delete (skill as { externalConfig?: unknown }).externalConfig;
-  const envVar = (skill.manifest as { persistenceEnvVar?: string } | undefined)?.persistenceEnvVar ?? 'STORAGE_DIR';
-  const dir = persistenceDir(envVar);
+  // Seed where the executor-injected runtime will read: the run's user segment.
+  const dir = runRoot();
   fs.rmSync(dir, { recursive: true, force: true });
   fs.rmSync(GLOBAL_STORE, { recursive: true, force: true });
   seed(dir, c.seed);
@@ -452,7 +469,10 @@ async function execute(c: Case): Promise<{
     output?: { output?: string; outputSchemaIssues?: unknown[] } | string;
   };
   try {
-    result = (await executor.execute(skill, input)) as typeof result;
+    result = (await executor.execute(skill, input, {
+      context: { userId: RUN_USER_ID },
+      assistantId: skill.id.split('-')[0],
+    })) as typeof result;
   } finally {
     global.fetch = originalFetch;
   }
@@ -467,6 +487,9 @@ async function execute(c: Case): Promise<{
 
 beforeAll(() => {
   TEST_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-exec-'));
+  // ASSISTANT_HOME and the per-domain variables all point at one temp root; the
+  // runtime prefers ASSISTANT_HOME and the executor appends the user segment.
+  process.env.ASSISTANT_HOME = TEST_ROOT;
   for (const [k, v] of Object.entries(PERSIST_ENV)) process.env[k] = path.join(TEST_ROOT, v);
 });
 
@@ -480,6 +503,19 @@ describe('Split Skills produce real output when executed', () => {
     for (const c of CASES) {
       expect(ALL.some((s) => s.id === c.id)).toBe(true);
     }
+  });
+
+  it('every Skill this suite executes is actually registered by the deployed service', () => {
+    // The registry under test must match the one the service boots: a Skill that
+    // is exported from an array but never composed into buildDefaultTools is
+    // unreachable to every user, so a suite over it would prove nothing about
+    // the product. Compare the real composition (not source text), which also
+    // covers the canonical and lower-order arrays index.ts merges in.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { buildDefaultTools } = require('../src/defaultTools');
+    const registered = new Set((buildDefaultTools() as Tool[]).map((tool) => tool.id));
+    const orphaned = ALL.filter((tool) => !registered.has(tool.id)).map((tool) => tool.id);
+    expect(orphaned).toEqual([]);
   });
 
   it.each(CASES.map((c) => [c.id, c.expectFailure, c] as const))(
@@ -524,6 +560,24 @@ describe('Split Skills produce real output when executed', () => {
       expect(String(present![0].body ?? '').length).toBeGreaterThan(0);
     },
   );
+
+  it('a scheduled sweep actually reads its seeded contracts, not an empty store', async () => {
+    // This is the case the old seed path silently broke: it seeded
+    // `<root>/LEGAL_HOME/contracts-a.json` while the runtime read
+    // `<ASSISTANT_HOME>/users/<id>/contracts-a.json`, so `contractsReviewed`
+    // was always 0 and only the envelope assertion above ran. Assert the count
+    // and the flag, so a regression to the wrong store path fails loudly.
+    const sweepCase = CASES.find((c) => c.id === 'contract-document-advisory-scheduled')!;
+    const { raw } = await execute(sweepCase);
+    const envelope = JSON.parse(raw!) as {
+      success: boolean;
+      data: { contractsReviewed: number; flagged: Array<{ contractId: string }>; sourcesEmpty: string[] };
+    };
+    expect(envelope.success).toBe(true);
+    expect(envelope.data.contractsReviewed).toBeGreaterThan(0);
+    expect(envelope.data.sourcesEmpty).toEqual([]);
+    expect(envelope.data.flagged.map((f) => f.contractId)).toContain('c-1');
+  });
 
   it('generates a complete quiz with contiguous numbering and a matching answer key', async () => {
     const quizCase = CASES.find((c) => c.id === 'education-lesson-assessment-drafting-user')!;

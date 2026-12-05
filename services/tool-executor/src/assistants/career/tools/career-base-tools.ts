@@ -53,9 +53,6 @@ const CAREER_PROFILE_INTAKE = createDeclarativeCodeSkill({
   persistenceEnvVar: 'ASSISTANT_HOME',
   inputSchema: CAREER_PROFILE_INTAKE_INPUT,
   outputSchema: CAREER_PROFILE_INTAKE_OUTPUT,
-  triggers: [
-    { kind: 'user', phrase_examples: ['Set up my profile', 'Update my resume', 'Save my preferences'] },
-  ],
   manifest: {
     configSchema: CAREER_BASE_CONFIG_SCHEMA,
     actionLabel: 'Save profile'

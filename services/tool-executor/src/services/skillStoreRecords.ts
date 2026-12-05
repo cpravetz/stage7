@@ -385,7 +385,12 @@ export async function writeSkillStoreRecord(opts: {
 }): Promise<SkillStoreWriteResult> {
   const { collection, key, owner } = opts;
   let stored: unknown;
-  if (opts.reconcile !== false) {
+  // Reconcile only array payloads (the ctx.store.save call sites send full
+  // arrays and merge by record id). A single record — a profile, a document —
+  // is not an array, and reconcileCollection would filter it down to [], which
+  // silently wipes whatever was stored under the key. Whole-record replacement
+  // is the correct semantics for a non-array payload, matching reconcile: false.
+  if (opts.reconcile !== false && Array.isArray(opts.data)) {
     const existing = await loadSkillStoreRecord(collection, key, owner);
     const result = reconcileCollection(collection, opts.data, existing ? existing.data : null);
     if (result.conflict) {
