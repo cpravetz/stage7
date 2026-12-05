@@ -504,10 +504,11 @@ expression to write instead. A declared trigger with neither a schedule nor a fi
 declaration nothing is honouring — this listing is how you tell the difference.
 
 A Skill may declare a `cadence` shorthand instead of a cron. Only the forms with exactly one
-interpretation are honoured — `hourly`, and intervals like `Every 15 minutes`. Named periods such as
-`daily` or `weekly` do not say *when*, and a qualified cadence such as `during configured windows` is
-conditional, so both are reported rather than guessed. Guessing "every 5 minutes" onto a run that was
-meant to be held back would be worse than not scheduling it.
+interpretation are honoured — `hourly`, intervals like `Every 15 minutes`, and the bare named
+periods `daily`, `weekly`, and `monthly`, which resolve to fixed defaults (09:00, or Mondays /
+the 1st at 09:00 for the weekly and monthly forms). A qualified cadence such as
+`during configured windows` is conditional, so it is reported rather than guessed. Guessing
+"every 5 minutes" onto a run that was meant to be held back would be worse than not scheduling it.
 
 ```bash
 curl http://localhost:3900/api/tool-executor/triggers/runs     # recent scheduled runs

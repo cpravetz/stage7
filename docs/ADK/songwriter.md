@@ -26,7 +26,7 @@ The Songwriter Assistant loads static domain knowledge from its `knowledge/` dir
 
 ### 3.1 `songwriter_genre_trend_evaluator`
 * **Purpose:** Monitors external music industry trends, chord frequency statistics, and production styles across genres.
-* **Trigger:** **Schedule** — Weekly trend scan
+* **Trigger:** **User** — "evaluate genre trends for this genre" (OD-28: the genre is a person's; no store to sweep)
 * **Inputs Schema:**
   ```json
   {

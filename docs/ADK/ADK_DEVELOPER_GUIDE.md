@@ -650,14 +650,16 @@ triggers: [
 ```
 
 A `schedule` trigger should carry `cron`. `cadence` is accepted as shorthand, but only where it has
-exactly one interpretation: `hourly`, and intervals like `Every 15 minutes`. Named periods (`daily`,
-`weekly`, `monthly`) do not say *when*, and a qualified cadence (`during configured windows`, `After
-job discovery completes`) is conditional, so `TriggerScheduler` reports those as issues naming the
-cron to write instead of inferring a frequency. That matters: inferring "every 5 minutes" onto a run
-the author meant to hold back fires a Skill nobody asked to run. Most `cadence` declarations in the
-shipped catalogue are prose and are reported this way; authors should prefer `cron`. `npm run
-adk:validate` raises `unschedulable-cadence` at authoring time, and a test asserts the validator and
-the scheduler reject the same declarations, so a rule cannot drift from the runtime.
+exactly one interpretation: `hourly`, intervals like `Every 15 minutes`, and the bare named periods
+`daily`, `weekly`, and `monthly`, which the parser resolves to fixed defaults (09:00 for daily and
+weekly, Mondays and the 1st respectively; the 1st at 09:00 for monthly). A qualified cadence
+(`during configured windows`, `After job discovery completes`) is conditional, so `TriggerScheduler`
+reports those as issues naming the cron to write instead of inferring a frequency. That matters:
+inferring "every 5 minutes" onto a run the author meant to hold back fires a Skill nobody asked to
+run. Most `cadence` declarations in the shipped catalogue are cron or an accepted shorthand;
+qualified cadences are reported this way. `npm run adk:validate` raises `unschedulable-cadence` at
+authoring time, and a test asserts the validator and the scheduler reject the same declarations, so
+a rule cannot drift from the runtime.
 
 ### 8.1 Dynamic triggers
 
@@ -804,7 +806,7 @@ one that is documented, matchable, and checked.
 
 ### 8.4 What validation now enforces
 
-Five rules cover the event graph, all checked by `npm run adk:validate`:
+Six rules cover the event graph, all checked by `npm run adk:validate`:
 
 | Rule | Severity | Catches |
 |---|---|---|

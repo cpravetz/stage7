@@ -27,7 +27,7 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-tactical-roster-evaluator`
 * **Purpose:** Evaluates player performance metrics and opponent tactical matchups prior to matches.
-* **Trigger:** **Event** — Pre-match window
+* **Trigger:** **User** — "evaluate this roster" (OD-28: no match-calendar producer; a person supplies the inputs)
 * **Inputs Schema:**
   ```json
   {
@@ -45,7 +45,7 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-battlecard-creator`
 * **Purpose:** Prepares comprehensive scouting reports and battlecards detailing opponent weaknesses.
-* **Trigger:** **Event** — Pre-match window
+* **Trigger:** **User** — "build this battlecard" (OD-28: no match-calendar producer; a person supplies the inputs)
 * **Inputs Schema:**
   ```json
   {
@@ -63,7 +63,7 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-scouting-alert-dispatcher`
 * **Purpose:** Dispatches scouting and player health alert dispatches to coaching staff.
-* **Trigger:** **Event** — Player health or tactical change
+* **Trigger:** **User** — "flag transfer news on this player" (OD-28: no transfer-news producer; inputs are a person's)
 * **Inputs Schema:**
   ```json
   {
@@ -85,7 +85,7 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-matchup-odds-explainer`
 * **Purpose:** Explains market odds movements, line shifts, and implied probability variances.
-* **Trigger:** **Event** — Line movement detected
+* **Trigger:** **User** — "explain these odds" (OD-28: the odds are the person's own oddsA/oddsB; no odds producer)
 * **Inputs Schema:**
   ```json
   {
@@ -121,7 +121,7 @@ The Sports Assistant loads static domain knowledge from its `knowledge/` directo
 
 #### `sports-line-alert-dispatcher`
 * **Purpose:** Dispatches push notifications when line movements cross favorable target thresholds.
-* **Trigger:** **Event** — Threshold line shift
+* **Trigger:** **User** — "alert me when the line moves" (OD-28: no line-movement producer; inputs are a person's)
 * **Inputs Schema:**
   ```json
   {

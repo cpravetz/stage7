@@ -366,12 +366,12 @@ prefix should share one noun. An unmapped key falls back to a slug of the key it
 |---------------------|-----------------------------------------------|----------------------------------------------------------------|
 | `id`, `name`, `description` | `string`                             | Identity, used for routing and model selection                 |
 | `persistenceEnvVar` | `string`                                      | Env var (e.g. `SALES_HOME`) the runtime uses for storage       |
-| `emitEvent`         | `string`                                      | Event id emitted on completion; auto-adds an event trigger     |
+| `emitEvent`         | `string \| string[]`                          | Event id (or ids) announced on completion; does **not** add a trigger — declare your own event trigger to respond to it (a self-subscription would re-run the Skill) |
 | `endpointEnvVar`    | `string`                                      | Env var holding the external API endpoint URL                  |
 | `configSchema`      | `SchemaRecord`                                | Documents the operator-supplied configuration; credential sources are declared inline on each property (`vaultSecretId`, `envVar`, `configKey`, `label`, `sensitive`) |
 | `confirmBeforeSend` | `boolean`                                     | Requires user confirmation before the skill runs               |
 | `domainKnowledge`   | `string`                                      | Domain guidance handed to the model                            |
-| `triggers`          | `SkillTrigger[]`                              | User, schedule, event, or data triggers                        |
+| `triggers`          | `SkillTrigger[]`                              | User, schedule, or event triggers (`data` is not a native kind — express a collection change as an event trigger) |
 | `timeoutMs`         | `number`                                      | Execution budget                                                |
 
 ## Error handling
