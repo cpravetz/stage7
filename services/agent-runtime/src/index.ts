@@ -3,7 +3,7 @@ import agentsRouter from './routes/agents'
 import { runtime } from './utils/sharedInstance'
 import { errorHandler, healthRouter, requestId } from '@stage7/shared'
 
-const app: express.Express = express()
+const app: express.Application = express()
 
 app.use(requestId())
 app.use(express.json({ limit: '50mb' }))

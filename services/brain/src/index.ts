@@ -1,4 +1,4 @@
-import express, { Application } from 'express';
+import express from 'express';
 import brainRoutes from './routes/brain';
 import distillationRoutes from './routes/distillation';
 import embeddingsRoutes from './routes/embeddings';
@@ -13,7 +13,7 @@ export { DistillationOrchestrator, createDistillationOrchestrator } from './serv
 export * from './services/DistillationService';
 export * from './services/DistillationOrchestrator';
 
-const app: Application = express();
+const app: express.Application = express();
 app.use(requestId());
 app.use(express.json({ limit: '50mb' }));
 

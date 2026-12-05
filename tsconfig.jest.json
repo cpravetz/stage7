@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM"],
+    "paths": {
+      "@stage7/shared": ["./shared/src/index.ts"],
+      "@stage7/shared/*": ["./shared/src/*"],
+      "@stage7/artifacts": ["./services/artifacts/src/index.ts"],
+      "@stage7/artifacts/*": ["./services/artifacts/src/*"],
+      "@stage7/persistence": ["./services/artifacts/src/index.ts"],
+      "@stage7/persistence/*": ["./services/artifacts/src/*"]
+    }
+  }
+}

@@ -1,10 +1,13 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  roots: ['<rootDir>/__tests__'],
-  testMatch: ['**/*.test.ts'],
+  // Discover both layouts: top-level __tests__/ and tests colocated under src/.
+  testMatch: ['<rootDir>/src/__tests__/**/*.test.ts', '<rootDir>/__tests__/**/*.test.ts'],
   transform: {
-    '^.+\\.ts$': 'ts-jest',
+    // Type-check against tsconfig.jest.json so ts-jest resolves @stage7/*
+    // through src/ — the same mapping jest's moduleNameMapper applies at
+    // runtime. Without it a stale shared/dist produces phantom TS2305s.
+    '^.+\\.ts$': ['ts-jest', { tsconfig: '<rootDir>/../../tsconfig.jest.json' }],
   },
   moduleNameMapper: {
     '^@stage7/shared$': '<rootDir>/../../shared/src',
