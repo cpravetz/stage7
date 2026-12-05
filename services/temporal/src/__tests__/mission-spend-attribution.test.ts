@@ -41,7 +41,6 @@ describe('MissionClient spend attribution', () => {
         agentRole: 'mission-director',
         question: 'What is the answer?',
         resumeCount: 0,
-        resumeCount: 0,
       },
     )
 
