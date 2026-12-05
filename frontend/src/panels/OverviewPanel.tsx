@@ -86,11 +86,21 @@ export const opFetchEventStage = async (skillId: string): Promise<EventStageReco
     const res = await fetch(url, withAuthHeaders());
     if (!res.ok) return null;
     const body = await res.json();
-    // The route answers `{ success, source, ...record }` — the staged record
-    // itself rides under `data` (the store wrapper's payload field).
-    const record = body && typeof body === 'object' && (body as Record<string, unknown>).data !== undefined
+    // The route answers `{ success, source, ...storeRecord }` — the staged
+    // payload rides under the store wrapper's `data` field, and inside it the
+    // skill-store record carries its own `data` field holding `{ skillId, runs }`
+    // (observed live: body.data.data.runs). Unwrap both levels, stopping at the
+    // object that actually holds the runs array so a shape change degrades to
+    // the hint rather than a crash.
+    let record: unknown = body && typeof body === 'object' && (body as Record<string, unknown>).data !== undefined
       ? (body as Record<string, unknown>).data
       : body;
+    if (
+      record && typeof record === 'object' && !Array.isArray((record as Record<string, unknown>).runs)
+      && (record as Record<string, unknown>).data && typeof (record as Record<string, unknown>).data === 'object'
+    ) {
+      record = (record as Record<string, unknown>).data;
+    }
     return record && typeof record === 'object' ? (record as EventStageRecord) : null;
   } catch {
     return null;

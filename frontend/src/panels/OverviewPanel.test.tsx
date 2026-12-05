@@ -275,18 +275,23 @@ describe('OverviewPanel automatic-run visibility (OD-27 D2)', () => {
     const entity = makeEntity();
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).includes('/skill-store/internal/')) {
+        // Real route shape: { success, ...storeRecord } where the skill-store
+        // record's own data field holds { skillId, runs } (observed live).
         return new Response(JSON.stringify({
           success: true,
           data: {
-            skillId: 'career-job-market-positioning-evaluator',
-            runs: [
-              {
-                id: 'run-1',
-                outcome: 'success',
-                result: { success: true, summary: 'Positioning: enterprise reliability.' },
-                recordedAt: '2026-12-05T10:00:00.000Z',
-              },
-            ],
+            key: 'event-stage/career-job-market-positioning-evaluator',
+            data: {
+              skillId: 'career-job-market-positioning-evaluator',
+              runs: [
+                {
+                  id: 'run-1',
+                  outcome: 'success',
+                  result: { success: true, summary: 'Positioning: enterprise reliability.' },
+                  recordedAt: '2026-12-05T10:00:00.000Z',
+                },
+              ],
+            },
           },
         }), { status: 200 });
       }
@@ -307,7 +312,9 @@ describe('OverviewPanel automatic-run visibility (OD-27 D2)', () => {
         return new Response(JSON.stringify({
           success: true,
           data: {
-            runs: [{ id: 'run-2', outcome: 'failed', error: 'career-profile-intake returned blocked: no readable profile' }],
+            data: {
+              runs: [{ id: 'run-2', outcome: 'failed', error: 'career-profile-intake returned blocked: no readable profile' }],
+            },
           },
         }), { status: 200 });
       }
