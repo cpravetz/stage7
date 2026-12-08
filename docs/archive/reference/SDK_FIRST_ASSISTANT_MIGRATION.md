@@ -216,7 +216,7 @@ Follow the pattern: `domain.<collection>.<operation>`
 
 ## Complete Example: Scriptwriter Assistant
 
-See [services/mcsreact/src/assistants/ScriptwriterAssistant/ScriptwriterAssistant.tsx](../services/mcsreact/src/assistants/ScriptwriterAssistant/ScriptwriterAssistant.tsx) for the complete implemented pattern.
+See services/mcsreact/src/assistants/ScriptwriterAssistant/ScriptwriterAssistant.tsx for the complete implemented pattern.
 
 **Key changes:**
 1. Removed `useState` for characters, stories, dialogues, plotPoints, insights
@@ -274,6 +274,6 @@ After migration, verify:
 ## Need Help?
 
 - Check [QUICK_REFERENCE.md](./QUICK_REFERENCE.md) for SDK-first architecture overview
-- See [sdk/src/Assistant.ts](../sdk/src/Assistant.ts) for `handleEvent()` implementation
-- Review [sdk/src/LibrarianClient.ts](../sdk/src/LibrarianClient.ts) for storage interface
-- Look at [services/mcsreact/src/context/WebSocketContext.tsx](../services/mcsreact/src/context/WebSocketContext.tsx) for `assistant_state` handling
+- sdk/src/Assistant.ts for `handleEvent()` implementation
+- Review sdk/src/LibrarianClient.ts for storage interface
+- Look at services/mcsreact/src/context/WebSocketContext.tsx for `assistant_state` handling

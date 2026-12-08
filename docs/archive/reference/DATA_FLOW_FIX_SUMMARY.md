@@ -36,7 +36,7 @@ User creates data in UI  →  Local state only  →  Brain sees text only  →  
 **Effort:** ~1-2 weeks for all assistants
 
 **Files:**
-- [SOLUTION_1_BIDIRECTIONAL_SYNC.md](./SOLUTION_1_BIDIRECTIONAL_SYNC.md)
+- SOLUTION_1_BIDIRECTIONAL_SYNC.md
 
 **Architecture:**
 ```
@@ -82,7 +82,7 @@ UI with "Saved" badge
 **Effort:** ~2-3 weeks to implement, pays dividends for all future assistants
 
 **Files:**
-- [SOLUTION_2_SDK_ENHANCEMENT.md](./SOLUTION_2_SDK_ENHANCEMENT.md)
+- SOLUTION_2_SDK_ENHANCEMENT.md
 
 **Architecture:**
 ```
@@ -312,7 +312,7 @@ GET    /conversations/{id}/characters        // List
 ## Next Steps
 
 1. **Read** [ARCHITECTURE_ANALYSIS.md](./ARCHITECTURE_ANALYSIS.md) for full context
-2. **Review** [SOLUTION_1_BIDIRECTIONAL_SYNC.md](./SOLUTION_1_BIDIRECTIONAL_SYNC.md) for implementation details
+2. **Review** SOLUTION_1_BIDIRECTIONAL_SYNC.md for implementation details
 3. **Create** DataSyncManager as Phase 1
 4. **Test** with CharacterCreationStudio
 5. **Extend** to all data types in Scriptwriter

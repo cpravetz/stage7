@@ -68,7 +68,7 @@ const assistant = createAssistant({
 });
 ```
 
-This pattern is validated in [../../services/tool-executor/src/__tests__/adk-composition.test.ts](../../services/tool-executor/src/__tests__/adk-composition.test.ts).
+This pattern is validated in ../../services/tool-executor/src/__tests__/adk-composition.test.ts.
 
 ## Core ADK concepts
 
@@ -116,15 +116,15 @@ outcome is known, so a lost response is neither reported as success nor retried 
 
 ## Sample assistants already in the repo
 
-The project includes a set of concrete workflow definitions under [../../services/tool-executor/src/data/skills](../../services/tool-executor/src/data/skills):
+The project includes a set of concrete workflow definitions under [../../services/tool-executor/src/assistants](../../services/tool-executor/src/assistants):
 
-- [../../services/tool-executor/src/data/skills/event/index.ts](../../services/tool-executor/src/data/skills/event/index.ts) — event planning, vendor management, day-of operations
-- [../../services/tool-executor/src/data/skills/sales/index.ts](../../services/tool-executor/src/data/skills/sales/index.ts) — sales workflow
-- [../../services/tool-executor/src/data/skills/support/index.ts](../../services/tool-executor/src/data/skills/support/index.ts) — support workflow
-- [../../services/tool-executor/src/data/skills/product/index.ts](../../services/tool-executor/src/data/skills/product/index.ts) — product workflow
-- [../../services/tool-executor/src/data/skills/healthcare/index.ts](../../services/tool-executor/src/data/skills/healthcare/index.ts) — healthcare workflow
+- [../../services/tool-executor/src/assistants/event/index.ts](../../services/tool-executor/src/assistants/event/index.ts) — event planning, vendor management, day-of operations
+- [../../services/tool-executor/src/assistants/sales/index.ts](../../services/tool-executor/src/assistants/sales/index.ts) — sales workflow
+- [../../services/tool-executor/src/assistants/support/index.ts](../../services/tool-executor/src/assistants/support/index.ts) — support workflow
+- [../../services/tool-executor/src/assistants/product/index.ts](../../services/tool-executor/src/assistants/product/index.ts) — product workflow
+- [../../services/tool-executor/src/assistants/healthcare/index.ts](../../services/tool-executor/src/assistants/healthcare/index.ts) — healthcare workflow
 
-The registry exports the full set through [../../services/tool-executor/src/data/skills/index.ts](../../services/tool-executor/src/data/skills/index.ts), and the runtime routes expose quick access through the workflow API in [../../services/tool-executor/src/routes/workflows.ts](../../services/tool-executor/src/routes/workflows.ts).
+The runtime routes expose quick access through the workflow API in [../../services/tool-executor/src/routes/workflows.ts](../../services/tool-executor/src/routes/workflows.ts).
 
 Example event workflow (as declared in the assistant's `index.ts`, imported from
 `adk/workflow-common`):
@@ -139,7 +139,7 @@ export const eventWorkflow = createWorkflow({
 });
 ```
 
-The actual file is [../../services/tool-executor/src/data/skills/event/index.ts](../../services/tool-executor/src/data/skills/event/index.ts).
+The actual file is [../../services/tool-executor/src/assistants/event/index.ts](../../services/tool-executor/src/assistants/event/index.ts).
 
 ## How to use the sample assistant runtime
 
@@ -348,30 +348,30 @@ The Auth service includes RBAC:
 
 ### Essential Guides
 
-- [INDEX.md](./INDEX.md) - Complete documentation navigation
+- INDEX.md - Complete documentation navigation
 - [ADK_OVERVIEW.md](./ADK_OVERVIEW.md) - ADK system overview
 - [USER_GUIDE.md](./USER_GUIDE.md) - End-user guide for using assistants
 - [ADK_DEVELOPER_GUIDE.md](./ADK_DEVELOPER_GUIDE.md) - Assistant developer guide
 - Template blueprint: `services/tool-executor/src/assistants/template/` - copy to scaffold a new assistant
 - [HARNESS_LEARNING.md](./HARNESS_LEARNING.md) - Harness² propose–probe–compose loop
-- [SDK-ARCHITECTURE.md](./SDK-ARCHITECTURE.md) - Technical API reference
+- SDK-ARCHITECTURE.md - Technical API reference
 - [TOOL-DEVELOPMENT.md](./TOOL-DEVELOPMENT.md) - Skill/tools developer guide
-- [DEPLOYMENT.md](./DEPLOYMENT.md) - Production deployment
+- DEPLOYMENT.md - Production deployment
 
 ### Core Systems
 
-- [../CORE_SYSTEMS/BRAIN_SERVICE.md](../CORE_SYSTEMS/BRAIN_SERVICE.md) - LLM model selection and health
-- [../CORE_SYSTEMS/authentication.md](../CORE_SYSTEMS/authentication.md) - JWT, RBAC, credentials
-- [../CORE_SYSTEMS/ENTERPRISE_PERSISTENCE_STRATEGY.md](../CORE_SYSTEMS/ENTERPRISE_PERSISTENCE_STRATEGY.md) - Session & persistence
-- [../CORE_SYSTEMS/collaboration-services.md](../CORE_SYSTEMS/collaboration-services.md) - Multi-agent coordination
-- [../CORE_SYSTEMS/plugin_config_and_secrets.md](../CORE_SYSTEMS/plugin_config_and_secrets.md) - Plugin configuration
-- [../CORE_SYSTEMS/security_improvements.md](../CORE_SYSTEMS/security_improvements.md) - Security architecture
-- [../CORE_SYSTEMS/message-queue.md](../CORE_SYSTEMS/message-queue.md) - Async messaging
+- CORE_SYSTEMS/BRAIN_SERVICE.md - LLM model selection and health
+- CORE_SYSTEMS/authentication.md - JWT, RBAC, credentials
+- CORE_SYSTEMS/ENTERPRISE_PERSISTENCE_STRATEGY.md - Session & persistence
+- CORE_SYSTEMS/collaboration-services.md - Multi-agent coordination
+- CORE_SYSTEMS/plugin_config_and_secrets.md - Plugin configuration
+- CORE_SYSTEMS/security_improvements.md - Security architecture
+- CORE_SYSTEMS/message-queue.md - Async messaging
 
 ### Architecture & Reference
 
-- [../v2/v2-architecture-overview.md](../v2/v2-architecture-overview.md) - ⚠️ Superseded V2 architecture (replaced by Stage7)
-- [../STAGE7_MISSING_REBUILD_PROPOSAL.md](../STAGE7_MISSING_REBUILD_PROPOSAL.md) - Current Stage7 architectural blueprint
+- v2/v2-architecture-overview.md - ⚠️ Superseded V2 architecture (replaced by Stage7)
+- STAGE7_MISSING_REBUILD_PROPOSAL.md - Current Stage7 architectural blueprint
 - [../ACTIVE_REFERENCE/Step Architecture.md](../ACTIVE_REFERENCE/Step%20Architecture.md) - Step lifecycle
 - [../ACTIVE_REFERENCE/TASK_MANAGER_PLUGIN_DESIGN.md](../ACTIVE_REFERENCE/TASK_MANAGER_PLUGIN_DESIGN.md) - Task plugin spec
 

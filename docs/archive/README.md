@@ -41,12 +41,12 @@ Historical analysis and reference materials:
 
 - **QUICK_REFERENCE.md** - Early SDK-first reference
   - Original SDK-first architecture concepts
-  - Content now consolidated in [../ADK/SDK-ARCHITECTURE.md](../ADK/SDK-ARCHITECTURE.md)
+  - Content now consolidated in ADK/README.md
   - Kept for: Historical reference
 
 - **SDK_FIRST_ASSISTANT_MIGRATION.md** - Migration pattern guide
   - Step-by-step migration instructions
-  - Content now consolidated in [../ADK/SDK-ARCHITECTURE.md](../ADK/SDK-ARCHITECTURE.md)
+  - Content now consolidated in ADK/README.md
   - Kept for: Historical reference
 
 - **technical_implementation_details.md** - Implementation details archive
@@ -85,5 +85,5 @@ Historical analysis and reference materials:
 
 - **Current ADK Documentation**: [../ADK/](../ADK/)
 - **Active System Documentation**: [../](../)
-- **Current Architecture**: [../ADK/SDK-ARCHITECTURE.md](../ADK/SDK-ARCHITECTURE.md)
+- **Current Architecture**: [../ADK/README.md](../ADK/README.md)
 

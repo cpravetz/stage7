@@ -655,8 +655,8 @@ it('result matches its declared outputSchema', async () => {
 
 ## Deploying
 
-1. **Create the skill file** under `services/tool-executor/src/data/skills/<domain>/`
-2. **Register it** in that domain's `index.ts` skill array
+1. **Create the skill file** under `services/tool-executor/src/assistants/<assistant-id>/skills/`
+2. **Register it** in that assistant's `index.ts` skill array
 3. **Build**: `npm run build` in `services/tool-executor`
 4. **Test**: `npm test`
 5. **Run**: `npm start`

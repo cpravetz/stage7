@@ -4,7 +4,7 @@ This guide covers building and running Stage7 with Docker. Every service in this
 defined in a single `docker-compose.yaml` file, and there are no Compose profiles: `docker compose
 build` builds all services, and `docker compose up` starts all of them.
 
-If you are looking for production topology guidance (Kubernetes, managed Temporal, external Vault),
+If you are looking for deployment guidance,
 see [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) instead. For the environment variables each service
 reads, see [env.summary](./env.summary).
 

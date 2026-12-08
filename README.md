@@ -1,5 +1,7 @@
 # stage7 - Self-Hosted Multi-Agent Platform and Assistant Development Kit
 
+> `main` is under active revision and is ahead of the tagged releases — check `main` rather than assuming a release is current.
+
 ## Overview
 
 stage7 is a modern, self-hosted agent platform built on a clean microservices architecture. It provides durable mission execution, dynamic assistant loading, MCP tool integration, and an entity-centric user interface.
@@ -19,7 +21,7 @@ reliability guarantees, or production readiness.
 
 The repository contains open product decisions and skills that are not yet shippable. See
 [the trigger decision register](./docs/decision-required-skill-triggers.md) and
-[the comprehensive audit](./docs/Comprehensive%20Audit%20Report%20-%20Design%20Doc%20v7.md).
+[the comprehensive audit](./docs/Comprehensive%20Audit%20Report%20-%20Design%20Doc%20v8.md).
 Before relying on a particular assistant, verify its skills, connectors, credentials, and tests.
 
 ### Here for the Career Coach Assistant with job search services?
@@ -41,17 +43,15 @@ flowchart LR
     Browser[React frontend] --> Gateway[Unified API gateway]
     Gateway --> Auth[Authentication]
     Gateway --> Runtime[Agent runtime]
-    Gateway --> Temporal[Temporal missions]
     Gateway --> Brain[LLM routing]
     Gateway --> Tools[Tool executor]
     Runtime --> Worker[Worker pool]
-    Temporal --> Worker
     Worker --> Tools
+    Worker --> Artifacts
     Tools --> MCP[MCP servers and external APIs]
     Brain --> LLM[Cloud or local LLM provider]
     Runtime --> Mongo[(MongoDB)]
     Worker --> Redis[(Redis)]
-    Temporal --> Artifacts[(Artifacts)]
 ```
 
 ## Screenshots
@@ -101,12 +101,6 @@ For manual builds, environment variables, and day-to-day rebuild commands, see t
 ### Using Ollama
 
 Set `OLLAMA_API_BASE` and, if required, `OLLAMA_API_KEY` in `.env`. See [Using Self-Hosted LLMs](#using-self-hosted-llms) for the full provider set and configuration details.
-## License
-
-Stage7 is licensed under the **MIT License**. See [LICENSE](./LICENSE).
-
-The license is published both in the repository and in GitHub's repository metadata.
-
 ## Key Components
 
 ### Core Agentic Services (Primary)
@@ -172,7 +166,7 @@ The platform requires the following infrastructure services:
 For generated-skill review guidance, batch API details, recurring mission requirements, and entity-memory behavior, see the [User Guide](./docs/USER_GUIDE.md) and [Tool & Skill Development Guide](./docs/ADK/TOOL-DEVELOPMENT.md).
 
 ### Advanced AI Capabilities
-- **Skills and Tools**: Tools are headless functions (JavaScript/Python) or wrappers around external MCP/OpenAPI services. Skills build on tools with a user-facing UX for inputs, outputs, and configuration; they may persist and support external triggers. The tool-executor creates tools (and, where useful, skills) at runtime when an agent needs a capability it does not have.
+- **Skills and Tools**: Tools are headless functions (JavaScript/Python) or wrappers around external MCP/OpenAPI services. Skills build on tools with a user-facing UX for inputs, outputs, and configuration; they may persist and support external triggers. The tool-executor creates tools (and, where useful, skills) at runtime (dynamic tool/function calling) when an agent needs a capability it does not have.
 - **Runtime Error Handling**: The platform can classify failures and expose recovery or remediation paths
 - **Self-optimizing**: Uses context to route LLM conversations to the best available LLM for processing
 - **Mission Planning**: Missions use durable plans, checkpoints, and crash-tolerant recovery
@@ -407,3 +401,9 @@ npm test
 - GitHub Issues: Report bugs and feature requests
 - Discussions: Ask questions and share ideas
 - Wiki: Detailed documentation and guides
+
+## License
+
+Stage7 is licensed under the **MIT License**. See [LICENSE](./LICENSE).
+
+The license is published both in the repository and in GitHub's repository metadata.

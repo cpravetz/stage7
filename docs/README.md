@@ -4,7 +4,7 @@
 
 ## 📚 Documentation Organization
 
-This folder contains system documentation organized by purpose. For **current ADK development**, see [ADK/](./ADK/).
+This folder contains system documentation organized by purpose. For **current ADK development**, see [ADK/README.md](./ADK/README.md).
 
 ---
 
@@ -61,8 +61,8 @@ See [./archive/](./archive/) for historical design documents and analysis.
 - `ARCHITECTURE_ANALYSIS.md` - Analysis of different data flow solutions
 - `DATA_FLOW_DIAGRAMS.md` - Historical data flow diagrams
 - `DATA_FLOW_FIX_SUMMARY.md` - Summary of data flow issues and solutions
-- `QUICK_REFERENCE.md` - Early SDK-first reference (content consolidated to ADK/SDK-ARCHITECTURE.md)
-- `SDK_FIRST_ASSISTANT_MIGRATION.md` - Migration guide (content consolidated to ADK/SDK-ARCHITECTURE.md)
+- `QUICK_REFERENCE.md` - Early SDK-first reference (content consolidated to ADK/README.md)
+- `SDK_FIRST_ASSISTANT_MIGRATION.md` - Migration guide (content consolidated to ADK/README.md)
 
 **Reference Materials** (kept for context):
 - `technical_implementation_details.md`
