@@ -1752,8 +1752,8 @@ export class MissionClient {
     return null;
   }
 
-  async listMissions(): Promise<Array<{ workflowId: string; status: string; missionId: string; prompt?: string; assistantId?: string; startedAt?: string; completedAt?: string }>> {
-    const results: Array<{ workflowId: string; status: string; missionId: string; prompt?: string; assistantId?: string; startedAt?: string; completedAt?: string }> = [];
+  async listMissions(): Promise<Array<{ workflowId: string; status: string; missionId: string; prompt?: string; assistantId?: string; tenantId?: string; createdBy?: string; startedAt?: string; completedAt?: string }>> {
+    const results: Array<{ workflowId: string; status: string; missionId: string; prompt?: string; assistantId?: string; tenantId?: string; createdBy?: string; startedAt?: string; completedAt?: string }> = [];
 
     try {
       const persistenceUrl = process.env.ARTIFACTS_URL;
@@ -1772,6 +1772,8 @@ export class MissionClient {
               missionId,
               prompt: doc.input?.prompt,
               assistantId: doc.assistantId,
+              ...(typeof doc.tenantId === 'string' ? { tenantId: doc.tenantId } : {}),
+              ...(typeof doc.createdBy === 'string' ? { createdBy: doc.createdBy } : {}),
               startedAt: doc.startedAt,
               completedAt: doc.completedAt,
             });
@@ -2094,6 +2096,11 @@ export class MissionClient {
         missionId: state.missionId,
         tenantId: state.tenantId || '',
         assistantId: state.assistantId || '',
+        // The creator rides on the persisted record so scoped reads can filter
+        // by owner (multi-tenancy); undefined for a service-dispatched mission.
+        ...(state.input && typeof state.input === 'object' && (state.input as { createdBy?: unknown }).createdBy
+          ? { createdBy: (state.input as { createdBy: unknown }).createdBy }
+          : {}),
         status: state.status,
         controlState: state.controlState,
         pendingDeletion: state.pendingDeletion,

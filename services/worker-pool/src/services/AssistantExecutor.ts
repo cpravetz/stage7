@@ -78,7 +78,10 @@ export class AssistantExecutor {
     // all of them — take effect without redeploying. Entries are ranked (tag
     // match against the assistant/task first, recency second) and capped to a
     // character budget so a growing store cannot overflow the context window.
-    const knowledgeRecords = await this.knowledge.listForAssistantWithMeta(definition.id);
+    // The read is tenant-scoped: an assistant only ever sees knowledge in its
+    // own tenant (multi-tenancy), never another tenant's shared or owned entries.
+    const knowledgeTenant = definition.tenantId || 'system';
+    const knowledgeRecords = await this.knowledge.listForAssistantWithMeta(definition.id, knowledgeTenant);
     if (knowledgeRecords.length === 0) {
       logger.warn(
         { assistantId: definition.id },
@@ -97,6 +100,8 @@ export class AssistantExecutor {
       const vectorScores = await this.knowledge.semanticScores(
         queryEmbedding.vectors[0],
         queryEmbedding.model,
+        50,
+        knowledgeTenant,
       );
       const lexicalOrder = rankKnowledgeEntries(
         knowledgeRecords,

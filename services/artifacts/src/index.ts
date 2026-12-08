@@ -1,11 +1,13 @@
 import express from 'express';
 import path from 'path';
+import fs from 'fs';
 import documentRoutes from './routes/documents';
 import missionRoutes from './routes/missions';
 import brainPersistenceRoutes from './routes/brainPersistence';
 import vectorRoutes from './routes/vectors';
 import { artifactsService } from './services/ArtifactsService';
-import { healthRouter, logger, errorHandler, requestId } from '@stage7/shared';
+import { localArtifactsDir } from './services/Storage';
+import { healthRouter, logger, errorHandler, requestId, requestTenantId, requestUserId } from '@stage7/shared';
 
 const app: express.Application = express();
 app.use(requestId());
@@ -27,12 +29,41 @@ app.use('/api/artifacts/missions', missionRoutes);
 app.use('/api/artifacts/brain', brainPersistenceRoutes);
 app.use('/api/artifacts/vectors', vectorRoutes);
 
-// Serve local artifact files if configured
-const localDir = process.env.ARTIFACTS_LOCAL_DIR;
+// Serve local artifact files if configured. Blobs are stored under
+// `tenants/<tenant>/<owner>/…`, so the route only serves paths inside the
+// caller's own tenant/owner prefix — a bare static mount would hand any file to
+// anyone who knew the key (multi-tenancy).
+const localDir = localArtifactsDir();
 if (localDir) {
   const resolved = path.resolve(localDir);
-  app.use('/files', express.static(resolved, { index: false }));
-  logger.info({ localDir: resolved }, 'Serving local artifact files at /files');
+  app.get('/files/*', (req: express.Request, res) => {
+    const tenantId = requestTenantId(req);
+    const owner = requestUserId(req);
+    const scopeSegments = [tenantId, owner]
+      .filter((segment): segment is string => typeof segment === 'string' && segment.length > 0)
+      .map((segment) => segment.replace(/[^A-Za-z0-9._-]/g, '_'));
+    const requested = ((req.params as Record<string, string>)[0]) ?? '';
+    // A scoped caller may only read under its own tenant/owner prefix. An
+    // unscoped service caller (no identity headers) keeps the legacy full read.
+    if (scopeSegments.length > 0) {
+      const prefix = `tenants/${scopeSegments.join('/')}/`;
+      if (!requested.startsWith(prefix)) {
+        res.status(404).json({ error: 'File not found' });
+        return;
+      }
+    }
+    const target = path.resolve(path.join(resolved, requested));
+    if (target !== resolved && !target.startsWith(resolved + path.sep)) {
+      res.status(404).json({ error: 'File not found' });
+      return;
+    }
+    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+      res.status(404).json({ error: 'File not found' });
+      return;
+    }
+    res.sendFile(target);
+  });
+  logger.info({ localDir: resolved }, 'Serving scoped local artifact files at /files');
 }
 
 // OD-19 D4: terminal JSON handler — nothing falls through to Express's

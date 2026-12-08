@@ -46,14 +46,26 @@ const authGate = (req: Request, res: Response, next: NextFunction): void => {
  * trusted from the wire: a caller cannot forge them.
  */
 export const stampIdentityHeaders = (req: Request): void => {
-  if (req.serviceTokenPayload?.tenantId) {
-    req.headers['x-stage7-tenant-id'] = req.serviceTokenPayload.tenantId;
+  const payload = req.serviceTokenPayload;
+  if (payload?.tenantId) {
+    req.headers['x-stage7-tenant-id'] = payload.tenantId;
   }
-  if (req.serviceTokenPayload?.orgId) {
-    req.headers['x-stage7-org-id'] = req.serviceTokenPayload.orgId;
+  if (payload?.orgId) {
+    req.headers['x-stage7-org-id'] = payload.orgId;
   }
-  if (req.serviceTokenPayload?.sub) {
-    req.headers['x-stage7-user-id'] = req.serviceTokenPayload.sub;
+  if (payload?.sub) {
+    req.headers['x-stage7-user-id'] = payload.sub;
+  }
+  // The role list is the only way an internal service can tell an operator
+  // (admin) caller from a plain user without re-verifying the JWT. Always
+  // overwritten from the token, never trusted from the wire.
+  const roles = Array.isArray(payload?.roles)
+    ? payload.roles.filter((role): role is string => typeof role === 'string' && role.trim().length > 0)
+    : [];
+  if (roles.length > 0) {
+    req.headers['x-stage7-roles'] = roles.join(',');
+  } else {
+    delete req.headers['x-stage7-roles'];
   }
 };
 

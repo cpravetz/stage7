@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { postJSON } from '../utils/api';
+import { getAuthTenantId } from '../stores/authStore';
 import ModelCatalogCard from '../components/ModelCatalogCard';
 import SpendLimitCard from '../components/SpendLimitCard';
 
@@ -85,7 +86,9 @@ const Settings = () => {
     try {
       await postJSON('/api/artifacts/documents', {
         id,
-        tenantId: 'system',
+        // The tenant is the signed-in user's own; a hardcoded one is rejected
+        // by the artifacts service against the token's verified tenant.
+        tenantId: getAuthTenantId() ?? undefined,
         collection: 'settings',
         data,
       });

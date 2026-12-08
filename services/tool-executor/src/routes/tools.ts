@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { Tool, PluginGenerationRequest, PluginGenerationResult, CredentialRequiredError, ConfirmationRequiredError, ApprovalSummary } from '../types'
 import { createToolSchema } from '../types/manifest'
 import { ToolNotFoundError, ValidationError } from '../utils/errors'
-import { asyncHandler, requireTenantContext, requestUserId, userScopedRoot } from '@stage7/shared'
+import { asyncHandler, requestTenantId, requestUserId, requireTenantContext, userScopedRoot } from '@stage7/shared'
 import logger from '../utils/logger'
 import { toolRegistry as registry, executor, pluginGenerator as generator } from '../utils/sharedInstance'
 import { readFile, readdir } from 'fs/promises'
@@ -116,7 +116,9 @@ router.post(
       // body: a client cannot choose whose storage it writes to (OD-25 D2).
       const bodyContext = { ...((req.body?.context ?? {}) as Record<string, unknown>) };
       delete bodyContext.userId;
+      delete bodyContext.tenantId;
       const verifiedUserId = requestUserId(req);
+      const verifiedTenantId = requestTenantId(req);
       const execution = await executor.executeOrRequestCredentials(
         tool,
         req.body.input || {},
@@ -127,6 +129,7 @@ router.post(
           context: {
             ...bodyContext,
             ...(verifiedUserId ? { userId: verifiedUserId } : {}),
+            ...(verifiedTenantId ? { tenantId: verifiedTenantId } : {}),
           },
           executionId,
           idempotencyKey: executionId,
@@ -241,7 +244,9 @@ router.post(
       // ownerless even when the acting user was on the wire.
       const bodyContext = { ...((req.body?.context ?? {}) as Record<string, unknown>) };
       delete bodyContext.userId;
+      delete bodyContext.tenantId;
       const verifiedUserId = requestUserId(req);
+      const verifiedTenantId = requestTenantId(req);
       const execution = await executor.executeOrRequestCredentials(
         fullTool,
         input,
@@ -252,6 +257,7 @@ router.post(
           context: {
             ...bodyContext,
             ...(verifiedUserId ? { userId: verifiedUserId } : {}),
+            ...(verifiedTenantId ? { tenantId: verifiedTenantId } : {}),
           },
           executionId,
           idempotencyKey: executionId,
@@ -506,6 +512,10 @@ router.get(
     // entirely — they hold cross-user data and returning any of it would
     // break isolation.
     const owner = requestUserId(req)
+    // The tenant scope rides alongside the owner (multi-tenancy): a picker read
+    // never returns another tenant's records, and the canonical layer is queried
+    // with the same tenant its writers stamped.
+    const tenantId = requestTenantId(req)
     // An identity-less picker read is the shape that produces "save succeeded, picker
     // empty": the save lands under the run's user while this read silently serves the
     // deployment scope, which user-scoped stores never enter. The data returned is still
@@ -540,7 +550,7 @@ router.get(
     // only ever written as bare files.
     if (safeSourceId === 'career-resume-template-manager') {
       let templates: unknown[] = []
-      const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, 'templates', owner)
+      const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, 'templates', owner, tenantId)
       const canonicalData = canonical ? canonical.data : undefined
       if (Array.isArray(canonicalData) && canonicalData.length > 0) {
         templates = canonicalData
@@ -591,7 +601,7 @@ router.get(
       }))
       if (owner && listings.length === 0) {
         await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () =>
-          Boolean(await loadSkillStoreRecord(SKILL_STORE_COLLECTION, 'templates', undefined)))
+          Boolean(await loadSkillStoreRecord(SKILL_STORE_COLLECTION, 'templates', undefined, tenantId)))
       }
       res.json({ success: true, data: { listings, source: sourceId, workspaceId } })
       return
@@ -608,11 +618,11 @@ router.get(
       const profiles: Array<{ value: string; label: string }> = []
 
       // Canonical: list keys under profiles/ and load each wrapper record.
-      const profileKeys = await listSkillStoreKeys(SKILL_STORE_COLLECTION, owner, 'profiles/')
+      const profileKeys = await listSkillStoreKeys(SKILL_STORE_COLLECTION, owner, 'profiles/', tenantId)
       for (const storeKey of profileKeys) {
         const profileId = storeKey.slice('profiles/'.length)
         if (!profileId || seenProfileIds.has(profileId)) continue
-        const record = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, owner)
+        const record = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, owner, tenantId)
         const data = record ? record.data : undefined
         if (!data || typeof data !== 'object' || Array.isArray(data)) continue
         const personal = (data as { personal?: { name?: unknown; headline?: unknown } }).personal
@@ -665,7 +675,7 @@ router.get(
       }
       if (owner && profiles.length === 0) {
         await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () =>
-          (await listSkillStoreKeys(SKILL_STORE_COLLECTION, undefined, 'profiles/')).length > 0)
+          (await listSkillStoreKeys(SKILL_STORE_COLLECTION, undefined, 'profiles/', tenantId)).length > 0)
       }
       res.json({ success: true, data: { listings: profiles, source: sourceId, workspaceId } })
       return
@@ -690,7 +700,7 @@ router.get(
 
       if (filterScriptId) {
         const rosterKey = `characters/${filterScriptId}`
-        const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, rosterKey, owner)
+        const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, rosterKey, owner, tenantId)
         const roster = canonical && Array.isArray(canonical.data) ? canonical.data : []
         for (const record of roster) {
           if (!record || typeof record !== 'object') continue
@@ -724,7 +734,7 @@ router.get(
       if (owner && characters.length === 0 && filterScriptId) {
         const rosterKey = `characters/${filterScriptId}`
         await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () =>
-          Boolean(await loadSkillStoreRecord(SKILL_STORE_COLLECTION, rosterKey, undefined)))
+          Boolean(await loadSkillStoreRecord(SKILL_STORE_COLLECTION, rosterKey, undefined, tenantId)))
       }
       res.json({ success: true, data: { listings: characters, source: sourceId, workspaceId } })
       return
@@ -737,7 +747,7 @@ router.get(
     const canonicalKeys = ['listings/default', safeSourceId]
     for (const storeKey of canonicalKeys) {
       if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(storeKey)) continue
-      const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, owner)
+      const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, owner, tenantId)
       const canonicalData = canonical ? canonical.data : undefined
       if (Array.isArray(canonicalData) && canonicalData.length > 0) {
         listings = canonicalData
@@ -791,7 +801,7 @@ router.get(
     if (owner && listings.length === 0) {
       await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () => {
         for (const storeKey of ['listings/default', safeSourceId]) {
-          if (await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, undefined)) return true
+          if (await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, undefined, tenantId)) return true
         }
         return false
       })

@@ -131,4 +131,69 @@ describeMongo('MongoStore owner-scoped documents (integration)', () => {
     expect(await store.deleteDocument('assistant:user-carol:templates', 'user-carol')).toBe(true);
     expect(await store.getDocument('assistant:user-carol:templates', 'user-carol')).toBeUndefined();
   });
+
+  it('scopes reads and queries to the tenant: a document id shared across tenants resolves per tenant', async () => {
+    if (!store) throw new Error('Mongo integration store was not initialized');
+    // The same id exists once per tenant — the compound key admits both.
+    await store.createDocument({
+      id: 'settings/config',
+      tenantId: 'tenant-a',
+      collection: 'settings',
+      data: { tenant: 'A' },
+    });
+    await store.createDocument({
+      id: 'settings/config',
+      tenantId: 'tenant-b',
+      collection: 'settings',
+      data: { tenant: 'B' },
+    });
+
+    expect((await store.getDocument('settings/config', undefined, 'tenant-a'))?.data).toEqual({ tenant: 'A' });
+    expect((await store.getDocument('settings/config', undefined, 'tenant-b'))?.data).toEqual({ tenant: 'B' });
+    // A tenant-scoped caller that names neither tenant cannot read the other's copy.
+    expect(await store.getDocument('settings/config', undefined, 'tenant-c')).toBeUndefined();
+
+    const tenantA = await store.queryDocuments({ collection: 'settings', tenantId: 'tenant-a' });
+    expect(tenantA.documents.map((d) => d.tenantId)).toEqual(['tenant-a']);
+    expect(tenantA.total).toBe(1);
+  });
+
+  it('never lets one tenant update or delete another tenant\'s document by id', async () => {
+    if (!store) throw new Error('Mongo integration store was not initialized');
+    await store.createDocument({
+      id: 'shared/one',
+      tenantId: 'tenant-a',
+      collection: 'shared',
+      data: { owner: 'A' },
+    });
+
+    expect(await store.updateDocument('shared/one', { data: { owner: 'HACKED' } }, undefined, 'tenant-b')).toBeUndefined();
+    expect(await store.deleteDocument('shared/one', undefined, 'tenant-b')).toBe(false);
+    expect((await store.getDocument('shared/one', undefined, 'tenant-a'))?.data).toEqual({ owner: 'A' });
+  });
+
+  it('scopes mission reads to the tenant and creator', async () => {
+    if (!store) throw new Error('Mongo integration store was not initialized');
+    await store.saveMissionState({
+      missionId: 'm-a',
+      tenantId: 'tenant-a',
+      assistantId: 'career',
+      createdBy: 'user-alice',
+      status: 'running',
+      currentStep: 0,
+      totalSteps: 1,
+      history: [],
+      input: {},
+      startedAt: new Date(),
+    } as never);
+
+    expect(await store.missionOwnedBy('m-a', 'tenant-a', 'user-alice')).toBe(true);
+    // Another user in the same tenant cannot read it, nor can another tenant.
+    expect(await store.missionOwnedBy('m-a', 'tenant-a', 'user-bob')).toBe(false);
+    expect(await store.missionOwnedBy('m-a', 'tenant-b', 'user-alice')).toBe(false);
+    expect(await store.getMissionState('m-a', 'tenant-a', 'user-alice')).toBeDefined();
+    expect(await store.getMissionState('m-a', 'tenant-a', 'user-bob')).toBeUndefined();
+    expect(await store.listMissionStates('tenant-a', 'user-bob')).toHaveLength(0);
+    expect(await store.listMissionStates('tenant-b', 'user-alice')).toHaveLength(0);
+  });
 });

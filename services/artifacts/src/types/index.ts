@@ -17,6 +17,11 @@ export interface PersistenceDocument {
 
 export interface PersistenceQuery {
   collection: string;
+  /**
+   * Restrict results to one tenant (multi-tenancy). Absent = no tenant filter,
+   * which is the service-to-service path (scheduler, mission runner).
+   */
+  tenantId?: string;
   /** Restrict results to one user's documents (OD-25 D2). Absent = no owner filter. */
   userId?: string;
   filter?: Record<string, unknown>;
@@ -48,6 +53,10 @@ export interface VectorSearchQuery {
   limit?: number;
   filter?: Record<string, unknown>;
   minScore?: number;
+  /** Restrict the search to one tenant's vectors/documents. Absent = unscoped. */
+  tenantId?: string;
+  /** Restrict the search to one user's vectors/documents. Absent = unscoped. */
+  userId?: string;
   /**
    * Embedding model id the query vector was produced with. When set, vectors
    * stored under a different model are excluded — cosine across models (or
@@ -66,6 +75,10 @@ export interface VectorUpsertMeta {
   collection?: string;
   /** Equality filter on the source document's data, pre-applied at search. */
   filter?: Record<string, unknown>;
+  /** Tenant that owns the vector's source document (multi-tenancy). */
+  tenantId?: string;
+  /** User that owns the vector's source document (OD-25 D2). */
+  userId?: string;
 }
 
 export interface VectorSearchResult {
@@ -90,6 +103,9 @@ export interface MissionState {
   missionId: string;
   tenantId: string;
   assistantId: string;
+  /** The user who created the mission (from the verified identity). Absent on
+   * legacy/service-created missions, which only the service scope can read. */
+  createdBy?: string;
   status: 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'canceled' | 'awaiting_review' | 'incomplete';
   controlState?: 'running' | 'pause_requested' | 'paused' | 'terminate_requested' | 'terminated';
   /**

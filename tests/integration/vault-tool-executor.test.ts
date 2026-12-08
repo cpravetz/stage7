@@ -1,10 +1,42 @@
 import request from 'supertest';
 import express from 'express';
+import http from 'http';
+import { AddressInfo } from 'net';
 import vaultRoutes from '../../services/vault/src/routes/vault';
 import toolRoutes from '../../services/tool-executor/src/routes/tools';
 
 describe('Integration: Vault → Tool Executor Secret Flow', () => {
   let app: express.Application;
+  let authService: http.Server;
+  let previousAuthUrl: string | undefined;
+  const SERVICE = 'Bearer vault-service-token';
+
+  beforeAll(async () => {
+    // The vault only accepts a verified service identity for encrypt/decrypt;
+    // stand in for the auth service with a minimal verifier.
+    authService = http.createServer((req, res) => {
+      const token = req.headers.authorization?.slice('Bearer '.length);
+      if (token === 'vault-service-token') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          payload: { sub: 'svc', tenantId: 'tenant-1', orgId: 'tenant-1', type: 'service', permissions: ['vault:read', 'vault:write'] },
+        }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false }));
+    });
+    await new Promise<void>((resolve) => authService.listen(0, '127.0.0.1', resolve));
+    previousAuthUrl = process.env.AUTH_URL;
+    process.env.AUTH_URL = `http://127.0.0.1:${(authService.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    if (previousAuthUrl === undefined) delete process.env.AUTH_URL;
+    else process.env.AUTH_URL = previousAuthUrl;
+    await new Promise<void>((resolve) => authService.close(() => resolve()));
+  });
 
   beforeEach(() => {
     app = express();
@@ -17,6 +49,7 @@ describe('Integration: Vault → Tool Executor Secret Flow', () => {
     it('should encrypt secret and register tool with encrypted config', async () => {
       const encryptRes = await request(app)
         .post('/api/vault/encrypt')
+        .set('Authorization', SERVICE)
         .send({ plaintext: 'my-secret-key' });
 
       expect(encryptRes.status).toBe(200);

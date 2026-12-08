@@ -410,6 +410,14 @@ function userStorePath(key, userId) {
 let currentRunUserId = null;
 
 /**
+ * The tenant the current run belongs to. Forwarded on remote skill-store calls
+ * so the API scopes the mirrored record to the same tenant as the run
+ * (multi-tenancy). Null for an ownerless run with no tenant — those keep the
+ * deployment-scoped store their local files live in.
+ */
+let currentRunTenantId = null;
+
+/**
  * Fire-and-forget remote call against the artifacts skill-store API.
  *
  * Never rejects: persistence is an optimization layered on top of the local
@@ -446,8 +454,9 @@ async function skillStoreRequest(method, key, body) {
         method,
         headers: {
           "Content-Type": "application/json",
-          // Scope the remote mirror to the run's user (OD-25 D2).
+          // Scope the remote mirror to the run's user (OD-25 D2) and tenant.
           ...(currentRunUserId ? { "x-stage7-user-id": currentRunUserId } : {}),
+          ...(currentRunTenantId ? { "x-stage7-tenant-id": currentRunTenantId } : {}),
           ...(authToken ? { Authorization: "Bearer " + authToken } : {}),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -840,6 +849,12 @@ function createRuntimeContext(opts) {
   currentRunUserId =
     typeof options.userId === "string" && options.userId.trim()
       ? options.userId.trim()
+      : null;
+  // The run's tenant rides along the same way so a mirrored record never lands
+  // in another tenant's scope.
+  currentRunTenantId =
+    typeof options.tenantId === "string" && options.tenantId.trim()
+      ? options.tenantId.trim()
       : null;
   // The mirror target (OD-25 D5 fix 2): a run-configured executor endpoint
   // wins, then the environment's — resolved once so every mirror call in this

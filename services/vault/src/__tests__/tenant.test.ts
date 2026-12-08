@@ -26,6 +26,14 @@ describe('vault tenant resolution', () => {
         }));
         return;
       }
+      if (token === 'service-token') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          payload: { sub: 'svc-tool-executor', tenantId: 'tenant-1', orgId: 'tenant-1', type: 'service', permissions: ['vault:read', 'vault:write'] },
+        }));
+        return;
+      }
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false }));
     });
@@ -88,17 +96,46 @@ describe('vault tenant resolution', () => {
     expect(response.body).toBeNull();
   });
 
-  it('still resolves explicit query and body fallbacks for internal callers', async () => {
+  it('never grants a tenant from a bare query or body value', async () => {
     const app = express();
     app.use(express.json());
     app.all('/probe', async (req, res) => {
       const context = await resolveTenantContext(req);
       res.json(context ?? null);
     });
+    // With no bearer, a query/body tenant is a claim, not an identity.
     const queryResponse = await request(app).get('/probe?tenantId=tenant-q');
-    expect(queryResponse.body).toMatchObject({ tenantId: 'tenant-q', source: 'query' });
+    expect(queryResponse.body).toBeNull();
 
     const bodyResponse = await request(app).post('/probe').send({ tenantId: 'tenant-b' });
-    expect(bodyResponse.body).toMatchObject({ tenantId: 'tenant-b', source: 'body' });
+    expect(bodyResponse.body).toBeNull();
+  });
+
+  it('resolves a service token with its type and scopes', async () => {
+    const app = express();
+    app.use(express.json());
+    app.get('/probe', async (req, res) => {
+      res.json((await resolveTenantContext(req)) ?? null);
+    });
+    const response = await request(app)
+      .get('/probe')
+      .set('Authorization', 'Bearer valid-token');
+    expect(response.body).toMatchObject({ tenantId: 'tenant-verified', tokenType: 'user', scopes: [] });
+  });
+
+  it('marks a service token as a service with its scopes', async () => {
+    const app = express();
+    app.use(express.json());
+    app.get('/probe', async (req, res) => {
+      res.json((await resolveTenantContext(req)) ?? null);
+    });
+    const response = await request(app)
+      .get('/probe')
+      .set('Authorization', 'Bearer service-token');
+    expect(response.body).toMatchObject({
+      tenantId: 'tenant-1',
+      tokenType: 'service',
+      scopes: ['vault:read', 'vault:write'],
+    });
   });
 });

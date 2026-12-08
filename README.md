@@ -30,11 +30,35 @@ The Career Coach is one of the sample Assistants provided with stage7 and has jo
 
 ### Tenancy and organizations
 
-Authentication types include `tenantId` and `orgId`, and selected stores and service routes use
-tenant context. This is an implementation in progress, not a documented multi-tenant security
-boundary. Operators should not treat Stage7 as a verified SaaS tenancy product until isolation has
-been tested for every API, store, worker, artifact, secret, and UI surface. The supported local
-sample is a single-operator deployment.
+Stage7 enforces tenant and per-user isolation at the service boundary. The gateway verifies the
+JWT and stamps `x-stage7-tenant-id`, `x-stage7-user-id`, `x-stage7-org-id`, and `x-stage7-roles`
+onto every proxied request; services never trust a body/query `tenantId` or `userId` as a fact.
+
+- **Documents** (`/api/artifacts/documents`) are keyed by `(tenantId, userId, collection, id)` and
+  every read, write, delete, and search is filtered by the caller's tenant and user.
+- **Missions** (`/api/artifacts/missions/*`, `/api/temporal/missions/*`) are scoped to their tenant
+  and creator; a mission outside the caller's scope answers `404`. Mission plans, phases, tasks,
+  events, artifacts, and approvals inherit that scope.
+- **Knowledge base** entries are tenant-scoped: "shared" knowledge is shared within a tenant, never
+  across tenants, and an entry owned by another user cannot be overwritten or deleted.
+- **Skill store** records and the local mirror roots are scoped per user (`users/<id>/…`) and per
+  tenant; reference-data pickers read only the caller's scope.
+- **Assistants** are grouped by tenant; a caller sees and mutates only its own tenant's assistants,
+  and the seeded catalog is shared.
+- **Artifact blobs** served from `/files` are scoped to the caller's `tenants/<tenant>/<owner>/…`
+  prefix.
+- **Vault secrets** are tenant-scoped and **never resolved from a bare query/body `tenantId`**: every
+  vault route requires a verified bearer token. A user token acts only on its own tenant; a service
+  token may target another tenant only when it carries a vault scope (`vault:read`/`vault:write`),
+  which is the internal credential-resolver identity. `/discovery` and `/decrypt` require a verified
+  identity — `/decrypt` and `/encrypt` are restricted to vault-scoped service tokens, so the
+  master-key boundary is not an open oracle.
+- **Administrative** surfaces (brain logs, performance metrics, cleanup) require an admin role.
+
+Internal service-to-service calls carry no identity headers and retain the deployment-wide scope
+(the scheduler, mission runner, and event dispatcher rely on this). Operators that need tenant
+isolation across *all* data (including infrastructure-level secrets and the UI) should verify each
+surface for their deployment; the bundled local sample remains a single-operator deployment.
 
 ## Architecture
 

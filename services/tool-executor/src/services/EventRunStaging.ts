@@ -97,14 +97,14 @@ export function classifyRunOutcome(
   return { outcome: 'failed', error };
 }
 
-async function persistStagedRun(skillId: string, run: EventStageRun, owner: string): Promise<void> {
+async function persistStagedRun(skillId: string, run: EventStageRun, owner: string, tenantId?: string): Promise<void> {
   const key = eventStageKey(skillId);
   if (!key) {
     logger.warn({ skillId }, 'Event staging skipped: skill id is not a valid store key');
     return;
   }
   // loadSkillStoreRecord returns the wrapper record; the payload lives under .data.
-  const wrapper = await loadSkillStoreRecord(EVENT_STAGE_COLLECTION, key, owner);
+  const wrapper = await loadSkillStoreRecord(EVENT_STAGE_COLLECTION, key, owner, tenantId);
   const current = wrapper && wrapper.data !== undefined ? (wrapper.data as EventStageRecord) : null;
   const merged = upsertStagedRun(current, run);
   // Already merged here; a second id-merge would only redo the work.
@@ -113,6 +113,7 @@ async function persistStagedRun(skillId: string, run: EventStageRun, owner: stri
     key,
     data: merged,
     owner,
+    ...(tenantId ? { tenantId } : {}),
     source: 'event-run-staging',
     reconcile: false,
   });
@@ -128,6 +129,7 @@ export async function stageEventEnvelope(opts: {
   eventId?: string;
   upstreamData: unknown;
   owner?: string;
+  tenantId?: string;
 }): Promise<string | null> {
   const owner = resolveRecordOwner(opts.owner);
   const now = new Date().toISOString();
@@ -141,7 +143,7 @@ export async function stageEventEnvelope(opts: {
     recordedAt: now,
   };
   try {
-    await persistStagedRun(opts.skillId, run, owner);
+    await persistStagedRun(opts.skillId, run, owner, opts.tenantId);
     return run.id;
   } catch (err) {
     logger.warn(
@@ -165,6 +167,7 @@ export async function recordEventRunOutcome(opts: {
   result?: unknown;
   error?: string;
   owner?: string;
+  tenantId?: string;
 }): Promise<void> {
   if (!opts.runId) return;
   const owner = resolveRecordOwner(opts.owner);
@@ -172,7 +175,7 @@ export async function recordEventRunOutcome(opts: {
     const key = eventStageKey(opts.skillId);
     if (!key) return;
     // loadSkillStoreRecord returns the wrapper record; the payload lives under .data.
-    const wrapper = await loadSkillStoreRecord(EVENT_STAGE_COLLECTION, key, owner);
+    const wrapper = await loadSkillStoreRecord(EVENT_STAGE_COLLECTION, key, owner, opts.tenantId);
     const current = wrapper && wrapper.data !== undefined ? (wrapper.data as EventStageRecord) : null;
     const existing = Array.isArray(current?.runs)
       ? current!.runs.find((run) => run && run.id === opts.runId)
@@ -189,7 +192,7 @@ export async function recordEventRunOutcome(opts: {
       ...(opts.error ? { error: opts.error } : {}),
       recordedAt: new Date().toISOString(),
     };
-    await persistStagedRun(opts.skillId, updated, owner);
+    await persistStagedRun(opts.skillId, updated, owner, opts.tenantId);
   } catch (err) {
     logger.warn(
       { err: err instanceof Error ? err.message : String(err), skillId: opts.skillId, runId: opts.runId },

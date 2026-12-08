@@ -44,7 +44,7 @@ describe('POST /api/workers/assistants/:id/execute spend refusal', () => {
   });
 
   it('responds 429 with the exact contract body when the run was refused', async () => {
-    jest.spyOn(assistantLoader, 'get').mockReturnValue(definition());
+    jest.spyOn(assistantLoader, 'getScoped').mockReturnValue(definition());
     jest.spyOn(assistantExecutor, 'execute').mockResolvedValue({
       assistantId: 'assistant-capped',
       success: false,
@@ -61,7 +61,7 @@ describe('POST /api/workers/assistants/:id/execute spend refusal', () => {
   });
 
   it('keeps a plain failure a 200 result (no fabricated refusals)', async () => {
-    jest.spyOn(assistantLoader, 'get').mockReturnValue(definition());
+    jest.spyOn(assistantLoader, 'getScoped').mockReturnValue(definition());
     jest.spyOn(assistantExecutor, 'execute').mockResolvedValue({
       assistantId: 'assistant-capped',
       success: false,
@@ -78,7 +78,7 @@ describe('POST /api/workers/assistants/:id/execute spend refusal', () => {
   });
 
   it('keeps a successful run a 200 result', async () => {
-    jest.spyOn(assistantLoader, 'get').mockReturnValue(definition());
+    jest.spyOn(assistantLoader, 'getScoped').mockReturnValue(definition());
     jest.spyOn(assistantExecutor, 'execute').mockResolvedValue({
       assistantId: 'assistant-capped',
       success: true,
@@ -96,6 +96,10 @@ describe('POST /api/workers/assistants/:id/execute spend refusal', () => {
 
 describe('POST /api/workers/assistants/:id/tools/execute spend refusal', () => {
   const tool = { name: 'reasoner', arguments: {} as Record<string, unknown> };
+
+  beforeEach(() => {
+    jest.spyOn(assistantLoader, 'getScoped').mockReturnValue(definition());
+  });
 
   afterEach(() => {
     jest.restoreAllMocks();
@@ -148,7 +152,7 @@ describe('POST /api/workers/assistants/:id/tools/execute spend refusal', () => {
 
 describe('verified user threading into the executor (OD-25 review F2)', () => {
   it('threads the gateway-stamped user into executor.execute on the chat route', async () => {
-    jest.spyOn(assistantLoader, 'get').mockReturnValue(definition());
+    jest.spyOn(assistantLoader, 'getScoped').mockReturnValue(definition());
     const executeSpy = jest.spyOn(assistantExecutor, 'execute').mockResolvedValue({
       assistantId: 'assistant-capped',
       success: true,
@@ -169,7 +173,7 @@ describe('verified user threading into the executor (OD-25 review F2)', () => {
   });
 
   it('threads no user when the request carries none — the executor fails closed ownerless', async () => {
-    jest.spyOn(assistantLoader, 'get').mockReturnValue(definition());
+    jest.spyOn(assistantLoader, 'getScoped').mockReturnValue(definition());
     const executeSpy = jest.spyOn(assistantExecutor, 'execute').mockResolvedValue({
       assistantId: 'assistant-capped',
       success: true,

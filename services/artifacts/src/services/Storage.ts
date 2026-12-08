@@ -13,6 +13,11 @@ const localDir = process.env.ARTIFACTS_LOCAL_DIR;
 // Base URL used to serve local files (optional)
 const localBaseUrl = process.env.ARTIFACTS_LOCAL_BASE_URL;
 
+/** The absolute root local artifact blobs are written under, if configured. */
+export function localArtifactsDir(): string | undefined {
+  return localDir ? path.resolve(localDir) : undefined;
+}
+
 let s3Client: S3Client | null = null;
 if (s3Bucket) {
   const accessKey = process.env.ARTIFACTS_S3_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID;

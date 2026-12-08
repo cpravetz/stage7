@@ -24,8 +24,9 @@ import { NextFunction, Request, Response, Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import {
-  requireTenantContext,
+  requestTenantId,
   requestUserId,
+  requireTenantContext,
   verifyTokenWithAuthService,
 } from '@stage7/shared';
 import {
@@ -95,12 +96,15 @@ function requireName(value: unknown, field: string, res: Response): string | nul
  */
 interface OwnerRequest extends Request {
   storeOwner?: string;
+  storeTenant?: string;
 }
 
 const requireStoreOwner = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const headerUser = requestUserId(req);
+  const headerTenant = requestTenantId(req);
   if (headerUser) {
     (req as OwnerRequest).storeOwner = headerUser;
+    if (headerTenant) (req as OwnerRequest).storeTenant = headerTenant;
     next();
     return;
   }
@@ -109,9 +113,12 @@ const requireStoreOwner = async (req: Request, res: Response, next: NextFunction
     const payload = await verifyTokenWithAuthService(header.slice(7).trim());
     if (payload) {
       // Verified bearer: a service token stays ownerless (deployment scope); a
-      // user token owns its own sub.
+      // user token owns its own sub and is scoped to its own tenant.
       if (payload.type === 'user' && payload.sub) {
         (req as OwnerRequest).storeOwner = payload.sub;
+        if (typeof payload.tenantId === 'string' && payload.tenantId.trim()) {
+          (req as OwnerRequest).storeTenant = payload.tenantId.trim();
+        }
       }
       next();
       return;
@@ -129,6 +136,11 @@ function ownerOf(req: Request): string | undefined {
   return (req as OwnerRequest).storeOwner;
 }
 
+/** The tenant this request acts under; undefined = ownerless deployment scope. */
+function tenantOf(req: Request): string | undefined {
+  return (req as OwnerRequest).storeTenant;
+}
+
 /** The read-side helpers (documentId, path resolution, mirror root, loadRecord)
  * live in `services/skillStoreRecords.ts` now, so the reference-data endpoint
  * reads the exact same canonical layer this API writes (OD-25 D6). The write
@@ -142,12 +154,12 @@ function ownerOf(req: Request): string | undefined {
  * rewritten unconditionally so a later read that loses the artifacts service
  * still sees the filtered array.
  */
-async function saveRecord(collection: string, key: string, record: Record<string, unknown>, owner?: string): Promise<void> {
-  const id = skillStoreDocumentId(collection, key, owner);
+async function saveRecord(collection: string, key: string, record: Record<string, unknown>, owner?: string, tenantId?: string): Promise<void> {
+  const id = skillStoreDocumentId(collection, key, owner, tenantId);
   await artifactsDocumentsFetch(owner, `/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: JSON.stringify({ data: record }),
-  });
+  }, tenantId);
   const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
   if (target) {
     try {
@@ -162,6 +174,7 @@ async function saveRecord(collection: string, key: string, record: Record<string
 
 router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
   const owner = ownerOf(req);
+  const tenantId = tenantOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
   const key = requireName(req.params.key, 'key', res);
@@ -179,6 +192,7 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
     key,
     data,
     owner,
+    ...(tenantId ? { tenantId } : {}),
     ...(body.source ? { source: body.source } : {}),
     ...(body.persistedAt ? { persistedAt: body.persistedAt } : {}),
     ...(body.reconcile === false ? { reconcile: false } : {}),
@@ -205,12 +219,18 @@ router.post('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
 
 router.get('/:collection/:key', skillStoreLimiter, async (req, res) => {
   const owner = ownerOf(req);
+  const tenantId = tenantOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
   const key = requireName(req.params.key, 'key', res);
   if (!key) return;
 
-  const remote = await artifactsDocumentsFetch(owner, `/${encodeURIComponent(skillStoreDocumentId(collection, key, owner))}`);
+  const remote = await artifactsDocumentsFetch(
+    owner,
+    `/${encodeURIComponent(skillStoreDocumentId(collection, key, owner, tenantId))}`,
+    undefined,
+    tenantId,
+  );
   if (remote && remote.data !== undefined) {
     return res.json({ success: true, source: 'artifacts', ...remote });
   }
@@ -229,6 +249,7 @@ router.get('/:collection/:key', skillStoreLimiter, async (req, res) => {
 // unambiguous if a wildcard is ever added at mount time.
 router.delete('/:collection/:key/:itemId', skillStoreWriteLimiter, async (req, res) => {
   const owner = ownerOf(req);
+  const tenantId = tenantOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
   const key = requireName(req.params.key, 'key', res);
@@ -236,7 +257,7 @@ router.delete('/:collection/:key/:itemId', skillStoreWriteLimiter, async (req, r
   const itemId = requireName(req.params.itemId, 'itemId', res);
   if (!itemId) return;
 
-  const record = await loadSkillStoreRecord(collection, key, owner);
+  const record = await loadSkillStoreRecord(collection, key, owner, tenantId);
   if (!record || !Array.isArray(record.data)) {
     // Nothing to filter: the key either doesn't exist or doesn't hold an array.
     // Report success — delete is idempotent and the UX must not surface a 404.
@@ -256,7 +277,7 @@ router.delete('/:collection/:key/:itemId', skillStoreWriteLimiter, async (req, r
   if (removed) {
     record.data = remaining;
     record.updatedAt = new Date().toISOString();
-    await saveRecord(collection, key, record, owner);
+    await saveRecord(collection, key, record, owner, tenantId);
   }
 
   res.json({ success: true, removed, collection, key, itemId, remaining: remaining.length });
@@ -264,12 +285,18 @@ router.delete('/:collection/:key/:itemId', skillStoreWriteLimiter, async (req, r
 
 router.delete('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
   const owner = ownerOf(req);
+  const tenantId = tenantOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
   const key = requireName(req.params.key, 'key', res);
   if (!key) return;
 
-  await artifactsDocumentsFetch(owner, `/${encodeURIComponent(skillStoreDocumentId(collection, key, owner))}`, { method: 'DELETE' });
+  await artifactsDocumentsFetch(
+    owner,
+    `/${encodeURIComponent(skillStoreDocumentId(collection, key, owner, tenantId))}`,
+    { method: 'DELETE' },
+    tenantId,
+  );
 
   const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
   let removedLocal = false;
@@ -291,16 +318,23 @@ router.delete('/:collection/:key', skillStoreWriteLimiter, async (req, res) => {
 
 router.get('/:collection', skillStoreLimiter, async (req, res) => {
   const owner = ownerOf(req);
+  const tenantId = tenantOf(req);
   const collection = requireName(req.params.collection, 'collection', res);
   if (!collection) return;
 
   const keys = new Set<string>();
   // A user-scoped listing queries only that user's documents (OD-25 D2); an
-  // ownerless service caller keeps the legacy whole-collection listing.
+  // ownerless service caller keeps the legacy whole-collection listing. The
+  // tenant filter rides along so a listing never crosses a tenant boundary.
   const remote = await artifactsDocumentsFetch(owner, '/search', {
     method: 'POST',
-    body: JSON.stringify({ collection, limit: 1000, ...(owner ? { userId: owner } : {}) }),
-  });
+    body: JSON.stringify({
+      collection,
+      limit: 1000,
+      ...(owner ? { userId: owner } : {}),
+      ...(tenantId ? { tenantId } : {}),
+    }),
+  }, tenantId);
   const docs = (remote && remote.documents) || remote || [];
   if (Array.isArray(docs)) {
     for (const doc of docs) {

@@ -96,16 +96,16 @@ export class ArtifactsService {
     return this.useStore((store) => store.createDocument(doc));
   }
 
-  async getDocument(id: string, owner?: string): Promise<PersistenceDocument | undefined> {
-    return this.useStore((store) => store.getDocument(id, owner));
+  async getDocument(id: string, owner?: string, tenantId?: string): Promise<PersistenceDocument | undefined> {
+    return this.useStore((store) => store.getDocument(id, owner, tenantId));
   }
 
-  async updateDocument(id: string, updates: Partial<PersistenceDocument>, owner?: string): Promise<PersistenceDocument | undefined> {
-    return this.useStore((store) => store.updateDocument(id, updates, owner));
+  async updateDocument(id: string, updates: Partial<PersistenceDocument>, owner?: string, tenantId?: string): Promise<PersistenceDocument | undefined> {
+    return this.useStore((store) => store.updateDocument(id, updates, owner, tenantId));
   }
 
-  async deleteDocument(id: string, owner?: string): Promise<boolean> {
-    return this.useStore((store) => store.deleteDocument(id, owner));
+  async deleteDocument(id: string, owner?: string, tenantId?: string): Promise<boolean> {
+    return this.useStore((store) => store.deleteDocument(id, owner, tenantId));
   }
 
   async queryDocuments(query: PersistenceQuery): Promise<PersistenceResult> {
@@ -152,12 +152,17 @@ export class ArtifactsService {
     return this.useStore((store) => store.saveMissionState(state));
   }
 
-  async getMissionState(missionId: string): Promise<MissionState | undefined> {
-    return this.useStore((store) => store.getMissionState(missionId));
+  async getMissionState(missionId: string, tenantId?: string, owner?: string): Promise<MissionState | undefined> {
+    return this.useStore((store) => store.getMissionState(missionId, tenantId, owner));
   }
 
-  async listMissionStates(tenantId?: string): Promise<MissionState[]> {
-    return this.useStore((store) => store.listMissionStates(tenantId));
+  async listMissionStates(tenantId?: string, owner?: string): Promise<MissionState[]> {
+    return this.useStore((store) => store.listMissionStates(tenantId, owner));
+  }
+
+  /** True when the mission exists inside the given tenant/owner scope. */
+  async missionOwnedBy(missionId: string, tenantId?: string, owner?: string): Promise<boolean> {
+    return this.useStore((store) => store.missionOwnedBy(missionId, tenantId, owner));
   }
 
   async claimMissionRecoveryLease(
@@ -274,8 +279,8 @@ export class ArtifactsService {
     return this.useStore((store) => store.listMissionEvents(missionId, options));
   }
 
-  async listPendingApprovals(): Promise<Array<{ missionId: string; phaseId: string; phaseName: string; question: string; assistantId?: string }>> {
-    return this.useStore((store) => store.listPendingApprovals());
+  async listPendingApprovals(tenantId?: string, owner?: string): Promise<Array<{ missionId: string; phaseId: string; phaseName: string; question: string; assistantId?: string }>> {
+    return this.useStore((store) => store.listPendingApprovals(tenantId, owner));
   }
 
 }

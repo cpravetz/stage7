@@ -66,6 +66,8 @@ function checkedVectorMeta(meta: VectorUpsertMeta | undefined): Record<string, u
   if (typeof meta.contentHash === 'string') out.contentHash = meta.contentHash;
   if (typeof meta.collection === 'string') out.collection = meta.collection;
   if (typeof meta.dim === 'number' && Number.isInteger(meta.dim)) out.dim = meta.dim;
+  if (typeof meta.tenantId === 'string' && meta.tenantId.trim()) out.tenantId = meta.tenantId.trim();
+  if (typeof meta.userId === 'string' && meta.userId.trim()) out.userId = meta.userId.trim();
   if (meta.filter && typeof meta.filter === 'object' && !Array.isArray(meta.filter)) {
     const filter: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(meta.filter)) {
@@ -81,11 +83,16 @@ function checkedVectorMeta(meta: VectorUpsertMeta | undefined): Record<string, u
 type VectorDoc = { _id: string; vector: number[] } & VectorUpsertMeta;
 
 /**
- * A document lookup scoped to its owner when the caller carries one (OD-25 D2).
- * `owner === undefined` is the ownerless legacy path and applies no filter.
+ * A document lookup scoped to its owner when the caller carries one (OD-25 D2)
+ * and to its tenant when the caller carries one. `owner === undefined` is the
+ * ownerless legacy path and applies no owner filter; `tenantId === undefined` is
+ * the service-to-service path and applies no tenant filter.
  */
-function idQuery(id: string, owner?: string): Record<string, unknown> {
-  return owner ? { id, userId: owner } : { id };
+function idQuery(id: string, tenantId?: string, owner?: string): Record<string, unknown> {
+  const query: Record<string, unknown> = { id };
+  if (tenantId) query.tenantId = tenantId;
+  if (owner) query.userId = owner;
+  return query;
 }
 
 type StoredBrainLogRecord = BrainLogRecord & { _id?: ObjectId };
@@ -165,54 +172,72 @@ export class MongoStore extends MongoBaseStore {
     // Settings such as llm-config are written repeatedly under the same id,
     // and an insert would fail with a duplicate key error and silently drop
     // every change after the first one. The in-memory store already behaves
-    // this way, so both stores now agree.
-    const existing = await this.documents.findOne({ id: doc.id } as any);
+    // this way, so both stores now agree. The upsert is keyed on the full
+    // tenant/user/collection/id tuple so one tenant's write can never replace
+    // another tenant's document that happens to share an id.
+    const key = {
+      tenantId: doc.tenantId,
+      userId: doc.userId ?? null,
+      collection: doc.collection,
+      id: doc.id,
+    } as Record<string, unknown>;
+    const existing = await this.documents.findOne(key as any);
     const document: PersistenceDocument = {
       ...doc,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
-    await this.documents.replaceOne({ id: document.id } as any, document, { upsert: true });
+    await this.documents.replaceOne(key as any, document, { upsert: true });
     logger.debug({ documentId: document.id, collection: document.collection }, 'Document created');
     return document;
   }
 
-  async getDocument(id: string, owner?: string): Promise<PersistenceDocument | undefined> {
+  async getDocument(id: string, owner?: string, tenantId?: string): Promise<PersistenceDocument | undefined> {
     // A user-scoped read (OD-25 D2) filters on the owner, so an id guessed or
-    // replayed from another user's session finds nothing. Ownerless callers —
-    // service-to-service consumers of pre-identity documents — keep the plain
-    // id lookup, which is exactly the legacy read path.
-    const result = await this.documents.findOne(idQuery(id, owner) as any);
+    // replayed from another user's session finds nothing. A tenant-scoped read
+    // just as strictly filters on the tenant. Ownerless/tenantless callers —
+    // service-to-service consumers — keep the plain id lookup.
+    const result = await this.documents.findOne(idQuery(id, tenantId, owner) as any);
     return result ?? undefined;
   }
 
-  async updateDocument(id: string, updates: Partial<PersistenceDocument>, owner?: string): Promise<PersistenceDocument | undefined> {
-    const existing = await this.documents.findOne(idQuery(id, owner) as any);
+  async updateDocument(id: string, updates: Partial<PersistenceDocument>, owner?: string, tenantId?: string): Promise<PersistenceDocument | undefined> {
+    const existing = await this.documents.findOne(idQuery(id, tenantId, owner) as any);
     if (!existing) return undefined;
 
     const updated: PersistenceDocument = {
       ...existing,
       ...updates,
       id: existing.id,
-      // Ownership is set at creation and never moved by an update.
+      // Ownership and tenancy are set at creation and never moved by an update.
+      tenantId: existing.tenantId,
       userId: existing.userId,
       updatedAt: new Date(),
     };
-    await this.documents.replaceOne(idQuery(id, owner) as any, updated);
+    await this.documents.replaceOne(idQuery(id, tenantId, owner) as any, updated);
     logger.debug({ documentId: id }, 'Document updated');
     return updated;
   }
 
-  async deleteDocument(id: string, owner?: string): Promise<boolean> {
-    const result = await this.documents.deleteOne(idQuery(id, owner) as any);
-    await this.vectors.deleteOne({ _id: id } as any);
-    const existed = result.deletedCount > 0;
-    if (existed) logger.debug({ documentId: id }, 'Document deleted');
-    return existed;
+  async deleteDocument(id: string, owner?: string, tenantId?: string): Promise<boolean> {
+    const result = await this.documents.deleteOne(idQuery(id, tenantId, owner) as any);
+    // A vector is only removed when its source document was really deleted in
+    // this scope; otherwise deleting a foreign-scope document would silently
+    // evict the vector of the document that actually owns the id.
+    if (result.deletedCount > 0) {
+      await this.vectors.deleteOne({ _id: id } as any);
+      logger.debug({ documentId: id }, 'Document deleted');
+    }
+    return result.deletedCount > 0;
   }
 
   async queryDocuments(query: PersistenceQuery): Promise<PersistenceResult> {
     const mongoQuery: Record<string, unknown> = { collection: query.collection };
+
+    // Tenant-scoped queries never see another tenant's documents.
+    if (query.tenantId) {
+      mongoQuery.tenantId = query.tenantId;
+    }
 
     // User-scoped queries (OD-25 D2) see only their own owner's documents.
     if (query.userId) {
@@ -290,7 +315,13 @@ export class MongoStore extends MongoBaseStore {
     // length, so it must be capped before any iteration. Bad input is a miss,
     // not a crash.
     const queryVector = checkedFiniteVector(query.query);
-    const vectors = await this.vectors.find({}).toArray();
+    const filter: Record<string, unknown> = {};
+    if (query.tenantId) filter.tenantId = query.tenantId;
+    if (query.userId) filter.userId = query.userId;
+    // An owner/tenant-scoped call never reads a vector tagged with a different
+    // scope, and the document it resolves must still match the same scope — the
+    // vector row and its source document are written together by one writer.
+    const vectors = await this.vectors.find(filter).toArray();
 
     const results: VectorSearchResult[] = [];
 
@@ -303,7 +334,10 @@ export class MongoStore extends MongoBaseStore {
       if (entry.collection && entry.collection !== query.collection) continue;
       const score = this.cosineSimilarity(queryVector, entry.vector);
       if (score >= (query.minScore || 0)) {
-        const doc = await this.getDocument(entry._id);
+        // The document is checked against the SAME scope the vector matched, so
+        // legacy vectors carrying no tenant metadata still resolve to ownerless
+        // documents rather than a neighbouring tenant's document.
+        const doc = await this.getDocument(entry._id, query.userId, query.tenantId);
         if (doc && (!query.filter || this.matchesFilter(doc, query.filter))) {
           results.push({
             id: entry._id,
@@ -324,15 +358,32 @@ export class MongoStore extends MongoBaseStore {
     logger.debug({ missionId: state.missionId, status: state.status }, 'Mission state saved');
   }
 
-  async getMissionState(missionId: string): Promise<MissionState | undefined> {
-    const result = await this.missions.findOne({ missionId } as any);
+  /**
+   * A mission record, optionally narrowed to the tenant and owner that may read
+   * it. An undefined scope keeps the service-to-service (unscoped) read.
+   */
+  async getMissionState(missionId: string, tenantId?: string, owner?: string): Promise<MissionState | undefined> {
+    const query: Record<string, unknown> = { missionId };
+    if (tenantId) query.tenantId = tenantId;
+    if (owner) query.createdBy = owner;
+    const result = await this.missions.findOne(query as any);
     return result ? stripMongoId<MissionState>(result) : undefined;
   }
 
-  async listMissionStates(tenantId?: string): Promise<MissionState[]> {
-    const query: Record<string, string> = tenantId ? { tenantId } : {};
+  async listMissionStates(tenantId?: string, owner?: string): Promise<MissionState[]> {
+    const query: Record<string, string> = { ...(tenantId ? { tenantId } : {}), ...(owner ? { createdBy: owner } : {}) };
     const results = await this.missions.find(query).toArray();
     return results.map((r) => stripMongoId<MissionState>(r));
+  }
+
+  /** True when the mission exists, belongs to this tenant, and was created by this owner. */
+  async missionOwnedBy(missionId: string, tenantId?: string, owner?: string): Promise<boolean> {
+    if (!tenantId && !owner) return true;
+    const query: Record<string, unknown> = { missionId };
+    if (tenantId) query.tenantId = tenantId;
+    if (owner) query.createdBy = owner;
+    const result = await this.missions.findOne(query as any, { projection: { _id: 1 } });
+    return Boolean(result);
   }
 
   async claimMissionRecoveryLease(
@@ -381,12 +432,18 @@ export class MongoStore extends MongoBaseStore {
     await this.missionEvents.deleteMany({ missionId } as any);
   }
 
-  async listPendingApprovals(): Promise<Array<{ missionId: string; phaseId: string; phaseName: string; question: string; assistantId?: string; tasks?: Array<{ id: string; title: string; status: string; artifacts?: any[] }> }>> {
+  async listPendingApprovals(tenantId?: string, owner?: string): Promise<Array<{ missionId: string; phaseId: string; phaseName: string; question: string; assistantId?: string; tasks?: Array<{ id: string; title: string; status: string; artifacts?: any[] }> }>> {
     const docs = await this.missionPlans.find({}).toArray();
     const result: Array<{ missionId: string; phaseId: string; phaseName: string; question: string; assistantId?: string; tasks?: Array<{ id: string; title: string; status: string; artifacts?: any[] }> }> = [];
     for (const doc of docs) {
       const phases = (doc.plan && Array.isArray(doc.plan.phases)) ? doc.plan.phases : [];
-      const mission = await this.missions.findOne({ missionId: doc.missionId });
+      const missionQuery: Record<string, unknown> = { missionId: doc.missionId };
+      if (tenantId) missionQuery.tenantId = tenantId;
+      if (owner) missionQuery.createdBy = owner;
+      const mission = await this.missions.findOne(missionQuery as any);
+      // A mission outside the caller's scope contributes nothing — including an
+      // ownerless mission, which a scoped caller must never be told about.
+      if (!mission) continue;
       const assistantId = mission?.assistantId;
       for (const phase of phases) {
         if (phase?.status === 'awaiting_approval') {

@@ -46,6 +46,13 @@ export function resetArtifactsUrlWarningForTests(): void {
 /** The collection the sandbox runtime files every store key under. */
 export const SKILL_STORE_COLLECTION = 'assistant';
 
+/**
+ * The tenant a skill-store document is written under. A user request carries
+ * the gateway-verified tenant; an ownerless service run (scheduled/event) has
+ * no tenant and keeps the deployment scope ('stage7') its files live in.
+ */
+export const SKILL_STORE_DEPLOYMENT_TENANT = 'stage7';
+
 /** The local mirror root the skill-store API writes under. */
 function localStoreDir(): string {
   return process.env.SKILL_STORE_DIR || '/tmp/stage7-store';
@@ -79,10 +86,12 @@ export function isValidKeyName(value: unknown): value is string {
 /**
  * The Mongo document id for a store key. User-scoped ids keep different users'
  * copies of the same key in different documents; the bare legacy shape remains
- * for ownerless (service) callers touching pre-identity data.
+ * for ownerless (service) callers touching pre-identity data. The tenant is
+ * folded in through the same id so two tenants' copies of a key never collide.
  */
-export function skillStoreDocumentId(collection: string, key: string, owner?: string): string {
-  return owner ? `${collection}:${owner}:${key}` : `${collection}:${key}`;
+export function skillStoreDocumentId(collection: string, key: string, owner?: string, tenantId?: string): string {
+  const tenantSegment = tenantId && tenantId !== SKILL_STORE_DEPLOYMENT_TENANT ? `${tenantId}:` : '';
+  return owner ? `${tenantSegment}${collection}:${owner}:${key}` : `${tenantSegment}${collection}:${key}`;
 }
 
 /** The caller's scoped mirror root: shared base for ownerless, users/<id> otherwise. */
@@ -124,7 +133,12 @@ export function readSkillStoreRecordFile(target: string): Record<string, unknown
  * than surfacing an outage to a skill. The owner rides along as a header so the
  * documents API scopes every read and write to the same user (OD-25 D2).
  */
-export function artifactsDocumentsFetch(owner: string | undefined, route: string, init?: { method?: string; body?: string }): Promise<Record<string, unknown> | null> {
+export function artifactsDocumentsFetch(
+  owner: string | undefined,
+  route: string,
+  init?: { method?: string; body?: string },
+  tenantId?: string,
+): Promise<Record<string, unknown> | null> {
   const base = artifactsUrl();
   if (!base) return Promise.resolve(null);
   try {
@@ -132,6 +146,7 @@ export function artifactsDocumentsFetch(owner: string | undefined, route: string
       headers: {
         'Content-Type': 'application/json',
         ...(owner ? { 'x-stage7-user-id': owner } : {}),
+        ...(tenantId ? { 'x-stage7-tenant-id': tenantId } : {}),
       },
       timeoutMs: REMOTE_TIMEOUT_MS,
       ...init,
@@ -156,8 +171,18 @@ export function artifactsDocumentsFetch(owner: string | undefined, route: string
  * `{ key, collection, owner?, data, persistedAt, source, updatedAt }`; the
  * skill's payload lives under `record.data`.
  */
-export async function loadSkillStoreRecord(collection: string, key: string, owner?: string): Promise<Record<string, unknown> | null> {
-  const remote = await artifactsDocumentsFetch(owner, `/${encodeURIComponent(skillStoreDocumentId(collection, key, owner))}`);
+export async function loadSkillStoreRecord(
+  collection: string,
+  key: string,
+  owner?: string,
+  tenantId?: string,
+): Promise<Record<string, unknown> | null> {
+  const remote = await artifactsDocumentsFetch(
+    owner,
+    `/${encodeURIComponent(skillStoreDocumentId(collection, key, owner, tenantId))}`,
+    undefined,
+    tenantId,
+  );
   if (remote && remote.data !== undefined && typeof remote.data === 'object') {
     return remote.data as Record<string, unknown>;
   }
@@ -171,12 +196,17 @@ export async function loadSkillStoreRecord(collection: string, key: string, owne
  * API; the local mirror is walked recursively so nested keys
  * (`characters/<scriptId>`) are found, then both sets are merged and sorted.
  */
-export async function listSkillStoreKeys(collection: string, owner?: string, prefix?: string): Promise<string[]> {
+export async function listSkillStoreKeys(collection: string, owner?: string, prefix?: string, tenantId?: string): Promise<string[]> {
   const keys = new Set<string>();
   const remote = await artifactsDocumentsFetch(owner, '/search', {
     method: 'POST',
-    body: JSON.stringify({ collection, limit: 1000, ...(owner ? { userId: owner } : {}) }),
-  });
+    body: JSON.stringify({
+      collection,
+      limit: 1000,
+      ...(owner ? { userId: owner } : {}),
+      ...(tenantId ? { tenantId } : {}),
+    }),
+  }, tenantId);
   const docs = (remote && remote.documents) || remote || [];
   if (Array.isArray(docs)) {
     for (const doc of docs) {
@@ -378,12 +408,14 @@ export async function writeSkillStoreRecord(opts: {
   key: string;
   data: unknown;
   owner?: string;
+  /** The verified tenant; absent = ownerless service run (deployment scope). */
+  tenantId?: string;
   source?: string;
   persistedAt?: string;
   /** Merge `data` into the stored collection by record id (the API default). */
   reconcile?: boolean;
 }): Promise<SkillStoreWriteResult> {
-  const { collection, key, owner } = opts;
+  const { collection, key, owner, tenantId } = opts;
   let stored: unknown;
   // Reconcile only array payloads (the ctx.store.save call sites send full
   // arrays and merge by record id). A single record — a profile, a document —
@@ -391,7 +423,7 @@ export async function writeSkillStoreRecord(opts: {
   // silently wipes whatever was stored under the key. Whole-record replacement
   // is the correct semantics for a non-array payload, matching reconcile: false.
   if (opts.reconcile !== false && Array.isArray(opts.data)) {
-    const existing = await loadSkillStoreRecord(collection, key, owner);
+    const existing = await loadSkillStoreRecord(collection, key, owner, tenantId);
     const result = reconcileCollection(collection, opts.data, existing ? existing.data : null);
     if (result.conflict) {
       return { record: {}, persisted: false, conflict: result.conflict };
@@ -405,6 +437,7 @@ export async function writeSkillStoreRecord(opts: {
     key,
     collection,
     ...(owner ? { owner } : {}),
+    ...(tenantId ? { tenantId } : {}),
     data: stored,
     persistedAt: opts.persistedAt || new Date().toISOString(),
     source: opts.source || 'skill-store-api',
@@ -414,12 +447,12 @@ export async function writeSkillStoreRecord(opts: {
   const remote = await artifactsDocumentsFetch(owner, '', {
     method: 'POST',
     body: JSON.stringify({
-      id: skillStoreDocumentId(collection, key, owner),
-      tenantId: 'stage7',
+      id: skillStoreDocumentId(collection, key, owner, tenantId),
+      tenantId: tenantId || SKILL_STORE_DEPLOYMENT_TENANT,
       collection,
       data: record,
     }),
-  });
+  }, tenantId);
 
   // Always mirror locally, even when the remote write succeeded: a later read
   // that loses the artifacts service should still find the value.

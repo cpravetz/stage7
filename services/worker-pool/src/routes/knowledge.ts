@@ -1,6 +1,8 @@
 import { Router } from "express";
 import {
   asyncHandler,
+  DEFAULT_TENANT_ID,
+  requestTenantId,
   requireTenantContext,
   Stage7Error,
   logger,
@@ -45,11 +47,14 @@ router.get(
       Number.isFinite(requested) && requested > 0
         ? Math.min(requested, MAX_TOP_K)
         : DEFAULT_TOP_K;
+    // Retrieval is tenant-scoped: a caller with no verified tenant (a service
+    // caller) searches the deployment scope the seeded knowledge lives in.
+    const tenantId = requestTenantId(req) ?? DEFAULT_TENANT_ID;
 
     try {
       const entries = assistantId
-        ? await knowledgeService.search(query, assistantId, topK)
-        : await knowledgeService.search(query, undefined, topK);
+        ? await knowledgeService.search(query, assistantId, topK, tenantId)
+        : await knowledgeService.search(query, undefined, topK, tenantId);
       res.json({
         results: entries.map((entry) => ({
           text: entry.content,

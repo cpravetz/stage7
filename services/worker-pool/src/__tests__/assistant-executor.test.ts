@@ -515,7 +515,7 @@ describe('AssistantExecutor', () => {
         scope: 'assistant',
         origin: 'authored',
         tags: ['legal'],
-      });
+      }, 'tenant-1');
       await knowledgeService.publish({
         id: 'shared-1',
         title: 'Tone Guide',
@@ -524,7 +524,7 @@ describe('AssistantExecutor', () => {
         scope: 'shared',
         origin: 'authored',
         tags: ['tone'],
-      });
+      }, 'tenant-1');
 
       const result = await executor.execute(definitionFor('legal-advisor', 'Legal Advisor'), 'Draft a summary');
 
@@ -548,7 +548,7 @@ describe('AssistantExecutor', () => {
           scope: 'assistant',
           origin: 'authored',
           tags: ['legal'],
-        });
+        }, 'tenant-1');
         jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
         await knowledgeService.publish({
           id: 'kb-older',
@@ -557,7 +557,7 @@ describe('AssistantExecutor', () => {
           assistantId: null,
           scope: 'shared',
           origin: 'acquired',
-        });
+        }, 'tenant-1');
         jest.setSystemTime(new Date('2026-01-02T00:00:00Z'));
         await knowledgeService.publish({
           id: 'kb-newer',
@@ -566,7 +566,7 @@ describe('AssistantExecutor', () => {
           assistantId: null,
           scope: 'shared',
           origin: 'acquired',
-        });
+        }, 'tenant-1');
 
         const result = await executor.execute(definitionFor('legal-advisor', 'Legal Advisor'), 'Draft a summary');
 
@@ -593,7 +593,7 @@ describe('AssistantExecutor', () => {
         assistantId: null,
         scope: 'shared',
         origin: 'authored',
-      });
+      }, 'tenant-1');
 
       const result = await executor.execute(definitionFor('any-advisor', 'Any Advisor'), 'Draft a summary');
 

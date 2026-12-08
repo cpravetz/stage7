@@ -3,7 +3,7 @@ import { MissionOrchestrator } from '../planner/MissionOrchestrator';
 import { Router, Request, Response } from 'express';
 import { MissionClient, isMissionAwaitingInputError } from '../client/MissionClient';
 import { WorkflowInput, MissionTaskCheckpoint, MissionPendingInteraction } from '../types/workflow';
-import { asyncHandler, requireTenantContext, Stage7Error, PlanSchema, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
+import { asyncHandler, requestTenantId, requestUserId, requireTenantContext, Stage7Error, PlanSchema, logger, httpRequest, interServiceTimeoutMs } from '@stage7/shared';
 import { getMissionResumeProgress } from '../recovery/missionProgress';
 import { missionRecurrenceSchema } from '../schedules/missionRecurrence';
 import {
@@ -39,6 +39,73 @@ function validateServiceUrl(url: string | undefined): URL | null {
 export const missionClient = new MissionClient();
 const client = missionClient;
 const artifactsBase = validateServiceUrl(process.env.ARTIFACTS_URL);
+
+/**
+ * The scope a user-facing mission read/control route may act in
+ * (multi-tenancy + OD-25 D2). A request that carries verified identity headers
+ * is scoped to its tenant and user; a service caller (no identity) is unscoped
+ * and sees the deployment, as internal dispatchers always did.
+ */
+interface MissionScope {
+  tenantId?: string;
+  owner?: string;
+}
+
+function missionScope(req: Request): MissionScope {
+  const tenantId = requestTenantId(req);
+  const owner = requestUserId(req);
+  return { ...(tenantId ? { tenantId } : {}), ...(owner ? { owner } : {}) };
+}
+
+function isScoped(scope: MissionScope): boolean {
+  return Boolean(scope.tenantId || scope.owner);
+}
+
+/**
+ * The persisted mission record for this workflow, as seen from the caller's
+ * scope — or undefined when it does not exist there. The artifacts service is
+ * the source of the mission's tenantId/createdBy, so it is queried with the
+ * same identity headers the caller presented.
+ */
+async function scopedMissionRecord(workflowId: string, scope: MissionScope): Promise<Record<string, unknown> | undefined> {
+  if (!isScoped(scope)) return undefined; // unscoped callers act without this check
+  if (!artifactsBase) {
+    throw new Stage7Error('Mission scope cannot be verified: artifacts service is not configured', 503);
+  }
+  const missionId = workflowId.startsWith('mission-') ? workflowId.slice(8) : workflowId;
+  try {
+    const response = await httpRequest(`${artifactsBase}/api/artifacts/missions/${encodeURIComponent(missionId)}`, {
+      timeoutMs: interServiceTimeoutMs(),
+      headers: {
+        ...(scope.tenantId ? { 'x-stage7-tenant-id': scope.tenantId } : {}),
+        ...(scope.owner ? { 'x-stage7-user-id': scope.owner } : {}),
+      },
+    });
+    if (response.status === 404) return undefined;
+    if (!response.ok) {
+      throw new Stage7Error('Mission scope could not be verified', 503);
+    }
+    const record = await response.json();
+    return record && typeof record === 'object' ? (record as Record<string, unknown>) : undefined;
+  } catch (err) {
+    if (err instanceof Stage7Error) throw err;
+    throw new Stage7Error('Mission scope could not be verified', 503);
+  }
+}
+
+/**
+ * Refuses a mission control/read action on a mission outside the caller's
+ * scope. A miss is reported as 404 so the endpoint does not confirm that a
+ * foreign mission exists.
+ */
+async function assertMissionInScope(req: Request, workflowId: string): Promise<void> {
+  const scope = missionScope(req);
+  if (!isScoped(scope)) return;
+  const record = await scopedMissionRecord(workflowId, scope);
+  if (!record) {
+    throw Stage7Error.notFound('Mission not found');
+  }
+}
 
 const router: Router = Router();
 router.use(requireTenantContext());
@@ -76,9 +143,13 @@ router.post(
 
     const input: WorkflowInput = {
       missionId,
-      tenantId: tenantId || 'tenant-1',
+      // The tenant is a fact from the verified token, never the body: a client
+      // cannot create a mission inside another tenant. A service caller with no
+      // identity keeps the explicit body value (scheduler/event dispatchers).
+      tenantId: requestTenantId(req) || tenantId || 'tenant-1',
       assistantId: assistantId || '',
-      createdBy: typeof createdBy === 'string' && createdBy.trim() ? createdBy.trim() : undefined,
+      createdBy: requestUserId(req)
+        || (typeof createdBy === 'string' && createdBy.trim() ? createdBy.trim() : undefined),
       prompt,
       contextChunks,
       metadata,
@@ -227,7 +298,19 @@ router.get(
   '/missions',
   asyncHandler(async (req: Request, res: Response) => {
     const result = await client.listMissions();
-    res.json({ missions: result });
+    const scope = missionScope(req);
+    // List responses are filtered in-process to the caller's scope. The
+    // artifacts service serves the unscoped service listing, so a user's view
+    // must narrow it to their own tenant/user missions.
+    const visible = !isScoped(scope)
+      ? result
+      : result.filter((mission) => {
+          const record = mission as unknown as { tenantId?: string; createdBy?: string };
+          if (scope.tenantId && record.tenantId !== scope.tenantId) return false;
+          if (scope.owner && record.createdBy && record.createdBy !== scope.owner) return false;
+          return true;
+        });
+    res.json({ missions: visible });
   }),
 );
 
@@ -253,6 +336,7 @@ router.get(
   asyncHandler(async (req: Request, res: Response) => {
     const workflowId = req.params.workflowId as string;
 
+    await assertMissionInScope(req, workflowId);
     const result = await client.getMissionResult(workflowId);
 
     if (!result) {
@@ -268,6 +352,7 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     const workflowId = req.params.workflowId as string;
 
+    await assertMissionInScope(req, workflowId);
     const status = await client.terminateMission(workflowId);
     if (status === 'stopping') {
       res.status(202).json({ status });
@@ -308,6 +393,7 @@ router.post(
     }
     let status: 'running' | 'resuming';
     try {
+      await assertMissionInScope(req, workflowId);
       status = await client.resumeMission(workflowId, {
         ...(clarificationAnswers ? { clarificationAnswers } : {}),
         ...(interactionResponse ? { interactionResponse } : {}),
@@ -376,6 +462,7 @@ router.post(
   '/missions/:workflowId/pause',
   asyncHandler(async (req: Request, res: Response) => {
     const workflowId = req.params.workflowId as string;
+    await assertMissionInScope(req, workflowId);
     const status = await client.pauseMission(workflowId);
     res.status(status === 'paused' ? 200 : 202).json({ status });
   }),
@@ -385,6 +472,7 @@ router.post(
   '/missions/:workflowId/stop',
   asyncHandler(async (req: Request, res: Response) => {
     const workflowId = req.params.workflowId as string;
+    await assertMissionInScope(req, workflowId);
     const status = await client.terminateMission(workflowId);
     res.status(status === 'stopping' ? 202 : 200).json({ status });
   }),
@@ -395,6 +483,7 @@ router.delete(
   asyncHandler(async (req: Request, res: Response) => {
     const workflowId = req.params.workflowId as string;
 
+    await assertMissionInScope(req, workflowId);
     const outcome = await client.deleteMission(workflowId);
     if (outcome === 'stopping') {
       // The mission is still winding down. The runner removes its persisted

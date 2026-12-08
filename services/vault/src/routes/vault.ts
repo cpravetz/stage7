@@ -2,7 +2,13 @@ import { Router } from 'express';
 import { asyncHandler, healthRouter, Stage7Error } from '@stage7/shared';
 import { EnvelopeEncryption } from '../encryption/envelopeEncryption';
 import { SecretStore } from '../services/SecretStore';
-import { requireTenantContext, resolveTenantContext, assertTenantMatch, defaultTenantForDiscovery } from '../utils/tenant';
+import {
+  AuthenticatedTenantContext,
+  requireTenantContext,
+  resolveRequestedTenant,
+  assertTenantMatch,
+  mayDesignateTenant,
+} from '../utils/tenant';
 
 const router: Router = Router();
 const encryption = new EnvelopeEncryption();
@@ -10,7 +16,22 @@ const secretStore = new SecretStore(encryption);
 
 router.use(healthRouter({ service: 'vault' }));
 
+/**
+ * The vault's encrypt/decrypt primitives operate at the master-key boundary, so
+ * they are an internal capability, not a user endpoint. Only a service token
+ * carrying a vault scope may reach them; a plain user token (or no identity at
+ * all) is refused. This is what keeps /decrypt from being an open decryption
+ * oracle over every tenant's ciphertext.
+ */
+function requireVaultServiceScope(context: AuthenticatedTenantContext): void {
+  if (context.tokenType !== 'service' || !mayDesignateTenant(context)) {
+    throw Stage7Error.forbidden('Vault encryption is restricted to service identities');
+  }
+}
+
 router.post('/encrypt', asyncHandler(async (req, res) => {
+  const context = await requireTenantContext(req);
+  requireVaultServiceScope(context);
   const { plaintext } = req.body;
 
   if (!plaintext || typeof plaintext !== 'string') {
@@ -22,6 +43,10 @@ router.post('/encrypt', asyncHandler(async (req, res) => {
 }));
 
 router.post('/decrypt', asyncHandler(async (req, res) => {
+  // A decryption oracle must never be reachable without a verified service
+  // identity (see requireVaultServiceScope).
+  const context = await requireTenantContext(req);
+  requireVaultServiceScope(context);
   const { ciphertext, keyId, version } = req.body;
 
   if (!ciphertext) {
@@ -39,20 +64,26 @@ router.post('/decrypt', asyncHandler(async (req, res) => {
 }));
 
 router.get('/discovery', asyncHandler(async (req, res) => {
-  const context = await resolveTenantContext(req);
-  const tenantId = context?.tenantId || defaultTenantForDiscovery();
+  // Discovery lists secret metadata, so it requires a verified identity. It
+  // never falls back to a default tenant for an anonymous caller — that would
+  // enumerate one tenant's secrets to anyone who can reach the service.
+  const context = await requireTenantContext(req);
+  const requestedTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+  const tenantId = resolveRequestedTenant(context, requestedTenant);
   const secrets = await secretStore.listSecrets(tenantId);
   res.json({
     tenantId,
-    authenticated: Boolean(context),
+    authenticated: true,
     secrets,
   });
 }));
 
 router.get('/secrets', asyncHandler(async (req, res) => {
   const context = await requireTenantContext(req);
-  const secrets = await secretStore.listSecrets(context.tenantId);
-  res.json({ secrets, tenantId: context.tenantId });
+  const requestedTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+  const tenantId = resolveRequestedTenant(context, requestedTenant);
+  const secrets = await secretStore.listSecrets(tenantId);
+  res.json({ secrets, tenantId });
 }));
 
 router.post('/secrets', asyncHandler(async (req, res) => {
@@ -116,7 +147,9 @@ router.put('/secrets/name/:name', asyncHandler(async (req, res) => {
 router.get('/secrets/:id', asyncHandler(async (req, res) => {
   const context = await requireTenantContext(req);
   const { id } = req.params;
-  const secret = await secretStore.getSecret(id, context.tenantId);
+  const requestedTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+  const tenantId = resolveRequestedTenant(context, requestedTenant);
+  const secret = await secretStore.getSecret(id, tenantId);
 
   if (!secret) {
     throw Stage7Error.notFound('Secret not found');
@@ -134,7 +167,9 @@ router.get('/secrets/:id', asyncHandler(async (req, res) => {
 router.get('/secrets/:id/decrypt', asyncHandler(async (req, res) => {
   const context = await requireTenantContext(req);
   const { id } = req.params;
-  const plaintext = await secretStore.decryptSecret(id, context.tenantId);
+  const requestedTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+  const tenantId = resolveRequestedTenant(context, requestedTenant);
+  const plaintext = await secretStore.decryptSecret(id, tenantId);
 
   if (plaintext === undefined) {
     throw Stage7Error.notFound('Secret not found');
@@ -147,7 +182,7 @@ router.get('/secrets/name/:name', asyncHandler(async (req, res) => {
   const context = await requireTenantContext(req);
   const { name } = req.params;
   const requestedTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
-  const tenantId = assertTenantMatch(context, requestedTenant);
+  const tenantId = resolveRequestedTenant(context, requestedTenant);
   const secret = await secretStore.getSecretByName(name, tenantId);
 
   if (!secret) {
@@ -167,7 +202,7 @@ router.get('/secrets/name/:name/decrypt', asyncHandler(async (req, res) => {
   const context = await requireTenantContext(req);
   const { name } = req.params;
   const requestedTenant = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
-  const tenantId = assertTenantMatch(context, requestedTenant);
+  const tenantId = resolveRequestedTenant(context, requestedTenant);
   const secret = await secretStore.getSecretByName(name, tenantId);
 
   if (!secret) {

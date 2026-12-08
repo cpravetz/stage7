@@ -26,8 +26,29 @@ router.use((req, res, next) => {
     res.status(403).json({ error: 'Tenant mismatch', code: 'TENANT_MISMATCH' });
     return;
   }
+  // A user request with no token tenant is refused: an unauthenticated tenant
+  // value in the body is a claim, and scoping it would let one user write into
+  // any tenant they named. Service callers (no identity header) stay unscoped.
+  if (typeof req.headers['x-stage7-user-id'] === 'string' && req.headers['x-stage7-user-id'].trim() && !authenticatedTenant) {
+    res.status(403).json({ error: 'Tenant context is required', code: 'TENANT_CONTEXT_MISSING' });
+    return;
+  }
   next();
 });
+
+/**
+ * The tenant a document operation is scoped to. The verified header wins; a
+ * service caller with no identity header keeps the legacy unscoped behaviour
+ * (undefined = no tenant filter), and its body tenant is honoured so the
+ * scheduler/mission runner can target a tenant explicitly.
+ */
+const documentTenant = (req: { headers: Record<string, unknown>; body?: unknown }): string | undefined => {
+  const header = req.headers['x-stage7-tenant-id'];
+  const verified = typeof header === 'string' ? header.trim() : '';
+  if (verified) return verified;
+  const body = req.body && typeof req.body === 'object' ? (req.body as { tenantId?: unknown }).tenantId : undefined;
+  return typeof body === 'string' && body.trim() ? body.trim() : undefined;
+};
 
 const CreateDocumentSchema = z.object({
   id: z.string().optional(),
@@ -57,8 +78,13 @@ const documentOwner = (req: { headers: Record<string, unknown> }): string | unde
 router.post('/', asyncHandler(async (req, res) => {
   const parsed = CreateDocumentSchema.parse(req.body);
   const owner = documentOwner(req);
+  // The tenant is always the verified one; a service caller's body tenant is
+  // honoured only when it presents no identity (see documentTenant). A document
+  // can never be written tenantless by a user.
+  const tenantId = documentTenant({ headers: req.headers, body: parsed });
   const doc = await service.createDocument({
     ...parsed,
+    ...(tenantId ? { tenantId } : {}),
     id: parsed.id || `doc-${randomUUID()}`,
     // Ownership is stamped from the verified header only (OD-25 D2).
     ...(owner ? { userId: owner } : {}),
@@ -67,7 +93,7 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 router.get('/:id', asyncHandler(async (req, res) => {
-  const doc = await service.getDocument(req.params.id as string, documentOwner(req));
+  const doc = await service.getDocument(req.params.id as string, documentOwner(req), documentTenant(req));
   if (!doc) {
     throw Stage7Error.notFound('Document not found');
   }
@@ -76,7 +102,12 @@ router.get('/:id', asyncHandler(async (req, res) => {
 
 router.put('/:id', asyncHandler(async (req, res) => {
   const parsed = UpdateDocumentSchema.parse(req.body);
-  const doc = await service.updateDocument(req.params.id as string, parsed, documentOwner(req));
+  const doc = await service.updateDocument(
+    req.params.id as string,
+    parsed,
+    documentOwner(req),
+    documentTenant({ headers: req.headers, body: req.body }),
+  );
   if (!doc) {
     throw Stage7Error.notFound('Document not found');
   }
@@ -84,7 +115,11 @@ router.put('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
-  const existed = await service.deleteDocument(req.params.id as string, documentOwner(req));
+  const existed = await service.deleteDocument(
+    req.params.id as string,
+    documentOwner(req),
+    documentTenant({ headers: req.headers, body: req.body }),
+  );
   if (!existed) {
     throw Stage7Error.notFound('Document not found');
   }
@@ -92,10 +127,14 @@ router.delete('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.post('/search', asyncHandler(async (req, res) => {
-  // Scope to the verified header owner (OD-25 D2) — a body userId is a claim,
-  // so it is overwritten, and an ownerless service caller keeps the unfiltered
-  // legacy query.
-  const result = await service.queryDocuments({ ...req.body, userId: documentOwner(req) } as PersistenceQuery);
+  // Scope to the verified header owner and tenant (OD-25 D2, multi-tenancy) — a
+  // body userId/tenantId is a claim, so it is overwritten, and an ownerless
+  // service caller keeps the unfiltered legacy query.
+  const result = await service.queryDocuments({
+    ...req.body,
+    userId: documentOwner(req),
+    tenantId: documentTenant({ headers: req.headers, body: req.body }),
+  } as PersistenceQuery);
   res.json(result);
 }));
 

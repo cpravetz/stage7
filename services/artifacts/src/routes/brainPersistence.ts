@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { asyncHandler, requireTenantContext, Stage7Error } from '@stage7/shared';
+import { asyncHandler, requireAdmin, requireTenantContext, Stage7Error } from '@stage7/shared';
 import { artifactsService as service } from '../services/ArtifactsService';
 
 const router: Router = Router();
@@ -44,7 +44,7 @@ async function migrateLegacyPerformanceMetrics(): Promise<void> {
   }
 }
 
-router.get('/logs', asyncHandler(async (_req, res) => {
+router.get('/logs', requireAdmin(), asyncHandler(async (_req, res) => {
   let entries = await service.listBrainLogs();
   if (entries.length === 0) {
     await migrateLegacyLogs();
@@ -59,7 +59,7 @@ router.post('/logs', asyncHandler(async (req, res) => {
   res.status(201).json({ accepted: true });
 }));
 
-router.get('/performance-metrics', asyncHandler(async (_req, res) => {
+router.get('/performance-metrics', requireAdmin(), asyncHandler(async (_req, res) => {
   let metrics = await service.listBrainPerformanceMetrics();
   if (metrics.length === 0) {
     await migrateLegacyPerformanceMetrics();
@@ -74,7 +74,9 @@ router.put('/performance-metrics', asyncHandler(async (req, res) => {
   res.status(204).send();
 }));
 
-router.delete('/performance-metrics', asyncHandler(async (_req, res) => {
+// Clearing the deployment-wide metric cache is an administrative action: a
+// plain user must not be able to wipe telemetry every tenant relies on.
+router.delete('/performance-metrics', requireAdmin(), asyncHandler(async (_req, res) => {
   await service.clearBrainPerformanceMetrics();
   res.status(204).send();
 }));

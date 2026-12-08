@@ -3,6 +3,16 @@ import { ArtifactsService } from '@stage7/artifacts';
 import { logger } from '@stage7/shared';
 import { buildAssistantManifest, validateManifest } from '../data/assistantManifest';
 
+/**
+ * The tenant/owner an assistant operation is scoped to (multi-tenancy).
+ * `tenantId` absent = unscoped service caller; `owner` absent = no owner filter
+ * (seeded catalog entries are ownerless).
+ */
+export interface AssistantScope {
+  tenantId?: string;
+  owner?: string;
+}
+
 export class AssistantLoader {
   private persistence: ArtifactsService;
   private assistants: Map<string, AssistantDefinition>;
@@ -162,8 +172,36 @@ export class AssistantLoader {
     return this.assistants.get(assistantId);
   }
 
+  /**
+   * The assistant record, scoped to the caller (multi-tenancy + OD-25 D2).
+   *
+   * A tenant-scoped caller sees only an assistant with that tenant; an owner
+   * (the verified user) sees only an assistant it created or one that no one
+   * owns (the seeded catalog). A request with neither is the unscoped service
+   * caller. Returns undefined for anything outside the scope, so routes can
+   * answer 404 rather than leaking existence.
+   */
+  getScoped(assistantId: string, scope: AssistantScope): AssistantDefinition | undefined {
+    const assistant = this.assistants.get(assistantId);
+    if (!assistant) return undefined;
+    // A tenantless assistant (the seeded catalog) is shared: visible to every
+    // tenant. Only an assistant that declares a different tenant is hidden.
+    if (scope.tenantId && assistant.tenantId && assistant.tenantId !== scope.tenantId) return undefined;
+    if (scope.owner && assistant.ownerId && assistant.ownerId !== scope.owner) return undefined;
+    return assistant;
+  }
+
   list(): AssistantDefinition[] {
     return Array.from(this.assistants.values());
+  }
+
+  /** Assistants visible to the caller: same tenant, and created by them or unowned. */
+  listScoped(scope: AssistantScope): AssistantDefinition[] {
+    return this.list().filter((assistant) => {
+      if (scope.tenantId && assistant.tenantId && assistant.tenantId !== scope.tenantId) return false;
+      if (scope.owner && assistant.ownerId && assistant.ownerId !== scope.owner) return false;
+      return true;
+    });
   }
 
   async configureRuntime(assistantId: string, config: Partial<AssistantRuntimeConfig>): Promise<AssistantRuntimeConfig> {

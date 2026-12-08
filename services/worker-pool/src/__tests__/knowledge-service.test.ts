@@ -545,3 +545,61 @@ describe('entity-memory context and lessons in the prompt', () => {
     expect(noModelPrompt).toBe(workingPrompt);
   });
 });
+
+describe('knowledge tenancy isolation', () => {
+  it('never returns another tenant\'s shared or assistant entries', async () => {
+    const knowledge = await makeService();
+    await knowledge.publish(entry({ id: 'tenant-a-shared', scope: 'shared', title: 'A shared', content: 'A only' }), 'tenant-a');
+    await knowledge.publish(entry({ id: 'tenant-a-owned', assistantId: 'legal', scope: 'assistant', title: 'A owned', content: 'A legal' }), 'tenant-a');
+    await knowledge.publish(entry({ id: 'tenant-b-shared', scope: 'shared', title: 'B shared', content: 'B only' }), 'tenant-b');
+
+    const forA = (await knowledge.listForAssistant('legal', 'tenant-a')).map((e) => e.id);
+    expect(forA).toEqual(expect.arrayContaining(['tenant-a-shared', 'tenant-a-owned']));
+    expect(forA).not.toContain('tenant-b-shared');
+
+    const forB = (await knowledge.listForAssistant('legal', 'tenant-b')).map((e) => e.id);
+    expect(forB).toEqual(['tenant-b-shared']);
+
+    // listAll is tenant-scoped too, not an unscoped dump.
+    expect((await knowledge.listAll('tenant-a')).map((e) => e.id)).not.toContain('tenant-b-shared');
+  });
+
+  it('scopes search and semantic scores to the tenant', async () => {
+    const artifacts = createTestArtifactsService();
+    const embed = jest.fn(async () => ({ vectors: [[1, 0]], model: 'm', dim: 2 }));
+    const knowledge = new KnowledgeService(artifacts, { embed } as unknown as EmbeddingsClient);
+    await knowledge.publish(entry({ id: 'a-1', scope: 'shared', title: 'Secret', content: 'confidential' }), 'tenant-a');
+    await knowledge.publish(entry({ id: 'b-1', scope: 'shared', title: 'Public', content: 'public fact' }), 'tenant-b');
+    await until(async () => (await artifacts.getVector('b-1')) !== undefined);
+
+    expect((await knowledge.search('confidential', undefined, 10, 'tenant-b'))).toHaveLength(0);
+    expect((await knowledge.search('confidential', undefined, 10, 'tenant-a'))).toHaveLength(1);
+
+    const scores = await knowledge.semanticScores([1, 0], 'm', 50, 'tenant-b');
+    expect(scores.has('b-1')).toBe(true);
+    expect(scores.has('a-1')).toBe(false);
+  });
+
+  it('refuses to overwrite or delete an entry owned by another tenant', async () => {
+    const knowledge = await makeService();
+    await knowledge.publish(entry({ id: 'shared-key', scope: 'shared', content: 'tenant-a content' }), 'tenant-a');
+
+    // A different tenant writing the same id creates its own copy, not replace A's.
+    await knowledge.publish(entry({ id: 'shared-key', scope: 'shared', content: 'tenant-b content' }), 'tenant-b');
+    expect((await knowledge.listAll('tenant-a')).map((e) => e.content)).toContain('tenant-a content');
+    expect((await knowledge.listAll('tenant-b')).map((e) => e.content)).toContain('tenant-b content');
+
+    // And a tenant cannot delete the other's entry.
+    expect(await knowledge.remove('shared-key', 'tenant-b')).toBe(true);
+    expect((await knowledge.listAll('tenant-a')).map((e) => e.id)).toContain('shared-key');
+  });
+
+  it('never overwrites an entry owned by another user in the same tenant', async () => {
+    const knowledge = await makeService();
+    await knowledge.publish(entry({ id: 'user-key', scope: 'shared', content: 'alice' }), 'tenant-a', 'user-alice');
+
+    const result = await knowledge.publish(entry({ id: 'user-key', scope: 'shared', content: 'bob' }), 'tenant-a', 'user-bob');
+    expect(result.content).toBe('alice');
+    expect((await knowledge.listAll('tenant-a')).map((e) => e.content)).toEqual(['alice']);
+  });
+});

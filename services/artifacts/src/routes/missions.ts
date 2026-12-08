@@ -2,7 +2,11 @@ import { Router } from 'express';
 import { artifactsService as service } from '../services/ArtifactsService';
 import multer from 'multer';
 import Storage from '../services/Storage';
-import { asyncHandler, Stage7Error, sanitizeAgentMessage } from '@stage7/shared';
+import {
+  asyncHandler,
+  sanitizeAgentMessage,
+  Stage7Error,
+} from '@stage7/shared';
 import { z } from 'zod';
 import { MissionState } from '../types';
 import path from 'path';
@@ -29,13 +33,60 @@ router.use((req, res, next) => {
     res.status(403).json({ error: 'Tenant mismatch', code: 'TENANT_MISMATCH' });
     return;
   }
+  // A request carrying an identity but no verified tenant cannot be scoped and
+  // is refused rather than falling back to the unfiltered deployment query.
+  if (typeof req.headers['x-stage7-user-id'] === 'string' && req.headers['x-stage7-user-id'].trim() && !authenticatedTenant) {
+    res.status(403).json({ error: 'Tenant context is required', code: 'TENANT_CONTEXT_MISSING' });
+    return;
+  }
   next();
 });
+
+/**
+ * The mission scope of the request (multi-tenancy + OD-25 D2 ownership).
+ *
+ * The tenant is a verified fact from the gateway header; the owner is the
+ * verified user. A service-to-service caller (no identity headers at all: the
+ * mission runner, the scheduler, the event dispatcher) is unscoped and keeps
+ * operating on the whole deployment. Any identified caller is scoped, so a
+ * user in one tenant can never read, mutate, or attach artifacts to another
+ * tenant's — or another user's — mission.
+ */
+function missionScope(req: { headers: Record<string, unknown> }): { tenantId?: string; owner?: string } {
+  const header = req.headers['x-stage7-tenant-id'];
+  const tenantId = typeof header === 'string' && header.trim() ? header.trim() : undefined;
+  const user = req.headers['x-stage7-user-id'];
+  const owner = typeof user === 'string' && user.trim() ? user.trim() : undefined;
+  if (!tenantId) return { owner }; // unscoped service caller: no tenant, no owner filter
+  return { tenantId, owner };
+}
+
+/**
+ * Guards a mission-scoped route: an unscoped service caller passes, a scoped
+ * caller whose mission is not in its scope gets 404 (a 403 would confirm the
+ * mission exists). The mission must already exist in the requested scope.
+ */
+function requireMissionInScope() {
+  return asyncHandler(async (req: any, _res, next) => {
+    const { tenantId, owner } = missionScope(req);
+    if (!tenantId && !owner) {
+      next();
+      return;
+    }
+    const missionId = req.params.missionId as string;
+    const owned = await service.missionOwnedBy(missionId, tenantId, owner);
+    if (!owned) {
+      throw Stage7Error.notFound('Mission not found');
+    }
+    next();
+  });
+}
 
 const MissionStateSchema = z.object({
   missionId: z.string(),
   tenantId: z.string(),
   assistantId: z.string(),
+  createdBy: z.string().optional(),
   status: z.enum(['pending', 'running', 'paused', 'completed', 'failed', 'canceled', 'awaiting_review', 'incomplete']),
   controlState: z.enum(['running', 'pause_requested', 'paused', 'terminate_requested', 'terminated']).optional(),
   pendingDeletion: z.boolean().optional(),
@@ -56,23 +107,32 @@ router.post('/', asyncHandler(async (req, res) => {
   if (!parsed.tenantId) {
     throw Stage7Error.badRequest('tenantId is required');
   }
-  await service.saveMissionState(parsed as MissionState);
+  // Ownership comes from the verified header, never from the body: a creator id
+  // supplied by a client would let it claim another user's mission.
+  const ownerHeader = req.headers['x-stage7-user-id'];
+  const owner = typeof ownerHeader === 'string' && ownerHeader.trim() ? ownerHeader.trim() : undefined;
+  await service.saveMissionState({
+    ...(parsed as MissionState),
+    ...(owner ? { createdBy: owner } : {}),
+  } as MissionState);
   res.status(201).json(parsed);
 }));
 
 router.get('/', asyncHandler(async (req, res) => {
-  const tenantId = (req.query.tenantId as string) || undefined;
-  const states = await service.listMissionStates(tenantId);
+  const { tenantId, owner } = missionScope(req);
+  const states = await service.listMissionStates(tenantId, owner);
   res.json({ missions: states });
 }));
 
-router.get('/approvals', asyncHandler(async (_req, res) => {
-  const approvals = await service.listPendingApprovals();
+router.get('/approvals', asyncHandler(async (req, res) => {
+  const { tenantId, owner } = missionScope(req);
+  const approvals = await service.listPendingApprovals(tenantId, owner);
   res.json({ approvals });
 }));
 
-router.get('/:missionId', asyncHandler(async (req, res) => {
-  const state = await service.getMissionState(req.params.missionId as string);
+router.get('/:missionId', requireMissionInScope(), asyncHandler(async (req, res) => {
+  const { tenantId, owner } = missionScope(req);
+  const state = await service.getMissionState(req.params.missionId as string, tenantId, owner);
   if (!state) {
     throw Stage7Error.notFound('Mission not found');
   }
@@ -142,7 +202,7 @@ function sanitizeMissionEventForConversation(event: any): any {
   return event;
 }
 
-router.post('/:missionId/recovery-lease', asyncHandler(async (req, res) => {
+router.post('/:missionId/recovery-lease', requireMissionInScope(), asyncHandler(async (req, res) => {
   const missionId = req.params.missionId as string;
   const request = RecoveryLeaseRequestSchema.parse(req.body);
 
@@ -172,8 +232,9 @@ router.post('/:missionId/recovery-lease', asyncHandler(async (req, res) => {
   res.json({ released });
 }));
 
-router.put('/:missionId', asyncHandler(async (req, res) => {
-  const existing = await service.getMissionState(req.params.missionId as string);
+router.put('/:missionId', requireMissionInScope(), asyncHandler(async (req, res) => {
+  const { tenantId, owner } = missionScope(req);
+  const existing = await service.getMissionState(req.params.missionId as string, tenantId, owner);
   if (!existing) {
     throw Stage7Error.notFound('Mission not found');
   }
@@ -183,7 +244,7 @@ router.put('/:missionId', asyncHandler(async (req, res) => {
   res.json(merged);
 }));
 
-router.delete('/:missionId', asyncHandler(async (req, res) => {
+router.delete('/:missionId', requireMissionInScope(), asyncHandler(async (req, res) => {
   await service.deleteMissionState(req.params.missionId as string);
   res.status(204).send();
 }));
@@ -191,11 +252,12 @@ router.delete('/:missionId', asyncHandler(async (req, res) => {
 
 
 // Plan, phase, task, event routes
-router.get('/:missionId/plan', asyncHandler(async (req, res) => {
+router.get('/:missionId/plan', requireMissionInScope(), asyncHandler(async (req, res) => {
   const missionId = req.params.missionId as string;
+  const { tenantId, owner } = missionScope(req);
   let plan = await service.getMissionPlan(missionId);
   if (!plan) {
-    const state = await service.getMissionState(missionId);
+    const state = await service.getMissionState(missionId, tenantId, owner);
     if (state?.output && typeof state.output === 'object') {
       const outputAny = state.output as Record<string, unknown>;
       if (outputAny.plan) {
@@ -207,38 +269,39 @@ router.get('/:missionId/plan', asyncHandler(async (req, res) => {
   res.json(plan);
 }));
 
-router.put('/:missionId/plan', asyncHandler(async (req, res) => {
+router.put('/:missionId/plan', requireMissionInScope(), asyncHandler(async (req, res) => {
   const plan = await service.saveMissionPlan(req.params.missionId as string, req.body);
   res.json(plan);
 }));
 
-router.get('/:missionId/phases/:phaseId', asyncHandler(async (req, res) => {
+router.get('/:missionId/phases/:phaseId', requireMissionInScope(), asyncHandler(async (req, res) => {
   const phase = await service.getMissionPhase(req.params.missionId as string, req.params.phaseId as string);
   if (!phase) throw Stage7Error.notFound('Phase not found');
   res.json(phase);
 }));
 
-router.put('/:missionId/phases/:phaseId', asyncHandler(async (req, res) => {
+router.put('/:missionId/phases/:phaseId', requireMissionInScope(), asyncHandler(async (req, res) => {
   const phase = await service.updateMissionPhase(req.params.missionId as string, req.params.phaseId as string, req.body);
   res.json(phase);
 }));
 
-router.get('/:missionId/tasks/:taskId', asyncHandler(async (req, res) => {
+router.get('/:missionId/tasks/:taskId', requireMissionInScope(), asyncHandler(async (req, res) => {
   const task = await service.getMissionTask(req.params.missionId as string, req.params.taskId as string);
   if (!task) throw Stage7Error.notFound('Task not found');
   res.json(task);
 }));
 
-router.put('/:missionId/tasks/:taskId', asyncHandler(async (req, res) => {
+router.put('/:missionId/tasks/:taskId', requireMissionInScope(), asyncHandler(async (req, res) => {
   const task = await service.updateMissionTask(req.params.missionId as string, req.params.taskId as string, req.body);
   res.json(task);
 }));
 
-router.get('/:missionId/events', asyncHandler(async (req, res) => {
+router.get('/:missionId/events', requireMissionInScope(), asyncHandler(async (req, res) => {
   const missionId = req.params.missionId as string;
+  const { tenantId, owner } = missionScope(req);
   let events = await service.listMissionEvents(missionId, { omitAmendmentPlan: true });
   const storedKeys = new Set(events.map((e: any) => `${e.type}|${e.data?.phaseId || ''}|${e.data?.taskId || ''}`));
-  const state = await service.getMissionState(missionId);
+  const state = await service.getMissionState(missionId, tenantId, owner);
   if (events.length === 0) {
     events = deriveEventsFromMissionState(state);
   } else {
@@ -251,18 +314,19 @@ router.get('/:missionId/events', asyncHandler(async (req, res) => {
   res.json({ events: events.map(sanitizeMissionEventForConversation) });
 }));
 
-router.get('/:missionId/artifacts', asyncHandler(async (req, res) => {
+router.get('/:missionId/artifacts', requireMissionInScope(), asyncHandler(async (req, res) => {
   const missionId = req.params.missionId as string;
+  const { tenantId, owner } = missionScope(req);
   let plan = await service.getMissionPlan(missionId);
   if (!plan) {
-    const state = await service.getMissionState(missionId);
+    const state = await service.getMissionState(missionId, tenantId, owner);
     if (state?.output && typeof state.output === 'object') {
       const outputAny = state.output as Record<string, unknown>;
       if (outputAny.plan) plan = outputAny.plan;
     }
   }
 
-  const state = await service.getMissionState(missionId);
+  const state = await service.getMissionState(missionId, tenantId, owner);
   const artifacts: Array<Record<string, unknown>> = [];
   const seen = new Map<string, number>();
   const addArtifact = (
@@ -538,9 +602,10 @@ router.get('/:missionId/artifacts', asyncHandler(async (req, res) => {
   res.json({ artifacts });
 }));
 
-router.get('/:missionId/artifacts/:artifactId', asyncHandler(async (req, res) => {
+router.get('/:missionId/artifacts/:artifactId', requireMissionInScope(), asyncHandler(async (req, res) => {
   const { missionId, artifactId } = req.params;
-  const state = await service.getMissionState(missionId);
+  const { tenantId, owner } = missionScope(req);
+  const state = await service.getMissionState(missionId, tenantId, owner);
   // search in plan
   let found: Record<string, unknown> | undefined;
   const plan = await service.getMissionPlan(missionId);
@@ -599,7 +664,7 @@ router.get('/:missionId/artifacts/:artifactId', asyncHandler(async (req, res) =>
   res.json({ artifact: found });
 }));
 
-router.delete('/:missionId/artifacts/:artifactId', asyncHandler(async (req, res) => {
+router.delete('/:missionId/artifacts/:artifactId', requireMissionInScope(), asyncHandler(async (req, res) => {
   const { missionId, artifactId } = req.params;
   let deleted = false;
 
@@ -683,8 +748,9 @@ const MissionArtifactUploadSchema = z.object({
   status: z.enum(['draft']).optional(),
 }).passthrough();
 
-router.post('/:missionId/artifacts', upload.single('file'), asyncHandler(async (req, res) => {
+router.post('/:missionId/artifacts', requireMissionInScope(), upload.single('file'), asyncHandler(async (req, res) => {
   const missionId = req.params.missionId as string;
+  const { tenantId, owner } = missionScope(req);
   const {
     id,
     name,
@@ -714,7 +780,20 @@ router.post('/:missionId/artifacts', upload.single('file'), asyncHandler(async (
     mimeType = file.mimetype || mimeType;
     filename = file.originalname || filename;
     const storageFilename = path.basename(filename || 'artifact').replace(/[\\/]/g, '_');
-    const key = `missions/${missionId}/${Date.now()}-${storageFilename}`;
+    // The blob key carries the mission's tenant and owner so a local/S3 file is
+    // stored under its scope and the guarded /files route can enforce it
+    // (multi-tenancy). Segments are path-safe: missionId is checked against the
+    // scope above, the rest are derived from server-side fields.
+    const scopeSegments = [tenantId, owner]
+      .filter((segment): segment is string => typeof segment === 'string' && segment.length > 0)
+      .map((segment) => segment.replace(/[^A-Za-z0-9._-]/g, '_'));
+    const key = [
+      'tenants',
+      ...scopeSegments,
+      'missions',
+      missionId.replace(/[^A-Za-z0-9._-]/g, '_'),
+      `${Date.now()}-${storageFilename}`,
+    ].join('/');
     const uploadResult = await Storage.uploadBufferToStorage(key, file.buffer, file.mimetype);
     if (uploadResult.url) {
       const artifactRef = {
@@ -865,7 +944,7 @@ function deriveEventsFromMissionState(state: any): Array<{ type: string; timesta
   return events;
 }
 
-router.post('/:missionId/events', asyncHandler(async (req, res) => {
+router.post('/:missionId/events', requireMissionInScope(), asyncHandler(async (req, res) => {
   const incoming = req.body;
   if (incoming?.type === 'phase_plan_amended' && incoming.data && typeof incoming.data === 'object' && !Array.isArray(incoming.data)) {
     const { plan, ...data } = incoming.data;
@@ -877,7 +956,7 @@ router.post('/:missionId/events', asyncHandler(async (req, res) => {
   res.status(201).json(event);
 }));
 
-router.post('/:missionId/phases/:phaseId/approve', asyncHandler(async (req, res) => {
+router.post('/:missionId/phases/:phaseId/approve', requireMissionInScope(), asyncHandler(async (req, res) => {
   const missionId = req.params.missionId as string;
   const phaseId = req.params.phaseId as string;
   const { approvedBy } = req.body as { approvedBy?: string };
@@ -933,7 +1012,7 @@ router.post('/:missionId/phases/:phaseId/approve', asyncHandler(async (req, res)
   res.json(phase);
 }));
 
-router.post('/:missionId/phases/:phaseId/reject', asyncHandler(async (req, res) => {
+router.post('/:missionId/phases/:phaseId/reject', requireMissionInScope(), asyncHandler(async (req, res) => {
   const { reason, rejectedBy } = req.body as { reason?: string; rejectedBy?: string };
   const phase = await service.updateMissionPhase(req.params.missionId as string, req.params.phaseId as string, {
     status: 'rejected',
