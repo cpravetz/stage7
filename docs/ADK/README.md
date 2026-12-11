@@ -388,7 +388,8 @@ Superseded material lives in [archive/](./archive/) and `docs/archive/`.
 - **Vault Secrets**: Centralized secrets and envelope encryption
 - **Stage7 Auth**: JWT + RBAC with service account support
 - **Multi-Tenant**: Tenant and user context flow from the verified token through every service;
-  store records, assistants, and knowledge are tenant-scoped (see the User Guide's tenancy notes)
+  assistants and knowledge are tenant-scoped with a deployment-shared `system` catalog, and
+  foreign-tenant records stay isolated (see the User Guide's tenancy notes)
 - **Observable**: Structured logging with Pino, health checks on all services
 
 ---
