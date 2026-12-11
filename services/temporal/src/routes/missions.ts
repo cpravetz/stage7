@@ -74,7 +74,7 @@ async function scopedMissionRecord(workflowId: string, scope: MissionScope): Pro
   }
   const missionId = workflowId.startsWith('mission-') ? workflowId.slice(8) : workflowId;
   try {
-    const response = await httpRequest(`${artifactsBase}/api/artifacts/missions/${encodeURIComponent(missionId)}`, {
+    const response = await httpRequest(`${artifactsBase.origin}/api/artifacts/missions/${encodeURIComponent(missionId)}`, {
       timeoutMs: interServiceTimeoutMs(),
       headers: {
         ...(scope.tenantId ? { 'x-stage7-tenant-id': scope.tenantId } : {}),
