@@ -108,6 +108,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The README "Tenancy and organizations" section now documents the enforced boundary
 
 ### Fixed
+
+#### Assistant catalog visibility and mission attribution (fix/assistant-tenant-visibility, PR #222)
+
+- The seeded assistant catalog and deployment-authored knowledge are visible to every tenant:
+  records stamped with the shared `system` tenant (`SYSTEM_TENANT_ID`) resolve for any
+  tenant-scoped caller via `tenantVisible()` (`shared/src/constants/tenancy.ts`), while a
+  record from another tenant stays hidden — an assistant outside the caller's scope answers
+  `404` rather than leaking existence.
+- Owner-scoped mission reads match the caller's own records plus the tenant's unattributed ones
+  (missions persisted without an owner, e.g. platform dispatches); missions from another tenant
+  remain invisible and answer `404`.
+- Interruption persistence writes stamp `createdBy` from the launch metadata, so owner attribution
+  survives the full-replace mission-state write that records a pause for a user answer.
+
 - Fixed cross-tenant document access by id (reads, updates, deletes, and searches no longer leak across tenants)
 - Fixed cross-tenant and cross-user mission access (any authenticated caller could previously read, mutate, delete,
   or attach artifacts to any mission by id, and list all pending approvals)

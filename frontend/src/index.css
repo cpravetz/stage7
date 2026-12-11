@@ -245,6 +245,7 @@ body {
 textarea,
 input[type='text'],
 input[type='search'] {
+  width: 100%;
   background: #0f172a;
   border: 1px solid #334155;
   border-radius: 6px;
