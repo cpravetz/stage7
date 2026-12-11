@@ -10,9 +10,13 @@
  * a build. Warnings are printed and do not fail the run.
  */
 
-import { buildCatalog } from './bootstrap';
-import { validateCatalog } from './catalog';
-import { formatReport } from './validate';
+import { buildCatalog, assistantsRoot } from './bootstrap';
+import { ASSISTANT_IDS, validateCatalog } from './catalog';
+import {
+  assistantDiscoveryFindings,
+  formatAssistantDiscoveryFindings,
+  formatReport,
+} from './validate';
 
 function main(): number {
   const requested = process.argv.slice(2).filter((arg) => !arg.startsWith('-'));
@@ -27,11 +31,15 @@ function main(): number {
     return 1;
   }
 
+  // Folder/list parity (OD-35 D2), checked on every run: a folder nobody
+  // registered and a listed id with no folder are both catalog drift.
+  const driftFindings = assistantDiscoveryFindings(assistantsRoot(), ASSISTANT_IDS);
+
   const reports = validateCatalog(catalog).filter(
     (report) => requested.length === 0 || requested.includes(report.assistantId),
   );
 
-  if (reports.length === 0) {
+  if (reports.length === 0 && driftFindings.length === 0) {
     process.stderr.write(
       `no Assistant matched ${requested.join(', ')}; known ids: ${[...catalog.order].join(', ')}\n`,
     );
@@ -43,6 +51,16 @@ function main(): number {
   for (const report of reports) {
     process.stdout.write(`${formatReport(report)}\n`);
     for (const finding of report.findings) {
+      if (finding.severity === 'error') errors += 1;
+      else warnings += 1;
+    }
+  }
+
+  // Drift findings stand alone (they belong to the catalog, not one Assistant),
+  // so they print even when a single-Assistant run was requested.
+  if (driftFindings.length > 0) {
+    process.stdout.write(`${formatAssistantDiscoveryFindings(driftFindings)}\n`);
+    for (const finding of driftFindings) {
       if (finding.severity === 'error') errors += 1;
       else warnings += 1;
     }
