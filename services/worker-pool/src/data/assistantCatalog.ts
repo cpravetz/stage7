@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AssistantDefinition } from '@stage7/shared';
+import { SYSTEM_TENANT_ID } from '@stage7/shared';
 import { loadAssistantKnowledge } from './assistantKnowledge';
 
 /**
@@ -21,7 +22,8 @@ import { loadAssistantKnowledge } from './assistantKnowledge';
  * need to know how many assistants exist.
  */
 
-const SYSTEM_TENANT = 'system';
+/** Tenant of the seeded catalog: deployment-shared, visible to every tenant (single source: @stage7/shared). */
+const SYSTEM_TENANT = SYSTEM_TENANT_ID;
 
 /**
  * Resolves to `<packageRoot>/assistants` in both the compiled (`dist/data/`) and
