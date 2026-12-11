@@ -357,31 +357,42 @@ export class MongoStore extends MongoBaseStore {
     await this.missions.replaceOne({ _id: state.missionId } as any, doc, { upsert: true });
     logger.debug({ missionId: state.missionId, status: state.status }, 'Mission state saved');
   }
-
   /**
    * A mission record, optionally narrowed to the tenant and owner that may read
    * it. An undefined scope keeps the service-to-service (unscoped) read.
+   *
+   * The owner narrows but does not exclude: mission-state writes run from the
+   * mission runner (a service caller without identity headers), so records can
+   * exist without a createdBy — including records written before the write
+   * path stamped it, or erased by a later full-replace write that omitted it.
+   * An owner-scoped read therefore matches the caller's missions plus the
+   * tenant's unattributed ones; the tenant remains the isolation boundary.
    */
+  private ownerFilter(owner: string): Record<string, unknown> {
+    // In Mongo, null inside $in matches documents where the field is null OR missing.
+    return { createdBy: { $in: [owner, null] } };
+  }
+
   async getMissionState(missionId: string, tenantId?: string, owner?: string): Promise<MissionState | undefined> {
     const query: Record<string, unknown> = { missionId };
     if (tenantId) query.tenantId = tenantId;
-    if (owner) query.createdBy = owner;
+    if (owner) Object.assign(query, this.ownerFilter(owner));
     const result = await this.missions.findOne(query as any);
     return result ? stripMongoId<MissionState>(result) : undefined;
   }
 
   async listMissionStates(tenantId?: string, owner?: string): Promise<MissionState[]> {
-    const query: Record<string, string> = { ...(tenantId ? { tenantId } : {}), ...(owner ? { createdBy: owner } : {}) };
+    const query: Record<string, unknown> = { ...(tenantId ? { tenantId } : {}), ...(owner ? this.ownerFilter(owner) : {}) };
     const results = await this.missions.find(query).toArray();
     return results.map((r) => stripMongoId<MissionState>(r));
   }
 
-  /** True when the mission exists, belongs to this tenant, and was created by this owner. */
+  /** True when the mission exists, belongs to this tenant, and is the caller's (or unattributed — see ownerFilter). */
   async missionOwnedBy(missionId: string, tenantId?: string, owner?: string): Promise<boolean> {
     if (!tenantId && !owner) return true;
     const query: Record<string, unknown> = { missionId };
     if (tenantId) query.tenantId = tenantId;
-    if (owner) query.createdBy = owner;
+    if (owner) Object.assign(query, this.ownerFilter(owner));
     const result = await this.missions.findOne(query as any, { projection: { _id: 1 } });
     return Boolean(result);
   }
