@@ -1866,6 +1866,12 @@ function createRuntimeContext(opts) {
     getCredential,
     assistantId,
     executionId: options.executionId,
+    // Verified tenancy (OD-35 D9): the identity the executor threaded in, never
+    // a wire value. Skills read this instead of hardcoding a tenant.
+    tenant: {
+      tenantId: tenantId || null,
+      userId: currentRunUserId || null,
+    },
     store,
     emit,
     delegate,

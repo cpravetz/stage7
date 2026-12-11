@@ -374,6 +374,45 @@ console.log(JSON.stringify({ success: true, block }));`,
   });
 });
 
+describe('Tool Host API — ctx.tenant (OD-35 D9)', () => {
+  // Tenancy is the runtime's, not the Skill's: the ctx carries the identity the
+  // executor threaded in from the authenticated request, and a Skill reads it
+  // instead of hardcoding an id.
+  it('exposes the verified tenant and user the executor threaded in', async () => {
+    const registry = new Map<string, Tool>();
+    const executor = new ToolExecutor(registry);
+
+    const tool = makeCodeTool(
+      'ctx-tenant',
+      'Ctx Tenant',
+      `const ctx = require('./stage7-runtime').context(globalThis.__STAGE7_RUNTIME_OPTIONS || {});
+console.log(JSON.stringify({ success: true, tenant: ctx.tenant }));`,
+    );
+    registry.set(tool.id, tool);
+
+    const exec = await executor.execute(tool, {}, { context: { tenantId: 'tenant-abc', userId: 'user-42' } });
+    expect(exec.status).toBe('completed');
+    expect(parsedOutput(exec).tenant).toEqual({ tenantId: 'tenant-abc', userId: 'user-42' });
+  });
+
+  it('reads nulls when the host runs without tenancy', async () => {
+    const registry = new Map<string, Tool>();
+    const executor = new ToolExecutor(registry);
+
+    const tool = makeCodeTool(
+      'ctx-tenant-empty',
+      'Ctx Tenant Empty',
+      `const ctx = require('./stage7-runtime').context();
+console.log(JSON.stringify({ success: true, tenant: ctx.tenant }));`,
+    );
+    registry.set(tool.id, tool);
+
+    const exec = await executor.execute(tool, {});
+    expect(exec.status).toBe('completed');
+    expect(parsedOutput(exec).tenant).toEqual({ tenantId: null, userId: null });
+  });
+});
+
 describe('Tool Host API — __resolveAuth', () => {
   it('resolves ${VAR} environment references inside auth descriptors', async () => {
     process.env.HOST_API_TEST_TOKEN = 'tok-123';

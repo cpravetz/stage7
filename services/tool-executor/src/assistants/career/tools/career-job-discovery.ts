@@ -1293,12 +1293,16 @@ export const CAREER_JOB_DISCOVERY: Tool = createDeclarativeCodeSkill({
     const workableProvider = {
       id: 'workable',
       vendorDomains: ['workable.com', 'apply.workable.com'],
-      listUrl: function (entry: any) {
+      listUrl: function (entry: any, ctx: any) {
         const base = entry && (entry.api || entry.careers_url);
         const token = entry && entry.token;
         if (!base && !token) return null;
         const host = 'apply.workable.com';
-        const tenant = token || 'stage7';
+        // Tenancy belongs to the runtime, not the skill (OD-35 D9): the board
+        // slug follows the run's verified tenant instead of a hardcoded id, and
+        // an entry with neither a token nor a tenant has no board to claim.
+        const tenant = token || (ctx && ctx.tenant && ctx.tenant.tenantId);
+        if (!tenant) return null;
         return { url: 'https://apply.workable.com/' + encodeURIComponent(String(tenant)) + '/', host: host };
       },
       rows: function (html: any, entry: any) {
@@ -1705,7 +1709,7 @@ export const CAREER_JOB_DISCOVERY: Tool = createDeclarativeCodeSkill({
       if (entry.provider) {
         const p = ATS_PROVIDERS[entry.provider];
         if (!p) return { provider: null, reason: 'provider "' + entry.provider + '" is not one this build knows' };
-        return { provider: p, url: p.listUrl(entry) };
+        return { provider: p, url: p.listUrl(entry, ctx) };
       }
       for (const id of ATS_PROVIDER_IDS) {
         const p = ATS_PROVIDERS[id];
@@ -1714,7 +1718,7 @@ export const CAREER_JOB_DISCOVERY: Tool = createDeclarativeCodeSkill({
         if (!providerMayClaim(p, entry)) continue;
         let url = null;
         try {
-          url = p.listUrl(entry);
+          url = p.listUrl(entry, ctx);
         } catch (e) {
           url = null;
         }
@@ -1847,7 +1851,7 @@ export const CAREER_JOB_DISCOVERY: Tool = createDeclarativeCodeSkill({
 
       let listUrl;
       try {
-        listUrl = provider.listUrl(entry);
+        listUrl = provider.listUrl(entry, ctx);
       } catch (e: any) {
         return { jobs: [], status: 'error', count: 0, pages: 0, stopReason: STOP_FETCH_ERROR, note: provider.id + ': could not build a board URL (' + (e && e.message ? e.message : String(e)) + ')' };
       }
