@@ -27,6 +27,7 @@ import { ToolConfigResolver, redactSecrets } from './ToolConfig';
 import { ToolDispatcher } from './ToolDispatcher';
 import { reconciliationProvider, type ReconciliationProvider } from './ExecutorBindings';
 import { ToolEventDispatcher } from './ToolEventDispatcher';
+import { recordRunTrace } from './RunTrace';
 
 const MAX_NESTING_DEPTH = 4;
 
@@ -253,6 +254,12 @@ export class ToolExecutor {
         { executionId, toolId: tool.id, triggerKind, expiresAt: approval.expiresAt },
         'Gated run queued for approval',
       );
+      recordRunTrace({
+        executionId,
+        phase: 'approval',
+        event: 'approval.pending',
+        detail: { toolId: tool.id, triggerKind, expiresAt: approval.expiresAt },
+      });
     } catch (error) {
       logger.warn(
         { executionId, toolId: tool.id, err: error instanceof Error ? error.message : String(error) },
@@ -665,6 +672,12 @@ export class ToolExecutor {
     input = this.stripLoopMarker(input);
 
     logger.info({ executionId, idempotencyKey: executionId, toolId: tool.id, toolName: tool.name, toolType: tool.type, workspaceId: opts?.workspaceId, assistantId: opts?.assistantId }, 'Tool execution started');
+    recordRunTrace({
+      executionId,
+      phase: 'execute',
+      event: 'run.started',
+      detail: { toolId: tool.id, toolType: tool.type, workspaceId: opts?.workspaceId },
+    });
 
     const secretValues: string[] = [];
     try {
@@ -776,6 +789,13 @@ export class ToolExecutor {
       };
       this.recordWorkspaceExecution(result, tool, opts, workflow);
       await this.saveExecutionRecord({ ...(result as any), version: 0, pendingCredentialRequest: undefined });
+      recordRunTrace({
+        executionId,
+        phase: 'execute',
+        event: result.status === 'completed' ? 'run.completed' : 'run.failed',
+        ...(failureText !== undefined ? { reason: failureText } : {}),
+        detail: { toolId: tool.id, degraded },
+      });
       return result;
       } catch (error) {
         if (error instanceof ConfirmationRequiredError) {

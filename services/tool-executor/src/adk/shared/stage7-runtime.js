@@ -1754,6 +1754,9 @@ function createRuntimeContext(opts) {
           options: { temperature: 0.2, outputFormat: "json" },
           assistantId: assistantId || undefined,
           tenantId: tenantId || undefined,
+          // Join the LLM call to the run it belongs to (OD-35 D8): one id
+          // across the executor, the dispatcher, and every ctx port.
+          executionId: options.executionId || undefined,
         },
         LLM_TIMEOUT_MS,
       );
@@ -1788,7 +1791,10 @@ function createRuntimeContext(opts) {
           : 5;
       const url =
         `${workerUrl}/api/workers/knowledge/search?q=${encodeURIComponent(text)}&topK=${topK}` +
-        (assistantId ? `&assistantId=${encodeURIComponent(assistantId)}` : "");
+        (assistantId ? `&assistantId=${encodeURIComponent(assistantId)}` : "") +
+        // Correlated to the run (OD-35 D8) so a slow query is traceable to the
+        // Skill execution that issued it.
+        (options.executionId ? `&executionId=${encodeURIComponent(options.executionId)}` : "");
       try {
         const controller =
           typeof AbortController !== "undefined" ? new AbortController() : null;

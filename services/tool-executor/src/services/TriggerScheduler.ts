@@ -55,6 +55,7 @@ import { createInMemoryTriggerRecordStore, type TriggerRecordStore } from './Tri
 import { isExpired } from '../adk/approvals';
 import { MAX_EVENT_LOOP_DEPTH } from '../adk/events';
 import { pendingApprovalStore as defaultPendingApprovalStore, type PendingApprovalStore } from './PendingApprovalStore';
+import { recordRunTrace } from './RunTrace';
 
 /** Default tick. A minute is the finest granularity cron can express here. */
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
@@ -411,6 +412,13 @@ export class TriggerScheduler {
             reason: `awaiting approval for execution ${blocking.executionId}`,
             executionId: blocking.executionId,
           });
+          recordRunTrace({
+            executionId: blocking.executionId,
+            phase: 'schedule',
+            event: 'schedule.skipped',
+            reason: 'awaiting-approval',
+            detail: { triggerKey: trigger.key, skillId: trigger.skillId },
+          });
           this.lastFiredAt.set(trigger.key, now);
           const checkpointError = await this.persistLastFiredAt(trigger.key, now);
           if (checkpointError) results[results.length - 1]!.checkpointError = checkpointError;
@@ -497,6 +505,13 @@ export class TriggerScheduler {
         if (approval.status !== 'pending' || !isExpired(approval, now)) continue;
         await this.options.approvals.resolve(approval.executionId, 'expired', {
           reason: `Expired at ${approval.expiresAt} before anyone approved it.`,
+        });
+        recordRunTrace({
+          executionId: approval.executionId,
+          phase: 'schedule',
+          event: 'approval.expired',
+          reason: 'expired-before-approval',
+          detail: { toolId: approval.toolId, expiresAt: approval.expiresAt },
         });
         logger.info(
           { executionId: approval.executionId, toolId: approval.toolId, triggerKind: approval.triggerKind },

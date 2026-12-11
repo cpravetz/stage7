@@ -17,6 +17,7 @@ import {
 } from '../adk/events';
 import type { EventLog } from './EventLog';
 import type { NestedExecutor } from './ToolDispatcher';
+import { recordRunTrace } from './RunTrace';
 
 /**
  * Announces run outcomes (completed / failed / aborted) and fans them out to every
@@ -133,12 +134,21 @@ export class ToolEventDispatcher {
     loop?: EventOrigin,
     userId?: string,
     eventId?: string,
+    /** The run whose trace these entries join; falls back to the chain root. */
+    traceExecutionId?: string,
   ): Promise<void> {
     // Keyed on the tool alone: a nested re-entry of the same Skill is a cycle
     // whatever ids are involved.
     const chainKey = tool.id;
     if (this.eventDispatchChain.has(chainKey)) {
       logger.warn({ toolId: tool.id }, 'Skipping event dispatch: cycle already in progress');
+      recordRunTrace({
+        executionId: traceExecutionId ?? loop?.origin ?? '',
+        phase: 'dispatch',
+        event: 'event.skipped',
+        reason: 'cycle-in-progress',
+        detail: { toolId: tool.id, eventId },
+      });
       return;
     }
     if (this.loopExhausted(loop)) {
@@ -146,6 +156,13 @@ export class ToolEventDispatcher {
         { toolId: tool.id, origin: loop?.origin, depth: loop?.depth, maxDepth: MAX_EVENT_LOOP_DEPTH },
         'Skipping event dispatch: dispatch chain reached its depth limit',
       );
+      recordRunTrace({
+        executionId: traceExecutionId ?? loop?.origin ?? '',
+        phase: 'dispatch',
+        event: 'event.suppressed',
+        reason: 'dispatch-chain-depth-limit',
+        detail: { toolId: tool.id, eventId, depth: loop?.depth, maxDepth: MAX_EVENT_LOOP_DEPTH },
+      });
       return;
     }
 
@@ -175,6 +192,13 @@ export class ToolEventDispatcher {
       // or gated run is marked as such instead of vanishing.
       const { outcome, error } = classifyRunOutcome(result);
       await recordEventRunOutcome({ skillId: tool.id, runId, outcome, result, error, owner });
+      recordRunTrace({
+        executionId: traceExecutionId ?? loop?.origin ?? '',
+        phase: 'dispatch',
+        event: 'event.dispatched',
+        ...(outcome !== 'success' ? { reason: error } : {}),
+        detail: { toolId: tool.id, eventId, outcome, runId },
+      });
       if (outcome !== 'success') {
         logger.warn({ toolId: tool.id, outcome, error }, 'Downstream event-triggered skill reported failure');
       }
@@ -231,7 +255,7 @@ export class ToolEventDispatcher {
       'Dispatching outcome event to downstream skills',
     );
     for (const target of downstream) {
-      void this.dispatchEventTrigger(target, { status, error, skillId: tool.id }, workspaceId, loop, undefined, event.id);
+      void this.dispatchEventTrigger(target, { status, error, skillId: tool.id }, workspaceId, loop, undefined, event.id, executionId);
     }
   }
 
@@ -303,6 +327,13 @@ export class ToolEventDispatcher {
       const downstream = this.findDownstreamEventTriggers(event.id, tool.id);
       if (downstream.length === 0) {
         logger.debug({ toolId: tool.id, eventId: event.id }, 'Event emitted with no downstream subscribers');
+        recordRunTrace({
+          executionId: executionId ?? '',
+          phase: 'dispatch',
+          event: 'event.skipped',
+          reason: 'no-subscribers',
+          detail: { toolId: tool.id, eventId: event.id },
+        });
         continue;
       }
 
@@ -314,7 +345,7 @@ export class ToolEventDispatcher {
         // Two declared ids can share a subscriber; run it once for this execution.
         if (dispatched.has(target.id)) continue;
         dispatched.add(target.id);
-        void this.dispatchEventTrigger(target, output, workspaceId, loop, userId, event.id);
+        void this.dispatchEventTrigger(target, output, workspaceId, loop, userId, event.id, executionId);
       }
     }
   }
