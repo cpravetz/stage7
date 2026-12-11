@@ -290,6 +290,29 @@ Both fields are `null` when the host runs without tenancy (local development) or
 has no user marker (a system run). Tenancy is the ADK's job, not the Skill's: nothing in a
 blueprint folder declares a tenant, and the helper Skills cannot opt out of scoping.
 
+#### What a tenant can see: the shared catalog
+
+Scoping hides other tenants; it does not hide the platform. Records stamped with the shared
+`system` tenant — the `SYSTEM_TENANT_ID` constant and its visibility rule `tenantVisible()`, both in
+`shared/src/constants/tenancy.ts` — are deployment-shared and resolve for every tenant-scoped
+caller. In practice this means:
+
+- **Assistants** — `AssistantLoader.getScoped`/`listScoped` return the seeded catalog (stamped
+  `system`, or carrying no tenant) plus the caller's own tenant's assistants. An assistant owned by
+  another tenant answers `404`, never a scoped-down copy. Within the visible set, an owner-scoped
+  caller (a verified user) sees only assistants it created or that no one owns.
+- **Authored knowledge** — knowledge written by services and seeding is stamped `system`;
+  `KnowledgeService.search` and the per-assistant reads query the caller's tenant **plus** the
+  `system` tenant, so platform-authored knowledge joins the tenant's own entries in every retrieval.
+  Entries belonging to another tenant are never queried.
+- **Missions** — the temporal routes filter mission lists to the caller's tenant, and an
+  owner-scoped caller further matches only records it created plus the tenant's unattributed records
+  (missions persisted without an owner, e.g. platform dispatches). A mission outside the scope
+  answers `404` (verified via the artifacts-backed scope check before any read is served).
+- **Interruption writes** — when the orchestrator persists a mission that paused for a user answer,
+  the full-replace write restamps `createdBy` from the launch metadata, so owner attribution and the
+  visibility that depends on it survive the pause.
+
 #### Pausing for a user answer: `ctx.emit.awaitInput`
 
 A run that needs a decision or a value from the user does not block the sandbox — it **ends

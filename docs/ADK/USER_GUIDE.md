@@ -460,6 +460,26 @@ Records are stamped with `_schemaVersion` and `_updatedAt` on write. On read, ol
 upgraded in memory by chained hydration adapters before the handler sees them, so blueprints can be
 redeployed without a migration script.
 
+## Tenancy: what you can see
+
+Every request carries a verified tenant and, where present, a verified user — both are read from the
+bearer token by the gateway and stamped onto the service-to-service headers, never taken from a query
+string or request body. What each catalog shows you follows from that identity:
+
+- **Assistants** — the list and per-assistant endpoints show your tenant's assistants plus the
+  deployment-shared catalog: the assistants that ship with the platform, stamped with the shared
+  `system` tenant. A tenant never sees another tenant's own assistants; asking for one by id answers
+  `404`, not a scoped-down copy.
+- **Knowledge** — the knowledge authored into the deployment (shipped with the platform, stamped
+  `system`) is visible to every tenant, and it appears alongside your own tenant's entries in reads
+  and search. Entries belonging to another tenant never appear, at any endpoint.
+- **Missions** — mission listings and detail reads are filtered to your tenant. When your identity
+  also carries a user, you see your own missions plus the tenant's missions recorded without an owner
+  (for example, dispatches made by the platform itself). A mission from another tenant answers `404`.
+- **Interruptions keep their owner** — when a mission pauses to wait for a user answer, the write
+  that persists the interruption restamps the mission's owner from its launch metadata, so the
+  attribution (and therefore who can see and resume it) survives the pause.
+
 ## Triggers
 
 A Skill declares how it can be invoked:
