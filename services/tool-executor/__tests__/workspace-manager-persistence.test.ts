@@ -218,16 +218,18 @@ describe('AssistantWorkspaceManager - In-Memory Workspace Operations', () => {
     const ws = manager.createWorkspace('CTO', 'system / incident');
     const wsId = ws.workspaceId;
 
-    expect(manager.getAllowedTransitions(wsId)).toEqual(['recommendation', 'rejected']);
+    // Every active state may additionally pause on a clarification checkpoint
+    // (OD-35 D6 waiting-on-user), which is a resting state with no exits.
+    expect(manager.getAllowedTransitions(wsId)).toEqual(['recommendation', 'rejected', 'waiting-on-user']);
 
     manager.transitionTo(wsId, 'recommendation');
-    expect(manager.getAllowedTransitions(wsId)).toEqual(['draft', 'rejected']);
+    expect(manager.getAllowedTransitions(wsId)).toEqual(['draft', 'rejected', 'waiting-on-user']);
 
     manager.transitionTo(wsId, 'draft');
-    expect(manager.getAllowedTransitions(wsId)).toEqual(['approved', 'rejected']);
+    expect(manager.getAllowedTransitions(wsId)).toEqual(['approved', 'rejected', 'waiting-on-user']);
 
     manager.transitionTo(wsId, 'approved');
-    expect(manager.getAllowedTransitions(wsId)).toEqual(['executed', 'rejected']);
+    expect(manager.getAllowedTransitions(wsId)).toEqual(['executed', 'rejected', 'waiting-on-user']);
 
     manager.transitionTo(wsId, 'executed');
     expect(manager.getAllowedTransitions(wsId)).toEqual([]);

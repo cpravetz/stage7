@@ -1,4 +1,11 @@
-Composing a Persistent Assistant in stage7: The Career Coach as a Case Study
+# Composing a Persistent Assistant in stage7: The Career Coach as a Case Study
+
+> **ARCHIVED — not canonical.** This career-coach case study is preserved as history and no
+> longer maintained; it is not part of the five canonical ADK guides (see
+> [../README.md](../README.md)). Its API references describe an older composition layer and
+> its link targets may not resolve. Read [ADK_DEVELOPER_GUIDE.md](../ADK_DEVELOPER_GUIDE.md)
+> and [TOOL_DEVELOPMENT_AND_HOST_API.md](../TOOL_DEVELOPMENT_AND_HOST_API.md) for current
+> authoring guidance.
 
 ## What the ADK actually builds
 

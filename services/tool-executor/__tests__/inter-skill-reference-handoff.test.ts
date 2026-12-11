@@ -163,3 +163,136 @@ describe('cross-skill visibility through the shared career store keys (OD-24 D2)
     expect(rank.store.load('profiles/' + 'default', {})).toMatchObject({ personal: { name: 'Alex' } });
   });
 });
+
+describe('typed handoff contracts project cross-assistant payloads (OD-35 D5)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const handoffs = require('../src/adk/handoffs') as {
+    registerHandoffContract: (c: { fromAssistant: string; toAssistant: string; projection: string[] }) => void;
+    clearHandoffContracts: () => void;
+    projectHandoffPayload: (c: unknown, payload: unknown) => { applied: boolean; payload: unknown; missing: string[] };
+  };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ToolEventDispatcher } = require('../src/services/ToolEventDispatcher') as {
+    ToolEventDispatcher: new (registry: Map<string, unknown>) => {
+      dispatchUpstreamEvents: (args: Record<string, unknown>) => Promise<void>;
+    };
+  };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { createDeclarativeCodeSkill } = require('../src/adk/code-skill-factory') as {
+    createDeclarativeCodeSkill: (spec: Record<string, unknown>) => { id: string };
+  };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { createSchemaRecord, SchemaProps } = require('../src/adk/code-skill-factory') as Record<string, any>;
+
+  afterEach(() => {
+    handoffs.clearHandoffContracts();
+  });
+
+  // Fan-out is fire-and-forget: the dispatch resolves after the call returns.
+  const waitFor = async <T>(read: () => T | undefined, timeoutMs = 5000): Promise<T> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const value = read();
+      if (value !== undefined) return value;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('condition not reached before timeout');
+  };
+
+  const textSchema = () => createSchemaRecord({ seed: SchemaProps.text() });
+  const successSchema = () => createSchemaRecord({ success: SchemaProps.boolean() });
+
+  it('projection keeps declared keys, drops undeclared keys, and reports missing ones', () => {
+    const contract = { fromAssistant: 'a', toAssistant: 'b', projection: ['id', 'title'] };
+    const result = handoffs.projectHandoffPayload(contract, { id: 1, title: 'x', secret: 'nope' });
+    expect(result.applied).toBe(true);
+    expect(result.payload).toEqual({ id: 1, title: 'x' });
+    expect(result.missing).toEqual([]);
+
+    const partial = handoffs.projectHandoffPayload(contract, { id: 1, secret: 'nope' });
+    expect(partial.payload).toEqual({ id: 1 });
+    expect(partial.missing).toEqual(['title']);
+
+    const noContract = handoffs.projectHandoffPayload(undefined, { id: 1, secret: 'stays' });
+    expect(noContract.applied).toBe(false);
+    expect(noContract.payload).toEqual({ id: 1, secret: 'stays' });
+  });
+
+  it('a declared contract projects the payload at event fan-out; no contract crosses whole', async () => {
+    const registry = new Map<string, unknown>();
+    // A stub event log keeps the suite focused on what crosses the boundary;
+    // the persistence of fan-out events is covered by the executor suites.
+    const stubEventLog = { append: async () => undefined } as unknown;
+    // The nested executor is the boundary this suite pins: what arrives in
+    // `nestedInput` is exactly what crossed, post-projection.
+    const received: unknown[] = [];
+    const nestedExecutor = async (_toolId: string, input: unknown) => {
+      received.push(input);
+      return { success: true };
+    };
+    const dispatcher = new (ToolEventDispatcher as unknown as new (
+      registry: Map<string, unknown>,
+      eventLog: unknown,
+      nestedExecutor: (toolId: string, input: unknown) => Promise<unknown>,
+    ) => {
+      dispatchUpstreamEvents: (
+        tool: unknown,
+        output: unknown,
+        workspaceId?: string,
+        assistantId?: string,
+        executionId?: string,
+        input?: Record<string, unknown>,
+      ) => void;
+    })(registry, stubEventLog, nestedExecutor) as unknown as {
+      dispatchUpstreamEvents: (
+        tool: unknown,
+        output: unknown,
+        workspaceId?: string,
+        assistantId?: string,
+        executionId?: string,
+        input?: Record<string, unknown>,
+      ) => void;
+    };
+    const downstream = createDeclarativeCodeSkill({
+      id: 'receiver-y',
+      name: 'Receiver',
+      description: 'Consumes the upstream event',
+      inputSchema: textSchema(),
+      outputSchema: successSchema(),
+      triggers: [{ kind: 'event', eventId: 'handoff-d5-event' }],
+      handler: async function handler() {
+        return { success: true };
+      },
+    });
+    registry.set(downstream.id, downstream);
+
+    const emitter = createDeclarativeCodeSkill({
+      id: 'emitter-x',
+      name: 'Emitter',
+      description: 'Emits the event the receiver subscribes to',
+      emitEvent: 'handoff-d5-event',
+      inputSchema: textSchema(),
+      outputSchema: successSchema(),
+      handler: async function handler() {
+        return { success: true };
+      },
+    });
+
+    // Neither tool is in the workflow catalog, so the receiver's owner falls
+    // back to the dispatcher's 'unassigned' default while the emitter's comes
+    // from the run's assistantId — the boundary the contract has to name.
+    handoffs.registerHandoffContract({ fromAssistant: 'emitter-x', toAssistant: 'unassigned', projection: ['id'] });
+    dispatcher.dispatchUpstreamEvents(emitter, { id: 7, secret: 'never' }, undefined, 'emitter-x', 'exec-d5-1', { seed: 'x' });
+    await waitFor(() => (received.length > 0 ? received[0] : undefined));
+    expect(received).toHaveLength(1);
+    // The nested executor receives an envelope; the projected payload rides in
+    // `upstreamData` — the secret key did not cross.
+    expect((received[0] as Record<string, unknown>).upstreamData).toEqual({ id: 7 });
+
+    handoffs.clearHandoffContracts();
+    dispatcher.dispatchUpstreamEvents(emitter, { id: 8, secret: 'kept-without-contract' }, undefined, 'emitter-x', 'exec-d5-2', { seed: 'x' });
+    await waitFor(() => (received.length > 1 ? received[1] : undefined));
+    expect(received).toHaveLength(2);
+    expect((received[1] as Record<string, unknown>).upstreamData).toEqual({ id: 8, secret: 'kept-without-contract' });
+  });
+});

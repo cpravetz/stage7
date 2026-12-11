@@ -53,7 +53,7 @@ function reviveDenial(raw: ToolPermissionDenial & { deniedAt: string }): ToolPer
   return { ...raw, deniedAt: reviveDate(raw.deniedAt) };
 }
 
-class JSONStore<T extends { id: string }> {
+export class JSONStore<T extends { id: string }> {
   private readonly dir: string;
   private readonly file: string;
   private readonly isValid: (value: unknown) => boolean;

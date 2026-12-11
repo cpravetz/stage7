@@ -132,14 +132,21 @@ Assistants hold domain knowledge that provides context for LLM execution:
 
 ### 4.2 Collection-Referencing Inputs
 
-To minimize user typing, Skill `inputSchema` definitions can reference persisted Mongo collections (e.g., `ticketId: { type: 'string', sourceCollection: 'active_tickets' }`). The Overview UX panel automatically populates selection controls from the current instance state.
+To minimize user typing, Skill `inputSchema` definitions can reference persisted Mongo collections.
+A collection reference is a string property carrying `format: 'reference'` and
+`'x-referenceSource': '<collection>'` (produced by `SchemaProps.reference`; see the Developer
+Guide §3.1). The Overview UX panel automatically populates selection controls from the current
+instance state.
 
 ### 4.3 Configurations and Secrets
 
 Skill settings and configurations are managed through configuration panels on the Assistant's Settings page:
 
 * Configuration keys defined in `configSchema` are stored in MongoDB.
-* Any configuration property marked as a secret (e.g., `isSecret: true`) is routed directly to the **stage7 Secrets Service** rather than standard storage.
+* A configuration property whose value is a secret is routed directly to the **stage7 Secrets
+  Service** (Vault) rather than standard storage. The canonical flags are `x-stage7-secret: true`
+  — or `sensitive: true` together with `format: 'password'`; the legacy `isSecret` marker is a
+  deprecated validator alias and does not itself route the value.
 * Common configuration keys (e.g., a shared `SLACK_API_KEY`) are stored centrally and accessible across all Skills and Assistants.
 
 ---

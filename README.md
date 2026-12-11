@@ -187,7 +187,7 @@ The platform requires the following infrastructure services:
 - **Definition-Based Tools**: Integrate external APIs and proprietary services using OpenAPI definitions, or consume external Model Context Protocol (MCP) servers as a tool source
 - **Unified Discovery**: The gateway and tool-executor expose one internal registry of tools with schema introspection and health checks
 
-For generated-skill review guidance, batch API details, recurring mission requirements, and entity-memory behavior, see the [User Guide](./docs/USER_GUIDE.md) and [Tool & Skill Development Guide](./docs/ADK/TOOL-DEVELOPMENT.md).
+For generated-skill review guidance, batch API details, recurring mission requirements, and entity-memory behavior, see the [User Guide](./docs/USER_GUIDE.md) and [Tool & Skill Development Guide](./docs/ADK/TOOL_DEVELOPMENT_AND_HOST_API.md).
 
 ### Advanced AI Capabilities
 - **Skills and Tools**: Tools are headless functions (JavaScript/Python) or wrappers around external MCP/OpenAPI services. Skills build on tools with a user-facing UX for inputs, outputs, and configuration; they may persist and support external triggers. The tool-executor creates tools (and, where useful, skills) at runtime (dynamic tool/function calling) when an agent needs a capability it does not have.

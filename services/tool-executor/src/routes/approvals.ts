@@ -20,6 +20,7 @@ import {
   staleFields,
   type PendingApproval,
 } from "../adk/approvals";
+import { recordRunTrace } from "../services/RunTrace";
 import type { Tool } from "../types";
 
 const router: Router = Router();
@@ -147,6 +148,16 @@ router.post(
         "stale",
         { reason },
       );
+      // Traced like the expiry sweep's approval.expired (OD-35 D8): a
+      // transition that ends a run without executing it must still leave the
+      // run's trace saying why.
+      recordRunTrace({
+        executionId,
+        phase: "approval",
+        event: "approval.stale",
+        reason: "config-changed-after-card",
+        detail: { toolId: approval.toolId, changed, message: reason },
+      });
       res
         .status(409)
         .json({

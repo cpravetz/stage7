@@ -21,7 +21,7 @@ tests in the ADK composition suite.
 | Workflow **stages** and **lanes**, `draft`/`review`/`live` **modes** | Removed. An assistant is a flat set of Skills; `flow` is a human-readable label, not an enforced sequence |
 | Advance work with `POST /api/workspaces/:id/transition` with a **transition name** | Progression is trigger-driven. `POST /api/workspaces/:id/transition` still exists but now takes a **workflow state** from the fixed set below |
 | Approval configured per assistant, gated "only in specific workflow states" | Approval is **applied by the runtime** and cannot be switched off |
-| Approvals queued and answered at `POST /api/workspaces/:id/approvals/:approvalId` | No approval queue. A gated Skill returns `403` on the first call and runs on the re-sent call with `confirmation: true` |
+| Approvals queued and answered at `POST /api/workspaces/:id/approvals/:approvalId` | A real approval queue at `/api/tool-executor/approvals` (see [Approval](#approval)): the queue lists pending runs, approve/reject resume the stored input with the executionId as the idempotency key, and drift shows what changed. The direct `403` re-send with `confirmation: true` remains the programmatic alternative |
 | `POST /api/workspaces` with `assistantId`/`objectId`/`objectType` | `POST /api/tool-executor/workspaces` with `assistant` and `productObject` |
 | `POST /api/workspaces/:id/skills/execute` | `POST /api/tool-executor/tools/:id/execute` |
 | 5 assistants | 21 assistants |
@@ -273,9 +273,42 @@ execution re-derives its own gate, so an approval never carries over to a later 
 In the web UI these two flags appear as the **Preview only** and **Approve & send** controls on the
 Skill's panel.
 
+### The approval queue
+
+The `403` re-send is the programmatic path. There is also a **durable approval queue**: an
+unconfirmed gated run is queued (best-effort — if queueing fails, the workspace confirmation
+card remains authoritative) and listed at:
+
+```bash
+# Pending (or all) approval requests
+GET  /api/tool-executor/approvals?status=pending
+
+# One request, with the stored input and config fingerprints
+GET  /api/tool-executor/approvals/:executionId
+
+# Show what changed since the card was created (returns the current fingerprints)
+GET  /api/tool-executor/approvals/:executionId/drift
+
+# Approve: resumes the STORED input with confirmation: true. The executionId is
+# reused as the idempotency key, so a double-click cannot send twice.
+POST /api/tool-executor/approvals/:executionId/approve   { "actor": "jane" }
+
+# Reject
+POST /api/tool-executor/approvals/:executionId/reject    { "actor": "jane", "note": "wrong customer" }
+```
+
+Approve does not accept a replacement input — you approve the run you were shown. A refused
+approval is a `409` carrying the record (already resolved, expired, or the merged configuration
+changed since the card was created); `404` means no such pending approval and `410` means the
+Skill is no longer registered. The scheduler suppresses a trigger's re-fire while its approval
+is pending, sweeps expired records, and never approves on its own.
+
+Both paths approve the same run: use the queue from the UI or when the caller is not the
+original client; use the `403` re-send when the original caller still holds the request.
+
 ### What an approval leaves behind
 
-An unconfirmed gated run is written to the workspace as a pending approval entry, and the workspace
+A pending approval also appears on the workspace, and the workspace
 moves to the `draft` state:
 
 ```bash
@@ -383,8 +416,10 @@ page in the UI, or by writing to the skill store.
 
 ### Secrets
 
-Any configuration property flagged `isSecret: true` is stored in the Vault service, never as plain
-configuration. If a required credential is absent, the run stops at `428` and tells you exactly which
+A configuration property whose value is a secret is stored in the Vault service, never as plain
+configuration. The canonical flags are `x-stage7-secret: true`, or `sensitive: true` together with
+`format: 'password'`; the legacy `isSecret` marker is a deprecated validator alias and does not
+itself route the value. If a required credential is absent, the run stops at `428` and tells you exactly which
 keys it needs.
 
 ### Collection-referencing inputs
@@ -736,6 +771,27 @@ Base URL `http://localhost:3900/api/tool-executor`
 | POST | `/workspaces/:id/last-result` | Link a result to the workspace |
 | POST | `/workspaces/:id/reset` | Reset to a clean state |
 
+### Tool executor — approvals
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/approvals?status=pending` | Approval queue (default `pending`; pass another `status` for resolved records) |
+| GET | `/approvals/:executionId` | One approval request with stored input and config fingerprints |
+| POST | `/approvals/:executionId/approve` | Approve: resumes the stored input with `confirmation: true`; `executionId` is the idempotency key |
+| POST | `/approvals/:executionId/reject` | Reject the pending run |
+| GET | `/approvals/:executionId/drift` | Current input/config fingerprints vs the ones captured at queue time |
+
+Responses: `200` approved/rejected; `409` refused (resolved, expired, or stale
+configuration — the record is in the body); `404` no such pending approval; `410` the
+Skill is no longer registered.
+
+### Tool executor — clarification checkpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/checkpoints` | Runs paused on a question (`ctx.emit.awaitInput`) |
+| POST | `/checkpoints/:executionId/answer` | Answer and resume the paused run (`{ "answer": ... }`) |
+
 ### Tool executor — data and monitoring
 
 | Method | Endpoint | Description |
@@ -931,4 +987,4 @@ you can change is configuration and secrets.
 
 *For developer-focused documentation, see [ADK_OVERVIEW.md](./ADK_OVERVIEW.md) for the architecture,
 [ADK_DEVELOPER_GUIDE.md](./ADK_DEVELOPER_GUIDE.md) for building Skills and assistants, and
-[TOOL-DEVELOPMENT.md](./TOOL-DEVELOPMENT.md) for lower-order tools.*
+[TOOL-DEVELOPMENT.md](./TOOL_DEVELOPMENT_AND_HOST_API.md) for lower-order tools.*

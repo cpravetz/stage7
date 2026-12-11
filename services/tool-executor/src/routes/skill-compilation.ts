@@ -6,6 +6,7 @@ import type { SkillCategory, TrajectoryAgentRole } from '@stage7/shared';
 import { MissionToSkillCompiler } from '../adk/compilers/mission-skill-compiler';
 import { toolRegistry } from '../utils/sharedInstance';
 import { asyncHandler, requireTenantContext } from '@stage7/shared';
+import { createCapabilityBudgetStore } from '../services/CapabilityBudgetStore';
 
 const roles: TrajectoryAgentRole[] = [
   'Coordinator',
@@ -66,7 +67,43 @@ router.post('/compile-skill', asyncHandler(async (req, res) => {
   await writeFile(join(skillsDir, `${module.skillId}.ts`), module.typescriptSourceCode, 'utf8');
 
   toolRegistry.registerOrReplace(tool);
-  res.status(201).json({ skill: module });
+
+  // Runtime-compiled skills run under a capability budget (OD-35 D4): the
+  // compile creates one in `generated`, and a review promotes it before any
+  // dispatch succeeds.
+  const budgets = createCapabilityBudgetStore();
+  const budget = budgets.createGenerated({
+    toolId: tool.id,
+    toolName: tool.name,
+    createdBy: request.authorAssistantId,
+  });
+
+  res.status(201).json({ skill: module, budget });
+}));
+
+// The promotion step of the budget workflow: generated → reviewed. A review
+// settles the host allowlist and store scopes the skill may use; dispatch
+// refuses budgets that are still generated, revoked, or expired.
+const promoteSchema = z.object({
+  budgetId: z.string().min(1).max(200),
+  reviewedBy: z.string().min(1).max(200),
+  allowedHosts: z.array(z.string().min(1).max(253)).max(50).optional(),
+  readWriteScopes: z.array(z.string().min(1).max(200)).max(100).optional(),
+  ttlDays: z.number().int().positive().max(365).optional(),
+});
+router.post('/promote-budget', asyncHandler(async (req, res) => {
+  const body = promoteSchema.parse(req.body);
+  const budget = createCapabilityBudgetStore().promote(body.budgetId, {
+    reviewedBy: body.reviewedBy,
+    allowedHosts: body.allowedHosts,
+    readWriteScopes: body.readWriteScopes,
+    ttlMs: body.ttlDays !== undefined ? body.ttlDays * 24 * 60 * 60 * 1000 : undefined,
+  });
+  if (!budget) {
+    res.status(404).json({ error: 'No generated capability budget found for this id.' });
+    return;
+  }
+  res.status(200).json({ budget });
 }));
 
 export default router;

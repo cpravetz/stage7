@@ -13,6 +13,7 @@ import { MCPClient, MCPHTTPClient } from '../services/MCPClient';
 import { validateAgainstOutputSchema, parseToolOutputJson } from '../utils/schemaValidator';
 import { extractJsonObject } from '../adk/resilience';
 import { assertPublicUrl } from '../utils/assertPublicUrl';
+import { recordRunTrace } from './RunTrace';
 import { schemaRecord, type ToolConfigResolver } from './ToolConfig';
 import { hydrationForRun } from '../adk/hydration';
 import type { EventOrigin, StoreWrite } from '../adk/events';
@@ -391,6 +392,13 @@ export class ToolDispatcher {
           codeToRun = healing.fixedSourceCode;
           healingAttempts++;
           logger.info({ toolId: tool.id, attempt: healingAttempts, category: classified.category }, 'Retrying with healed code');
+          recordRunTrace({
+            executionId: runtime?.executionId ?? '',
+            phase: 'execute',
+            event: 'dispatch.retry',
+            reason: 'healed-code',
+            detail: { toolId: tool.id, attempt: healingAttempts, category: classified.category },
+          });
           continue;
         }
 
