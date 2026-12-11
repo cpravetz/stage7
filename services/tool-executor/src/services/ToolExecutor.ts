@@ -28,6 +28,7 @@ import { ToolDispatcher } from './ToolDispatcher';
 import { reconciliationProvider, type ReconciliationProvider } from './ExecutorBindings';
 import { ToolEventDispatcher } from './ToolEventDispatcher';
 import { recordRunTrace } from './RunTrace';
+import { projectHandoff } from '../adk/handoffs';
 
 const MAX_NESTING_DEPTH = 4;
 
@@ -124,6 +125,8 @@ export class ToolExecutor {
   private pendingCredentialOverrides = new Map<string, Record<string, string>>();
   private nestedExecutionDepth = 0;
   private currentExecutionApproved = false;
+  /** The assistant the top-level run belongs to; the `from` side of a delegation contract (OD-35 D5). */
+  private currentExecutionAssistantId: string | undefined;
   private activeContextObject: string | null = null;
   private executionStates: Map<string, WorkflowState> = new Map();
   private toolRegistry: Map<string, Tool> | null = null;
@@ -322,6 +325,20 @@ export class ToolExecutor {
       this.normalizeAssistantId(workflow.assistant) === normalized ||
       workflow.assistant.toLowerCase() === assistantId.toLowerCase()
     ));
+  }
+
+  /**
+   * The assistant a Tool belongs to, by workflow ownership — the same resolution
+   * ToolEventDispatcher uses, so a handoff contract names the same assistants on
+   * both wiring sites (OD-35 D5).
+   */
+  private assistantOwnerOf(tool: Tool): string {
+    for (const workflow of allWorkflows) {
+      if ((workflow.skills ?? []).some((skill) => skill.id === tool.id)) {
+        return workflow.assistant.trim().toLowerCase();
+      }
+    }
+    return this.normalizeAssistantId(tool.id);
   }
 
 
@@ -628,6 +645,9 @@ export class ToolExecutor {
   async execute(tool: Tool, input: Record<string, unknown>, opts?: { workspaceId?: string; assistantId?: string; context?: Record<string, unknown>; executionId?: string; idempotencyKey?: string; requestId?: string; [key: string]: unknown }): Promise<ToolExecution> {
     const requestedId = this.requestedExecutionId(input, opts);
     const executionId = requestedId || `exec_${randomUUID()}`;
+    // A top-level run carries its assistant for the nested delegation path:
+    // the `from` side of a handoff contract is the caller's assistant (OD-35 D5).
+    if (this.nestedExecutionDepth === 0) this.currentExecutionAssistantId = opts?.assistantId;
     const startedAt = new Date();
 
     if (requestedId) {
@@ -1567,9 +1587,24 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
         ? { ...input, confirmation: true }
         : input;
 
+      // A declared handoff contract projects what the caller passes across the
+      // assistant boundary (OD-35 D5): keys the contract does not list stay on
+      // the caller's side. The executor's control keys (`dryRun`,
+      // `confirmation`) are not the caller's payload to promise, so they are
+      // re-attached after projection — a contract may not silently strip the
+      // gate decision the caller already cleared. No contract crosses whole.
+      const calleeOwner = this.assistantOwnerOf(callee);
+      const handoff = projectHandoff(this.currentExecutionAssistantId ?? calleeOwner, calleeOwner, calleeInput);
+      const projectedInput = (handoff.payload !== null && typeof handoff.payload === 'object' && !Array.isArray(handoff.payload)
+        ? handoff.payload
+        : calleeInput) as Record<string, unknown>;
+      const finalCalleeInput = handoff.projected
+        ? { ...projectedInput, ...(calleeInput.dryRun !== undefined ? { dryRun: calleeInput.dryRun } : {}), ...(calleeInput.confirmation !== undefined ? { confirmation: calleeInput.confirmation } : {}) }
+        : calleeInput;
+
       // An event-fired run inherits the upstream user (OD-25 D1); a plain
       // delegation from a running Skill already runs in that Skill's context.
-      const { input: calleeStrippedInput, userId } = this.liftUserMarker(calleeInput);
+      const { input: calleeStrippedInput, userId } = this.liftUserMarker(finalCalleeInput);
 
       this.nestedExecutionDepth++;
       try {

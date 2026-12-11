@@ -18,6 +18,7 @@ import {
 import type { EventLog } from './EventLog';
 import type { NestedExecutor } from './ToolDispatcher';
 import { recordRunTrace } from './RunTrace';
+import { projectHandoff } from '../adk/handoffs';
 
 /**
  * Announces run outcomes (completed / failed / aborted) and fans them out to every
@@ -345,7 +346,14 @@ export class ToolEventDispatcher {
         // Two declared ids can share a subscriber; run it once for this execution.
         if (dispatched.has(target.id)) continue;
         dispatched.add(target.id);
-        void this.dispatchEventTrigger(target, output, workspaceId, loop, userId, event.id, executionId);
+        // A declared handoff contract projects the payload to the keys the
+        // sending assistant promised (OD-35 D5); no contract crosses whole.
+        const handoff = projectHandoff(
+          owningAssistant,
+          this.owningAssistantId(target),
+          output,
+        );
+        void this.dispatchEventTrigger(target, handoff.payload, workspaceId, loop, userId, event.id, executionId);
       }
     }
   }
