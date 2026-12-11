@@ -173,14 +173,23 @@ export function budgetRefusalReason(
   budget: CapabilityBudget | undefined,
   now: Date,
   host?: string,
+  unparseableEndpoint?: string,
 ): string | null {
   if (!budget) return 'no capability budget on file';
   if (budget.status === 'generated') return 'capability budget is awaiting review (generated, not yet reviewed)';
   if (budget.status === 'revoked') return 'capability budget has been revoked';
   if (budget.status !== 'reviewed') return `capability budget is in an unrecognized state (${budget.status})`;
   if (budget.expiresAt && budget.expiresAt.getTime() <= now.getTime()) return 'capability budget has expired';
-  if (host && budget.allowedHosts.length > 0 && !budget.allowedHosts.includes(host)) {
-    return `host ${host} is not in the capability budget's allowed hosts`;
+  if (budget.allowedHosts.length > 0) {
+    // Fail closed: a declared endpoint that is not a valid URL gives the
+    // allowlist nothing to compare, so the run is refused rather than waved
+    // through an unenforced control.
+    if (unparseableEndpoint) {
+      return `tool endpoint ${JSON.stringify(unparseableEndpoint)} is not a valid URL, so the capability budget's allowed hosts cannot bind it`;
+    }
+    if (host && !budget.allowedHosts.includes(host)) {
+      return `host ${host} is not in the capability budget's allowed hosts`;
+    }
   }
   return null;
 }
@@ -196,11 +205,21 @@ export function isRuntimeCompiledSkill(tool: Tool): boolean {
 
 /**
  * The external host a native/MCP dispatch would reach, from the tool's own
- * config — the only surface an allowlist can bind. Undefined means the check
- * has nothing to bind (the sandbox has no network; a native tool without a
- * configured endpoint has no host to allow).
+ * config — the only surface an allowlist can bind. Three outcomes:
+ *   - `host` — a configured endpoint parsed; the allowlist compares it.
+ *   - `unparseable` — an endpoint is declared but is not a valid URL, so no
+ *     host can be bound; the dispatch gate refuses (fail closed) rather than
+ *     skip the allowlist check.
+ *   - neither — no endpoint is configured at all, so there is nothing to
+ *     bind (the code-skill sandbox has no network; a native tool without a
+ *     configured endpoint has no host to allow).
  */
-export function resolveEndpointHost(tool: Tool): string | undefined {
+export interface EndpointHostResolution {
+  host?: string;
+  unparseable?: string;
+}
+
+export function resolveEndpointHost(tool: Tool): EndpointHostResolution {
   const candidates = [
     (tool.externalConfig as { endpoint?: string } | undefined)?.endpoint,
     (tool.manifest as { endpoint?: string } | undefined)?.endpoint,
@@ -209,11 +228,11 @@ export function resolveEndpointHost(tool: Tool): string | undefined {
   for (const candidate of candidates) {
     if (typeof candidate !== 'string' || !candidate.trim()) continue;
     try {
-      return new URL(candidate).host;
+      return { host: new URL(candidate).host };
     } catch (err) {
-      logger.warn({ toolId: tool.id, endpoint: candidate }, 'Tool endpoint is not a valid URL; host allowlist cannot bind it');
-      return undefined;
+      logger.warn({ toolId: tool.id, endpoint: candidate }, 'Tool endpoint is not a valid URL; the host allowlist cannot bind it and dispatch will be refused');
+      return { unparseable: candidate };
     }
   }
-  return undefined;
+  return {};
 }

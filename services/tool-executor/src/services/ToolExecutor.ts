@@ -596,7 +596,8 @@ export class ToolExecutor {
   private capabilityBudgetRefusal(tool: Tool): string | null {
     if (!isRuntimeCompiledSkill(tool)) return null;
     const budget = this.capabilityBudgets.latestForTool(tool.id);
-    const refusal = budgetRefusalReason(budget, new Date(), resolveEndpointHost(tool));
+    const { host, unparseable } = resolveEndpointHost(tool);
+    const refusal = budgetRefusalReason(budget, new Date(), host, unparseable);
     if (refusal) logger.warn({ toolId: tool.id, budgetId: budget?.id }, `Capability budget refused dispatch: ${refusal}`);
     return refusal;
   }

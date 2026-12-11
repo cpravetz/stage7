@@ -651,4 +651,64 @@ describe('OD-35 D8: executionId-correlated run tracing', () => {
     expect(dispatched!.detail?.eventId).toBe('trace-upstream-event');
     expect(dispatched!.detail?.outcome).toBe('success');
   }, 30000);
+
+  it('traces the approval→stale transition with the reason it was refused (review D8)', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createInMemoryPendingApprovalStore } = require('../src/services/PendingApprovalStore') as Record<string, any>;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createPendingApproval } = require('../src/adk/approvals') as Record<string, any>;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const express = require('express') as typeof import('express');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const request = require('supertest') as typeof import('supertest');
+
+    const store = createInMemoryPendingApprovalStore();
+    const runId = fanoutRunId();
+    await store.save(createPendingApproval({
+      executionId: runId,
+      toolId: 'trace-stale-skill',
+      toolName: 'Trace Stale Skill',
+      assistantId: 'career',
+      triggerKind: 'user',
+      input: {},
+      config: { threshold: 1 },
+    }));
+
+    // The stale flip lives in the approvals route, whose executor comes from
+    // the shared instance; stand in an executor that shares only the store.
+    jest.resetModules();
+    jest.doMock('../src/utils/sharedInstance', () => ({
+      toolRegistry: { get: () => undefined },
+      executor: { pendingApprovals: store },
+    }));
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const approvalsRouter = require('../src/routes/approvals').default;
+      const app = express();
+      app.use(express.json());
+      app.use('/api', approvalsRouter);
+
+      // Approving with a config other than the one the card showed is what
+      // flips the record stale — the same check that keeps a stale card from
+      // executing something it was never shown.
+      const res = await request(app)
+        .post(`/api/approvals/${runId}/approve`)
+        .set('x-stage7-tenant-id', 'tenant-trace')
+        .send({ config: { threshold: 2 } });
+      expect(res.status).toBe(409);
+    } finally {
+      jest.dontMock('../src/utils/sharedInstance');
+      jest.resetModules();
+    }
+
+    const stale = runTraceFor(runId).find((entry) => entry.event === 'approval.stale');
+    expect(stale).toBeDefined();
+    expect(stale!.phase).toBe('approval');
+    expect(stale!.reason).toBe('config-changed-after-card');
+    expect(stale!.detail?.toolId).toBe('trace-stale-skill');
+    expect(stale!.detail?.changed).toEqual(['config']);
+    // The stored record says why, in the same words the 409 returns.
+    const record = await store.get(runId);
+    expect(record.status).toBe('stale');
+  });
 });
