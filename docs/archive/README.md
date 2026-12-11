@@ -86,4 +86,5 @@ Historical analysis and reference materials:
 - **Current ADK Documentation**: [../ADK/](../ADK/)
 - **Active System Documentation**: [../](../)
 - **Current Architecture**: [../ADK/README.md](../ADK/README.md)
-
+- [assistants_design_0922_v9.md](./assistants_design_0922_v9.md) - Superseded v9 assistant/skill design
+  specification (moved from docs/; historical record)

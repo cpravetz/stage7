@@ -215,3 +215,4 @@ export * from './contracts';
 export * from './classification';
 export * from './presets';
 export * from './handoffs';
+export * from './doc-lint';

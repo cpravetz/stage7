@@ -14,8 +14,8 @@ These documents are actively maintained and reference current system behavior:
 
 ### Core References
 - **[DEPLOYMENT.md](./DEPLOYMENT.md)** - Production deployment topology and configuration
-- **[USER_GUIDE.md](./USER_GUIDE.md)** - End-user walkthrough of the running system
-- **[ADK/TOOL-HOST-API.md](./ADK/TOOL-HOST-API.md)** - The tool contract and host functions (execute signature, `__execute_tool`, ctx.* runtime, credential conventions)
+- **[ADK/USER_GUIDE.md](./ADK/USER_GUIDE.md)** - End-user walkthrough of the running system (canonical)
+- **[ADK/TOOL_DEVELOPMENT_AND_HOST_API.md](./ADK/TOOL_DEVELOPMENT_AND_HOST_API.md)** - The tool contract and host functions (execute signature, `__execute_tool`, ctx.* runtime, credential conventions)
 - **[../DOCKER_BUILD_GUIDE.md](../DOCKER_BUILD_GUIDE.md)** - Build, launch, and assistant selection
 - **[../env.summary](../env.summary)** - Environment variables each service reads
 
