@@ -8,6 +8,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
+#### ADK capability improvements (feat/adk-advancement)
+
+- **Authoring presets** (`adk/presets.ts`): `readOnlyAnalyzer`, `gatedMutator`, `scheduledWorker`,
+  and `eventWorker` — thin wrappers over `createDeclarativeCodeSkill` that fix the defaults each
+  canonical Skill shape uses. No validation changes; existing blueprints are untouched.
+- **Assistant folder/list drift validation** (`adk/validate.ts`): `adk:validate` walks
+  `src/assistants/` and errors on a folder missing from `ASSISTANT_IDS` or a listed id with no
+  folder (`template/` excluded); the runtime catalog list stays the source of truth.
+- **Dry-run test harness** (`adk/testing/`): `runSkillInHarness` executes a Skill's compiled
+  source in-process against the real `stage7-runtime.js` with injected mock transports —
+  `MockStore` (in-memory store with `_rev` conflict semantics), `ScriptedLlm`,
+  `ScriptedKnowledge`, `ScriptedChat`, and a recording delegate — no bwrap, Mongo, or services
+  required.
+- **Capability budgets for runtime-compiled skills**: a budget (TTL, status
+  `generated`/`reviewed`/`revoked`) is created with every `POST /api/v1/compile-skill` result;
+  `POST /skill-compilation/promote-budget` moves generated → reviewed; dispatch consults the
+  latest budget for the tool and refuses expired or revoked ones.
+- **Typed cross-assistant handoff contracts** (`adk/handoffs.ts`): `registerHandoffContract`
+  declares which top-level payload keys cross an assistant boundary; event fan-out and nested
+  delegation project payloads through the contract (opt-in — no contract, no projection) and
+  log declared keys the sender did not carry.
+- **Checkpointed clarification**: a run that needs a user answer ends with
+  `ctx.emit.awaitInput(question, { inputField })` (`awaiting-input` status); the executor
+  persists a resumable checkpoint; `GET /api/tool-executor/checkpoints` lists waiting
+  checkpoints and `POST /api/tool-executor/checkpoints/:executionId/answer` resolves one and
+  resumes the run with the answer in the named field. `ctx.chat.ask` remains an explicit
+  refusal — `awaitInput` is the supported mid-mission user interaction.
+- **Side-effect classification and idempotency receipts**: Tools declare
+  `sideEffectClass: 'read' | 'idempotent-write' | 'external-side-effect'` (safe default:
+  `external-side-effect`); a receipt showing the handler was reached blocks re-attempts of an
+  `external-side-effect` Skill on the same execution id, while read/idempotent-write Skills may
+  be re-attempted freely.
+- **executionId-correlated run tracing** (`services/RunTrace.ts`): executor, dispatcher, and
+  event dispatcher record phase-tagged trace entries (`schedule`/`dispatch`/`execute`/`approval`)
+  per executionId, in memory and under `RUN_TRACE_DIR` (default `/tmp/stage7-run-trace`),
+  readable via `runTraceFor(executionId)`.
+- **Verified tenant context on Skills** (`ctx.tenant`): every run's context carries
+  `tenant: { tenantId, userId }` threaded from the gateway-verified token, never the wire;
+  `career-job-discovery`'s hardcoded `'stage7'` tenant fallback was removed in favor of the
+  run's verified tenant (a board entry with neither token nor tenant claims no board).
+
+#### ADK documentation consolidation
+
+- `docs/ADK/` reduced to five canonical guides — `README.md` (entry point, navigation, status
+  banner), `ADK_OVERVIEW.md` (conceptual model), `ADK_DEVELOPER_GUIDE.md` (authoring, presets,
+  `ctx` API incl. `ctx.tenant` and `awaitInput`, approvals, events, hydration, dry-run harness),
+  `TOOL_DEVELOPMENT_AND_HOST_API.md` (authoring guide and former Tool Host API merged, with a
+  glossary disambiguating the prelude vs `ctx` layers), and `USER_GUIDE.md` (UI workflows,
+  approval queue + `403` re-send dual path, REST reference incl. the `/approvals` and
+  `/checkpoints` endpoints) — plus per-assistant reference docs and `docs/ADK/archive/`.
+- `ADK Walkthrough.md` archived under `docs/ADK/archive/` with a non-canonical banner; the
+  superseded `docs/assistants_design_0922_v9.md` moved to `docs/archive/`; the platform-level
+  `docs/USER_GUIDE.md` replaced by a redirect stub to the canonical ADK guide.
+- Doc corrections against verified source: the false "No approval queue" claim replaced with
+  the implemented queue + `403` re-send dual path; `outputSchema` mismatches documented as
+  logged `outputSchemaIssues` (not self-corrected); `persistenceEnvVar` documented as a
+  per-Skill option while manifests forbid approval/delivery keys; secret-flag canonical form
+  (`x-stage7-secret` or `sensitive` + `format: 'password'`) with `isSecret` marked a deprecated
+  validator alias; `__getCredential` (`''` on miss) vs `ctx.getCredential` (`undefined`) and the
+  delegate envelope-vs-throw contradiction fixed; store scoping updated to per-user/per-tenant.
+- **Docs lint in `adk:validate`**: every relative Markdown link in `docs/ADK/` must resolve, and
+  forbidden legacy identifiers (`isSecret` as canonical guidance, `sourceCollection`,
+  `annotateStages`, backticked `stages`, references to the archived design spec) fail the build
+  outside `docs/ADK/archive/`. Covered by `doc-lint.test.ts`.
+
 - Setup script tiered service startup with health-check polling and warm restart (setup.sh, setup.ps1)
 - `DOCKER_BUILDKIT_MAX_PARALLEL=4` and `docker compose build --parallel` for faster builds
 - Assistant ID listing from `services/worker-pool/assistants/` in setup scripts

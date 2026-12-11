@@ -6,7 +6,7 @@ This guide details the technical contracts, file structures, TypeScript interfac
 
 ## 1. Directory Structure & Layout Protocol
 
-Every Assistant is defined completely inside its own folder under `src/assistants/<assistant-id>/` (Overview §2.1, the Folder Rule). No code, prompt, configuration, or environment variable specific to an Assistant exists outside this directory, and **no Assistant-specific environment variables are declared at the system or container level**.
+Every Assistant is defined completely inside its own folder under `src/assistants/<assistant-id>/` (Overview §2.1, the Folder Rule). No code, prompt, configuration, or environment variable specific to an Assistant exists outside this directory, and **no Assistant-specific environment variables are declared at the system or container level**. Individual Skills *may* declare their own persistence env var (`persistenceEnvVar`, for example `SPORTS_GROUP_A_HOME` or `HR_HOME`) — it is resolved inside the Skill's own sandbox scope and defaults to `ASSISTANT_HOME`. What an Assistant manifest may **not** declare is approval or knowledge-delivery configuration: the reserved keys `confirmBeforeSend`, `requiresConfirmation`, `approvalPolicy`, `deliveryMode`, and `knowledgeDelivery` are rejected by manifest validation (`manifest.ts`), because gating and delivery are runtime-applied, never author-configured.
 
 ```text
 src/assistants/<assistant-id>/
@@ -81,6 +81,33 @@ Consequences for authors:
 * Lower-order tools carry no gate of their own. A tool that performs external actions is reachable only through a gated higher-order Skill. `npm run adk:validate` rejects a gated tool that is registered as a standalone entry point.
 
 The authoring surface is the `createDeclarativeCodeSkill` factory (`src/adk/code-skill-factory.ts`). Its options are:
+
+#### Canonical presets: one construction path per shape
+
+Three Skill shapes cover most authoring, and each has a canonical preset in
+`src/adk/presets.ts`. A preset fixes the defaults the hand-written equivalent uses today and
+changes no validation rule — `npm run adk:validate` sees the same Tool either way. Picking
+`readOnlyAnalyzer` is a reviewed claim: it stamps `confirmBeforeSend: false` on the record.
+
+| Preset | Declares | Use for |
+| --- | --- | --- |
+| `readOnlyAnalyzer(options)` | `confirmBeforeSend: false` (explicit, so the record shows the decision) | A Skill that reads an external system and changes nothing |
+| `gatedMutator(options)` | `confirmBeforeSend: true` | A Skill that acts on an external system on the user's behalf — always gated |
+| `scheduledWorker(options, { schedule })` | a `schedule` trigger (`cron`, `cadence`, `defaultInput`), no user trigger | A Skill fired by the scheduler |
+| `eventWorker(options, { eventId, on?, eventSource? })` | an `event` trigger subscribed to `eventId` | A Skill fired when an upstream Skill announces the event |
+
+The worker presets derive their triggers; you never pass a `triggers` array through them.
+Anything outside these shapes uses `createDeclarativeCodeSkill` directly, unchanged.
+
+```typescript
+import { gatedMutator } from '../../adk/presets';
+
+export const sendInvoice = gatedMutator({
+  id: 'billing-send-invoice',
+  name: 'Send Invoice',
+  // ...the same DeclarativeSkillOptions as createDeclarativeCodeSkill
+});
+```
 
 ```typescript
 export interface DeclarativeSkillOptions {
@@ -223,6 +250,18 @@ export interface ExecutionContext {
   };
   /** Invokes a lower-order tool THROUGH the harness (retry, self-correction, schema stamping). */
   delegate<T = any>(toolId: string, input: any): Promise<SkillExecutionResult<T>>;
+  /**
+   * Verified tenancy for this run (OD-35 D9): the tenant and user the executor
+   * threaded in from the authenticated request — the gateway stamps them from
+   * the token, never from the wire. A Skill that needs to know who it is
+   * running for reads this instead of hardcoding an id or guessing from
+   * configuration. Either field is `null` on a host that runs without tenancy
+   * (local dev) or for an ownerless system run.
+   */
+  tenant: {
+    tenantId: string | null;
+    userId: string | null;
+  };
   emit: {
     success(result: SkillExecutionResult): SkillExecutionResult;
     failure(error: unknown): void;
@@ -234,6 +273,38 @@ export interface ExecutionContext {
 `ctx.store.load` and `ctx.store.save` are **synchronous**, and `load` returns records (not a Promise) because that is how handlers use it. `loadAsync` is the remote-first read for a handler that can await.
 
 There is no filesystem path accessor; all persistence goes through the stage7 persistence layer.
+
+#### The tenancy port: `ctx.tenant`
+
+`ctx.tenant` is the identity the executor threaded into the run: `tenantId` and `userId`,
+verified by the gateway from the bearer token and stamped onto service-to-service headers —
+never taken from the request body or query string. A Skill that writes tenant-scoped data
+(for example a board slug keyed to the tenant) reads it instead of hardcoding an id:
+
+```typescript
+const tenant = ctx.tenant?.tenantId;
+if (!tenant) return { success: false, error: 'No tenant on this run; a token is required.' };
+```
+
+Both fields are `null` when the host runs without tenancy (local development) or when the run
+has no user marker (a system run). Tenancy is the ADK's job, not the Skill's: nothing in a
+blueprint folder declares a tenant, and the helper Skills cannot opt out of scoping.
+
+#### Pausing for a user answer: `ctx.emit.awaitInput`
+
+A run that needs a decision or a value from the user does not block the sandbox — it **ends
+as a resumable checkpoint**:
+
+```typescript
+return ctx.emit.awaitInput('Which board should I search?', { inputField: 'boardSlug' });
+```
+
+The executor persists a checkpoint from the emitted `awaiting-input` envelope (status
+`awaiting-input`, with `question` and `inputField` naming where the answer lands on resume)
+and pauses the run. The queue is visible at `GET /api/tool-executor/checkpoints`, and
+`POST /api/tool-executor/checkpoints/:executionId/answer` resolves one and resumes the work
+with the answer in the named field. `chat.ask` remains a refusal — it cannot block a sandbox
+process — so `awaitInput` is the only supported way to involve the user mid-mission.
 
 ### 4.2 LLM, knowledge, chat, and tool ports
 
@@ -850,8 +921,16 @@ The marker is transport, not input: the executor strips `__stage7Loop` before th
 Failure handling is a **harness protocol** (Overview §6), applied before anything is shown to the user. Handlers do not implement their own retry loops.
 
 1. **Deterministic Retry (harness).** Let transient failures (network errors, rate limits, 5xx) propagate; the harness retries with exponential backoff.
-2. **LLM Self-Correction (harness).** For invalid or missing input and malformed or schema-violating outputs, return `{ success: false, error }` with a clear reason. The harness feeds the validation error to stage7 code repair and re-prompting.
+2. **LLM Self-Correction (harness).** For invalid or missing input and for malformed or schema-violating **LLM replies** inside a run (`ctx.llm.generateStructured` throws on a reply that violates its schema), return `{ success: false, error }` with a clear reason. The harness feeds the validation error to stage7 code repair and re-prompting.
 3. **Chat Escalation (harness).** When retry and self-correction fail, execution pauses and the harness surfaces an actionable card in the Assistant Chat Window. It explains the state issue without exposing raw stack traces.
+
+**A Skill's own `outputSchema` mismatch is not self-corrected.** When a completed code-tool run
+returns output that violates its declared `outputSchema`, the executor logs the issues and
+attaches them to the execution as `outputSchemaIssues` (`ToolDispatcher.validateAgainstOutputSchema`)
+— it does not invoke healing or rewrite the output. Code-execution and provider failures are
+healed (up to `MAX_HEALING_ATTEMPTS = 2`); a schema mismatch on a successful run is made
+**observable**, not silently fixed, so a contract drift shows up in the execution record instead
+of being papered over. Keep your output contract test strict (§10) to catch it in CI.
 
 ```typescript
 handler: async function handler(input, ctx) {
@@ -875,8 +954,8 @@ If a handler wants to give the user context on an unrecoverable failure, it may 
 Assistants can be validated locally, without a full stage7 deployment, from `services/tool-executor/`:
 
 ```bash
-# Validate blueprint structure, manifest integrity, folder-rule compliance
-# (no assistant-specific env vars or out-of-folder references), and approval-gate rules.
+# Validate blueprint structure, manifest integrity, folder-rule compliance,
+# docs/ADK link + identifier lint, assistant-list drift, and approval-gate rules.
 # Runs in CI on every push/PR and fails the build on any error-level finding.
 npm run adk:validate
 
@@ -888,9 +967,41 @@ npm test
 
 # Lint (eslint + syntax-check the shared runtime files)
 npm run lint
+
+# Lint every Markdown file in the repository
+npm run lint:md
 ```
 
 There is no separate `adk:test` script: `adk:validate` is the blueprint checker and `npm test` runs the Jest suite.
+
+### The dry-run harness (no sandbox, no services)
+
+To execute a Skill's real compiled source in-process — without bwrap, Mongo, or any running
+service — use the harness in `src/adk/testing/`:
+
+```typescript
+import { runSkillInHarness, MockStore, ScriptedLlm, RecordingDelegate } from '../src/adk/testing';
+
+const result = await runSkillInHarness(mySkill, {
+  input: { ticketId: 'T-1' },
+  assistantId: 'support',
+  executionId: 'test-run-1',
+  tenantId: 'tenant-1',          // becomes ctx.tenant.tenantId for the run
+  store: new MockStore(),        // in-memory store with the same _rev conflict semantics
+  llm: new ScriptedLlm([{ /* the structured replies the run should see */ }]),
+  delegate: new RecordingDelegate(), // records every nested call without executing it
+});
+
+expect(result.success).toBe(true);
+expect(result.output).toMatchObject({ /* the emitted result */ });
+```
+
+The context the handler sees is built by the same `createRuntimeContext` code the bwrap sandbox
+runs — only the transports differ (scripted `llm`/`knowledge`/`chat`, recording `delegate`,
+in-memory `store`), injected through the same options channel `CodeExecutor` uses. A Skill that
+passes the harness and the sandbox can still disagree on the edges, so keep one parity test per
+assistant driving the same Skill through `ToolExecutor` (the shipped suites already do; see
+`catalog-runtime-parity.test.ts` for the pattern).
 
 ---
 
@@ -921,12 +1032,12 @@ This is the end-to-end checklist for standing up a new Assistant. It uses the sh
 - [ ] Set `manifest.actionLabel` (short verb phrase for the Action Button) and `manifest.lowerOrderTools` (the tool ids this Skill orchestrates) (§2.3).
 - [ ] Declare `emitEvent` when the run produces a meaningful business change; keep it a single id or a list, and never subscribe the Skill to its own event (§8.2–8.3).
 - [ ] Call lower-order steps with `ctx.tools.call(toolId, input)` or `ctx.delegate(toolId, input)` (the same function), never by invoking another definition's `.handler` directly (§4.1–4.2).
-- [ ] Use `ctx.render.text/markdown/list` for deterministic panel output; keep any `present` card free of stack traces and internal paths (§9).
+- [ ] Use `ctx.render.text`, `ctx.render.markdown`, or `ctx.render.list` for deterministic panel output; keep any `present` card free of stack traces and internal paths (§9).
 - [ ] If the Skill reads or writes a collection whose shape has changed, register its hydration adapter from `index.ts` as `<id>Hydration` (§5.2) and declare the collection in `manifest.collections`.
 
 ### 11.5 Wire the Assistant entry point (`index.ts`)
 
-- [ ] Replace `index.ts` with the shape in §6.3: export `<id>CanonicalSkills`, `<id>LowerOrderTools`, `<id>Skills`, and `<id>Workflow = createWorkflow({ assistant, productObject, flow, skills })` (no `stages`/`annotateStages` — they do not exist). If the Assistant ships hydration adapters, also export `<id>Hydration` (§5.2).
+- [ ] Replace `index.ts` with the shape in §6.3: export `<id>CanonicalSkills`, `<id>LowerOrderTools`, `<id>Skills`, and `<id>Workflow = createWorkflow({ assistant, productObject, flow, skills })` (no workflow-stage or stage-annotation APIs — they do not exist). If the Assistant ships hydration adapters, also export `<id>Hydration` (§5.2).
 
 ### 11.6 Register the Assistant
 

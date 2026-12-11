@@ -1,5 +1,12 @@
 # Assistant Development Kit (ADK) - Current Implementation
 
+> **Status:** This tree is the canonical ADK documentation. Five guides are canonical
+> (README, ADK_OVERVIEW, ADK_DEVELOPER_GUIDE, TOOL_DEVELOPMENT_AND_HOST_API, USER_GUIDE);
+> everything else here is per-assistant reference or archived history
+> ([archive/](./archive/)). `npm run adk:validate` lints this tree: relative links must
+> resolve and legacy identifiers (`sourceCollection`, `annotateStages`, `isSecret` as
+> canonical guidance) fail the build.
+
 This document describes the ADK that is actually implemented in this repository. The active implementation is not the historical microservice-only design described in older docs; it lives in the TypeScript composition layer under the tool executor and is validated by the ADK composition tests.
 
 ## What is the current ADK?
@@ -346,34 +353,29 @@ The Auth service includes RBAC:
 
 ## Documentation Index
 
-### Essential Guides
+### The five canonical guides
 
-- INDEX.md - Complete documentation navigation
-- [ADK_OVERVIEW.md](./ADK_OVERVIEW.md) - ADK system overview
-- [USER_GUIDE.md](./USER_GUIDE.md) - End-user guide for using assistants
+- [ADK_OVERVIEW.md](./ADK_OVERVIEW.md) - ADK system overview (conceptual model)
 - [ADK_DEVELOPER_GUIDE.md](./ADK_DEVELOPER_GUIDE.md) - Assistant developer guide
+  (authoring, ctx API, approvals, events, hydration, testing)
+- [TOOL_DEVELOPMENT_AND_HOST_API.md](./TOOL_DEVELOPMENT_AND_HOST_API.md) - Skill/tool authoring plus the
+  runtime host API (prelude globals, limits, credential conventions)
+- [USER_GUIDE.md](./USER_GUIDE.md) - End-user guide for using assistants
 - Template blueprint: `services/tool-executor/src/assistants/template/` - copy to scaffold a new assistant
-- [HARNESS_LEARNING.md](./HARNESS_LEARNING.md) - Harness² propose–probe–compose loop
-- SDK-ARCHITECTURE.md - Technical API reference
-- [TOOL-DEVELOPMENT.md](./TOOL-DEVELOPMENT.md) - Skill/tools developer guide
-- DEPLOYMENT.md - Production deployment
 
-### Core Systems
+### Per-assistant reference
 
-- CORE_SYSTEMS/BRAIN_SERVICE.md - LLM model selection and health
-- CORE_SYSTEMS/authentication.md - JWT, RBAC, credentials
-- CORE_SYSTEMS/ENTERPRISE_PERSISTENCE_STRATEGY.md - Session & persistence
-- CORE_SYSTEMS/collaboration-services.md - Multi-agent coordination
-- CORE_SYSTEMS/plugin_config_and_secrets.md - Plugin configuration
-- CORE_SYSTEMS/security_improvements.md - Security architecture
-- CORE_SYSTEMS/message-queue.md - Async messaging
+One document per shipped assistant (`career.md`, `hr.md`, `sports.md`, ...), plus
+[HARNESS_LEARNING.md](./HARNESS_LEARNING.md) for the Harness² propose-probe-compose loop.
+These are reference material, not part of the canonical five.
 
-### Architecture & Reference
+### Elsewhere in the repository
 
-- v2/v2-architecture-overview.md - ⚠️ Superseded V2 architecture (replaced by Stage7)
-- STAGE7_MISSING_REBUILD_PROPOSAL.md - Current Stage7 architectural blueprint
+- [DEPLOYMENT.md](../DEPLOYMENT.md) - Production deployment
 - [../ACTIVE_REFERENCE/Step Architecture.md](../ACTIVE_REFERENCE/Step%20Architecture.md) - Step lifecycle
 - [../ACTIVE_REFERENCE/TASK_MANAGER_PLUGIN_DESIGN.md](../ACTIVE_REFERENCE/TASK_MANAGER_PLUGIN_DESIGN.md) - Task plugin spec
+
+Superseded material lives in [archive/](./archive/) and `docs/archive/`.
 
 ---
 
@@ -385,7 +387,8 @@ The Auth service includes RBAC:
 - **Temporal Workflows**: Durable, long-running agent orchestration
 - **Vault Secrets**: Centralized secrets and envelope encryption
 - **Stage7 Auth**: JWT + RBAC with service account support
-- **Multi-Tenant (in progress)**: Tenant and org context flow through stores and routes; isolation is not yet a verified security boundary
+- **Multi-Tenant**: Tenant and user context flow from the verified token through every service;
+  store records, assistants, and knowledge are tenant-scoped (see the User Guide's tenancy notes)
 - **Observable**: Structured logging with Pino, health checks on all services
 
 ---
