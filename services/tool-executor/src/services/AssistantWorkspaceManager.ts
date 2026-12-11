@@ -295,12 +295,14 @@ export class AssistantWorkspaceManager {
     const ws = this.workspaces.get(workspaceId);
     if (!ws) return false;
     const allowed: Record<WorkflowState, WorkflowState[]> = {
-      analysis: ['recommendation', 'rejected'],
-      recommendation: ['draft', 'rejected'],
-      draft: ['approved', 'rejected'],
-      approved: ['executed', 'rejected'],
+      analysis: ['recommendation', 'rejected', 'waiting-on-user'],
+      recommendation: ['draft', 'rejected', 'waiting-on-user'],
+      draft: ['approved', 'rejected', 'waiting-on-user'],
+      approved: ['executed', 'rejected', 'waiting-on-user'],
       executed: [],
       rejected: ['draft'],
+      // A run paused on a clarification checkpoint (OD-35 D6) rests here.
+      'waiting-on-user': [],
     };
     const allowedStates = allowed[ws.workflowState];
     if (allowedStates && allowedStates.includes(state)) {
@@ -325,15 +327,18 @@ export class AssistantWorkspaceManager {
     const ws = this.workspaces.get(workspaceId);
     if (!ws) return [];
     const allowed: Record<WorkflowState, WorkflowState[]> = {
-      analysis: ['recommendation', 'rejected'],
-      recommendation: ['draft', 'rejected'],
-      draft: ['approved', 'rejected'],
-      approved: ['executed', 'rejected'],
+      analysis: ['recommendation', 'rejected', 'waiting-on-user'],
+      recommendation: ['draft', 'rejected', 'waiting-on-user'],
+      draft: ['approved', 'rejected', 'waiting-on-user'],
+      approved: ['executed', 'rejected', 'waiting-on-user'],
       executed: [],
       rejected: ['draft'],
+      // A run paused on a clarification checkpoint (OD-35 D6) rests here.
+      'waiting-on-user': [],
     };
     return allowed[ws.workflowState] || [];
   }
+
 
   getApprovalSummary(workspaceId: string): { approvals: WorkspaceApprovalEntry[]; pending: WorkspaceApprovalEntry[]; lastActor?: string } | null {
     const ws = this.workspaces.get(workspaceId);

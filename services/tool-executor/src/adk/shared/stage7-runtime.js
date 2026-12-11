@@ -1646,6 +1646,38 @@ function createRuntimeContext(opts) {
       console.log(JSON.stringify(output));
       return output;
     },
+    awaitInput(question, options) {
+      // Checkpointed clarification (OD-35 D6): the additive result kind. The run
+      // ends here — the executor persists a resumable checkpoint from this
+      // envelope and pauses — rather than the sandbox blocking mid-execution,
+      // which no one could answer. `inputField` names where the user's answer
+      // lands when the run resumes.
+      const opts = options || {};
+      const inputField =
+        typeof opts.inputField === "string" && opts.inputField.trim()
+          ? opts.inputField.trim()
+          : "userAnswer";
+      const output = {
+        success: false,
+        status: "awaiting-input",
+        data: null,
+        error: "Run paused: awaiting user input before it can continue.",
+        awaitingInput: {
+          question: String(question === undefined ? "" : question),
+          inputField,
+        },
+        present: [
+          {
+            id: "awaiting-input",
+            title: "Your input is needed",
+            kind: "text",
+            body: String(question === undefined ? "" : question),
+          },
+        ],
+      };
+      console.log(JSON.stringify(output));
+      return output;
+    },
   };
 
   /**

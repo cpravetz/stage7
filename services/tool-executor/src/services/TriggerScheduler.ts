@@ -55,6 +55,7 @@ import { createInMemoryTriggerRecordStore, type TriggerRecordStore } from './Tri
 import { isExpired } from '../adk/approvals';
 import { MAX_EVENT_LOOP_DEPTH } from '../adk/events';
 import { pendingApprovalStore as defaultPendingApprovalStore, type PendingApprovalStore } from './PendingApprovalStore';
+import { clarificationCheckpointStore, type ClarificationCheckpointStore } from './ClarificationCheckpointStore';
 import { recordRunTrace } from './RunTrace';
 
 /** Default tick. A minute is the finest granularity cron can express here. */
@@ -131,6 +132,12 @@ export interface TriggerSchedulerOptions {
    * authorisation.
    */
   approvals?: PendingApprovalStore;
+  /**
+   * Clarification checkpoints (OD-35 D6). Read-only for the scheduler: an open
+   * question from a previous occurrence suppresses the re-fire, exactly like an
+   * unanswered approval, and an expired one is swept.
+   */
+  checkpoints?: ClarificationCheckpointStore;
   pollIntervalMs?: number;
   catchUpWindowMs?: number;
   /** Injected so tests can advance time instead of waiting for the wall clock. */
@@ -140,9 +147,10 @@ export interface TriggerSchedulerOptions {
 export class TriggerScheduler {
   /** Approval keys already reported as suppressing a re-fire, so one log line per trigger per tick at most. */
   private readonly suppressed = new Set<string>();
-  private readonly options: Required<Omit<TriggerSchedulerOptions, 'store' | 'approvals'>> & {
+  private readonly options: Required<Omit<TriggerSchedulerOptions, 'store' | 'approvals' | 'checkpoints'>> & {
     store: TriggerRecordStore;
     approvals: PendingApprovalStore;
+    checkpoints: ClarificationCheckpointStore;
   };
   private records: PersistedTriggerRecord[] = [];
   private readonly lastFiredAt = new Map<string, Date>();
@@ -160,6 +168,7 @@ export class TriggerScheduler {
       }),
       store: options.store ?? createInMemoryTriggerRecordStore(),
       approvals: options.approvals ?? defaultPendingApprovalStore,
+      checkpoints: options.checkpoints ?? clarificationCheckpointStore,
       pollIntervalMs: options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS,
       catchUpWindowMs: options.catchUpWindowMs ?? 15 * 60 * 1000,
       now: options.now ?? (() => new Date()),
@@ -383,6 +392,7 @@ export class TriggerScheduler {
     this.ticking = true;
     try {
       await this.sweepApprovals();
+      await this.sweepClarificationCheckpoints();
       const now = this.options.now();
       const { triggers, issues } = this.plan();
       for (const issue of issues) {
@@ -417,6 +427,33 @@ export class TriggerScheduler {
             phase: 'schedule',
             event: 'schedule.skipped',
             reason: 'awaiting-approval',
+            detail: { triggerKey: trigger.key, skillId: trigger.skillId },
+          });
+          this.lastFiredAt.set(trigger.key, now);
+          const checkpointError = await this.persistLastFiredAt(trigger.key, now);
+          if (checkpointError) results[results.length - 1]!.checkpointError = checkpointError;
+          continue;
+        }
+        // An open clarification question (OD-35 D6) suppresses the re-fire the
+        // same way an unanswered approval does: firing again would ask the same
+        // question a second time while the first one is still on the table.
+        const blockingQuestion = await this.blockingCheckpoint(trigger);
+        if (blockingQuestion) {
+          results.push({
+            key: trigger.key,
+            target: 'skill',
+            skillId: trigger.skillId,
+            assistantId: trigger.assistantId,
+            firedAt: now.toISOString(),
+            status: 'skipped',
+            reason: `awaiting user input for execution ${blockingQuestion.executionId}`,
+            executionId: blockingQuestion.executionId,
+          });
+          recordRunTrace({
+            executionId: blockingQuestion.executionId,
+            phase: 'schedule',
+            event: 'schedule.skipped',
+            reason: 'awaiting-input',
             detail: { triggerKey: trigger.key, skillId: trigger.skillId },
           });
           this.lastFiredAt.set(trigger.key, now);
@@ -487,6 +524,61 @@ export class TriggerScheduler {
       return { executionId: live.executionId };
     }
     return undefined;
+  }
+
+  /**
+   * The open clarification question blocking this trigger, if any (OD-35 D6).
+   * Keyed on the trigger like the approval block: the pause survives across
+   * occurrences, so only the trigger key links the question to the schedule.
+   */
+  private async blockingCheckpoint(trigger: ScheduledTrigger): Promise<{ executionId: string } | undefined> {
+    let waiting: Awaited<ReturnType<ClarificationCheckpointStore['list']>>;
+    try {
+      waiting = await this.options.checkpoints.list('waiting');
+    } catch (err) {
+      logger.warn(
+        { key: trigger.key, err: err instanceof Error ? err.message : String(err) },
+        'Could not read the checkpoint store; firing as usual',
+      );
+      return undefined;
+    }
+    const live = waiting.find(
+      (checkpoint) => checkpoint.triggerKey === trigger.key && new Date(checkpoint.expiresAt) > this.options.now(),
+    );
+    return live ? { executionId: live.executionId } : undefined;
+  }
+
+  /**
+   * Expire clarification questions nobody answered (OD-35 D6), mirroring the
+   * approval sweep: the record stays as the audit trail of an unanswered ask.
+   */
+  private async sweepClarificationCheckpoints(): Promise<void> {
+    const now = this.options.now();
+    try {
+      const waiting = await this.options.checkpoints.list('waiting');
+      for (const checkpoint of waiting) {
+        if (new Date(checkpoint.expiresAt) > now) continue;
+        await this.options.checkpoints.resolve(checkpoint.executionId, 'expired', {
+          answeredAt: now.toISOString(),
+        });
+        recordRunTrace({
+          executionId: checkpoint.executionId,
+          phase: 'schedule',
+          event: 'clarification.expired',
+          reason: 'expired-before-answer',
+          detail: { toolId: checkpoint.toolId, expiresAt: checkpoint.expiresAt },
+        });
+        logger.info(
+          { executionId: checkpoint.executionId, toolId: checkpoint.toolId },
+          'Clarification checkpoint expired without an answer',
+        );
+      }
+    } catch (err) {
+      logger.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        'Could not sweep clarification checkpoints',
+      );
+    }
   }
 
   /**

@@ -37,8 +37,63 @@ import {
   createCapabilityBudgetStore,
   type CapabilityBudgetStore,
 } from './CapabilityBudgetStore';
+import {
+  clarificationCheckpointStore,
+  DEFAULT_CHECKPOINT_TTL_MS,
+  type ClarificationCheckpoint,
+  type ClarificationCheckpointStore,
+} from './ClarificationCheckpointStore';
 
 const MAX_NESTING_DEPTH = 4;
+
+/**
+ * The `awaiting-input` result kind a run emits when it needs a human answer
+ * (OD-35 D6). Anything else — including a failed run — is not a checkpoint.
+ *
+ * A code tool's envelope reaches the executor as the sandbox's raw stdout
+ * string under `output`, and the factory wrapper re-emits a handler's returned
+ * envelope, so stdout can hold more than one JSON line: scan from the end and
+ * take the last line that is an awaiting-input envelope.
+ */
+function extractAwaitingInput(output: unknown): { question: string; inputField: string } | undefined {
+  if (output === null || output === undefined) return undefined;
+
+  // The sandbox result wraps stdout as a string under `output`.
+  if (typeof output === 'object' && !Array.isArray(output)) {
+    const record = output as Record<string, unknown>;
+    if (typeof record.output === 'string') {
+      return extractAwaitingInput(record.output);
+    }
+    return awaitingInputFromEnvelope(record);
+  }
+
+  if (typeof output !== 'string') return undefined;
+  const lines = output.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim();
+    if (!line.startsWith('{')) continue;
+    try {
+      const found = awaitingInputFromEnvelope(JSON.parse(line));
+      if (found) return found;
+    } catch {
+      // Not JSON — keep scanning backwards.
+    }
+  }
+  return undefined;
+}
+
+function awaitingInputFromEnvelope(value: unknown): { question: string; inputField: string } | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const record = value as { status?: unknown; awaitingInput?: unknown };
+  if (record.status !== 'awaiting-input' || typeof record.awaitingInput !== 'object' || record.awaitingInput === null) {
+    return undefined;
+  }
+  const detail = record.awaitingInput as { question?: unknown; inputField?: unknown };
+  return {
+    question: typeof detail.question === 'string' ? detail.question : '',
+    inputField: typeof detail.inputField === 'string' && detail.inputField.trim() ? detail.inputField.trim() : 'userAnswer',
+  };
+}
 
 /**
  * Object-continuity keys, expressed as an ADK context policy so the guard and
@@ -143,6 +198,8 @@ export class ToolExecutor {
   private handlerReachedExecutions = new Set<string>();
   /** Runtime-compiled skills dispatch only under an active capability budget (OD-35 D4). */
   private readonly capabilityBudgets: CapabilityBudgetStore = createCapabilityBudgetStore();
+  /** Awaiting-input runs pause as resumable checkpoints here (OD-35 D6). */
+  private readonly clarificationCheckpoints: ClarificationCheckpointStore = clarificationCheckpointStore;
   private activeContextObject: string | null = null;
   private executionStates: Map<string, WorkflowState> = new Map();
   private toolRegistry: Map<string, Tool> | null = null;
@@ -544,6 +601,107 @@ export class ToolExecutor {
     return refusal;
   }
 
+  /**
+   * End the run as a resumable clarification checkpoint (OD-35 D6). The run does
+   * not block — nothing in a sandboxed execution can wait on a human — so this
+   * persists the question beside the approval store, flips the workflow state to
+   * waiting-on-user, and answers with an `awaiting_input` execution.
+   */
+  private async pauseForClarification(
+    tool: Tool,
+    input: Record<string, unknown>,
+    output: Record<string, unknown>,
+    executionId: string,
+    startedAt: Date,
+    awaitingInput: { question: string; inputField: string },
+    opts?: { workspaceId?: string; assistantId?: string; context?: Record<string, unknown> },
+  ): Promise<ToolExecution> {
+    const triggerContext = (opts?.context || {}) as Record<string, unknown>;
+    const checkpoint: ClarificationCheckpoint = {
+      executionId,
+      toolId: tool.id,
+      toolName: tool.name,
+      status: 'waiting',
+      question: awaitingInput.question,
+      inputField: awaitingInput.inputField,
+      input,
+      ...(opts?.workspaceId ? { workspaceId: opts.workspaceId } : {}),
+      ...(opts?.assistantId ? { assistantId: opts.assistantId } : {}),
+      ...(typeof triggerContext.triggerKey === 'string' ? { triggerKey: triggerContext.triggerKey } : {}),
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + DEFAULT_CHECKPOINT_TTL_MS).toISOString(),
+    };
+    await this.clarificationCheckpoints.save(checkpoint);
+    this.transitionTo(executionId, 'waiting-on-user');
+    this.events.dispatchOutcomeEvent(
+      tool, 'aborted', 'awaiting user input', opts?.workspaceId, opts?.assistantId, executionId,
+      this.loopOf({ ...opts, executionId }),
+    );
+    recordRunTrace({
+      executionId,
+      phase: 'execute',
+      event: 'run.paused',
+      reason: 'awaiting-input',
+      detail: { toolId: tool.id, question: awaitingInput.question },
+    });
+    logger.info({ executionId, toolId: tool.id }, 'Run paused on a clarification checkpoint');
+    const result: ToolExecution = {
+      executionId,
+      idempotencyKey: executionId,
+      toolId: tool.id,
+      toolName: tool.name,
+      input,
+      output: output as Record<string, unknown>,
+      status: 'awaiting_input',
+      workflowState: this.getWorkflowState(executionId),
+      startedAt,
+      completedAt: new Date(),
+      workspaceId: opts?.workspaceId,
+      assistantId: opts?.assistantId,
+      context: opts?.context,
+    };
+    await this.saveExecutionRecord({ ...(result as unknown as { version?: number }), version: 0 } as Parameters<typeof this.saveExecutionRecord>[0]);
+    return result;
+  }
+
+  /**
+   * Resume a paused clarification (OD-35 D6): mark the checkpoint answered and
+   * re-dispatch the tool with the answer merged under the checkpoint's input
+   * field, as a fresh execution with its own idempotency record.
+   */
+  async resumeClarification(checkpointExecutionId: string, answer: unknown, answeredBy?: string): Promise<ToolExecution> {
+    const checkpoint = await this.clarificationCheckpoints.get(checkpointExecutionId);
+    if (!checkpoint) {
+      throw new Error(`No clarification checkpoint found for execution ${checkpointExecutionId}.`);
+    }
+    if (checkpoint.status !== 'waiting') {
+      throw new Error(`Clarification checkpoint ${checkpointExecutionId} is ${checkpoint.status}, not waiting for an answer.`);
+    }
+    const resumedExecutionId = `exec_${randomUUID()}`;
+    await this.clarificationCheckpoints.resolve(checkpointExecutionId, 'answered', {
+      answer,
+      answeredBy,
+      answeredAt: new Date().toISOString(),
+      resumedExecutionId,
+    });
+    const tool = this.resolveNestedTool(checkpoint.toolId);
+    if (!tool) {
+      throw new Error(`Tool ${checkpoint.toolId} from checkpoint ${checkpointExecutionId} is no longer registered.`);
+    }
+    return this.execute(tool, { ...checkpoint.input, [checkpoint.inputField]: answer }, {
+      executionId: resumedExecutionId,
+      workspaceId: checkpoint.workspaceId,
+      assistantId: checkpoint.assistantId,
+      context: { ...(checkpoint.triggerKey ? { triggerKey: checkpoint.triggerKey } : {}) },
+    });
+  }
+
+  /** Open clarification checkpoints, newest first — the workspace queue (OD-35 D6). */
+  async listClarificationCheckpoints(): Promise<ClarificationCheckpoint[]> {
+    const waiting = await this.clarificationCheckpoints.list('waiting');
+    return waiting.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
   /** Stamp a terminal duplicate with the shared reconciliation marker. */
   private withDuplicateReconciliation(record: ExecutionRecord, executionId: string): ExecutionRecord {
     return {
@@ -816,6 +974,15 @@ export class ToolExecutor {
       const storedOutput = await this.config.storeSecretOutputs(tool, rawOutput, opts?.context?.tenantId, secretValues);
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
       this.pendingCredentialOverrides.delete(tool.id);
+      // An `awaiting-input` result ends the run as a resumable checkpoint
+      // (OD-35 D6): the executor persists the question, flips the workflow state
+      // to waiting-on-user, and an answer resumes the work later. The
+      // synchronous ctx.chat.ask refusal is untouched — this is the run-level
+      // alternative that lets a run stop instead of blocking.
+      const awaitingInput = extractAwaitingInput(output);
+      if (awaitingInput) {
+        return await this.pauseForClarification(tool, input, output, executionId, startedAt, awaitingInput, opts);
+      }
       const executionFailed = Boolean(output && output.error !== undefined);
       // A write the run itself recorded as failed (ok === false, OD-25 D4)
       // degrades the run: the change it was for did not land, so the run
@@ -1077,6 +1244,15 @@ export class ToolExecutor {
       const storedOutput = await this.config.storeSecretOutputs(tool, rawOutput, opts?.context?.tenantId, secretValues);
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
       this.pendingCredentialOverrides.delete(tool.id);
+      // An `awaiting-input` result ends the run as a resumable checkpoint
+      // (OD-35 D6): the executor persists the question, flips the workflow state
+      // to waiting-on-user, and an answer resumes the work later. The
+      // synchronous ctx.chat.ask refusal is untouched — this is the run-level
+      // alternative that lets a run stop instead of blocking.
+      const awaitingInput = extractAwaitingInput(output);
+      if (awaitingInput) {
+        return await this.pauseForClarification(tool, input, output, executionId, startedAt, awaitingInput, opts);
+      }
       const executionFailed = Boolean(output && output.error !== undefined);
       // A write the run itself recorded as failed (ok === false, OD-25 D4)
       // degrades the run: the change it was for did not land, so the run
@@ -1651,12 +1827,16 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
   }
 
   private readonly stateTransitions: Record<WorkflowState, WorkflowState[]> = {
-    analysis: ['recommendation', 'rejected'],
-    recommendation: ['draft', 'rejected'],
-    draft: ['approved', 'rejected'],
-    approved: ['executed', 'rejected'],
+    analysis: ['recommendation', 'rejected', 'waiting-on-user'],
+    recommendation: ['draft', 'rejected', 'waiting-on-user'],
+    draft: ['approved', 'rejected', 'waiting-on-user'],
+    approved: ['executed', 'rejected', 'waiting-on-user'],
     executed: [],
     rejected: ['draft'],
+    // A run paused on a clarification checkpoint (OD-35 D6). It is a resting
+    // state: the answer resumes work as a fresh execution, and this one's
+    // record keeps the question as its audit trail.
+    'waiting-on-user': [],
   };
 
   private setWorkflowState(executionId: string, state: WorkflowState): void {
