@@ -1936,3 +1936,45 @@ a:hover {
   margin-left: 8px;
   vertical-align: middle;
 }
+
+/* Assistant configuration page: long-text payloads own the full width, and
+   metadata value inputs take whatever space their label leaves behind
+   instead of the browser-default ~20-character box. */
+.config-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.config-textarea {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  margin-bottom: 10px;
+}
+
+.config-metadata-list {
+  display: grid;
+  gap: 8px;
+}
+
+.config-metadata-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.config-metadata-row .flex-grow {
+  min-width: 0;
+}
+
+.config-metadata-label {
+  flex: 0 0 140px;
+  min-width: 0;
+}
+
+.config-metadata-description {
+  flex-basis: 100%;
+  margin: 0;
+}
