@@ -5,6 +5,7 @@ import * as path from 'path';
 import { createDeclarativeCodeSkill, createCodeSkill, createSchemaRecord, SchemaProps } from '../src/data/skills/code-skill-factory';
 import { ToolExecutor } from '../src/services/ToolExecutor';
 import { TriggerExecutionEngine } from '../src/services/TriggerExecutionEngine';
+import { runTraceFor } from '../src/services/RunTrace';
 import { buildCatalog } from '../src/adk/bootstrap';
 import { allBlueprintSkills } from '../src/adk/types';
 import { RESUME_TEMPLATE_MANAGER, JOB_MARKET_POSITIONING_EVALUATOR, JOB_DISCOVERY_FIT_RANKING, CAREER_APPLY_EXECUTE, CAREER_PIPELINE_REPORT } from '../src/assistants/career';
@@ -571,4 +572,83 @@ describe('Fix D: real data-dependency edges reach their consumers', () => {
       fs.rmSync(tmpHome, { recursive: true, force: true });
     }
   }, 60000);
+});
+
+describe('OD-35 D8: executionId-correlated run tracing', () => {
+  // executionId doubles as the idempotency key: a rerun with a used id returns
+  // the stored record without executing, so every run in this block uses a
+  // fresh id and asserts on that run's own trace.
+  const fanoutRunId = () => `exec-trace-fanout-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+
+  it('records the run: started, skipped (no subscribers), completed — all keyed by executionId', async () => {
+    const registry = new Map<string, Tool>();
+    const executor = new ToolExecutor(registry);
+    const emitter = createDeclarativeCodeSkill({
+      id: 'trace-solo-skill',
+      name: 'Trace Solo Skill',
+      description: 'Emits an event nobody subscribes to',
+      emitEvent: 'trace-solo-event',
+      inputSchema: textSchema(),
+      outputSchema: successSchema(),
+      handler: async function handler() {
+        return { success: true };
+      },
+    });
+    registry.set(emitter.id, emitter);
+
+    const runId = fanoutRunId();
+    const exec = await executor.execute(emitter, { seed: 'x' }, { executionId: runId });
+    expect(exec.status).toBe('completed');
+
+    const trace = runTraceFor(runId);
+    const started = trace.find((entry) => entry.event === 'run.started');
+    expect(started).toBeDefined();
+    expect(started!.detail?.toolId).toBe('trace-solo-skill');
+    const skipped = trace.find((entry) => entry.event === 'event.skipped');
+    expect(skipped).toBeDefined();
+    expect(skipped!.reason).toBe('no-subscribers');
+    expect(skipped!.detail?.eventId).toBe('trace-solo-event');
+    const completed = trace.find((entry) => entry.event === 'run.completed');
+    expect(completed).toBeDefined();
+  });
+
+  it('joins a dispatch fan-out to the run that emitted the event, with the downstream outcome', async () => {
+    const registry = new Map<string, Tool>();
+    const executor = new ToolExecutor(registry);
+    const emitter = createDeclarativeCodeSkill({
+      id: 'trace-upstream-skill',
+      name: 'Trace Upstream Skill',
+      description: 'Emits the event a downstream skill subscribes to',
+      emitEvent: 'trace-upstream-event',
+      inputSchema: textSchema(),
+      outputSchema: successSchema(),
+      handler: async function handler() {
+        return { success: true };
+      },
+    });
+    const downstream = createDeclarativeCodeSkill({
+      id: 'trace-downstream-skill',
+      name: 'Trace Downstream Skill',
+      description: 'Runs on the upstream event',
+      inputSchema: textSchema(),
+      outputSchema: successSchema(),
+      triggers: [{ kind: 'event', eventId: 'trace-upstream-event' }],
+      handler: async function handler() {
+        return { success: true };
+      },
+    });
+    registry.set(emitter.id, emitter);
+    registry.set(downstream.id, downstream);
+
+    const runId = fanoutRunId();
+    const exec = await executor.execute(emitter, { seed: 'x' }, { executionId: runId });
+    expect(exec.status).toBe('completed');
+
+    const dispatched = await waitFor(() =>
+      runTraceFor(runId).find((entry) => entry.event === 'event.dispatched'),
+    );
+    expect(dispatched!.detail?.toolId).toBe('trace-downstream-skill');
+    expect(dispatched!.detail?.eventId).toBe('trace-upstream-event');
+    expect(dispatched!.detail?.outcome).toBe('success');
+  }, 30000);
 });

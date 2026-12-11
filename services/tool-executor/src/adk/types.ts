@@ -133,6 +133,19 @@ export interface ExecutionContext {
     depth: number;
     maxDepth: number;
   };
+  /**
+   * Verified tenancy for this run (OD-35 D9): the tenant and user the executor
+   * threaded in from the authenticated request — gateway-stamped from the token,
+   * never from the wire. Tenancy is the ADK's job, not the Skill's; a Skill that
+   * needs to know who it is running for reads this instead of hardcoding an id
+   * or guessing from configuration.
+   */
+  tenant: {
+    /** The run's tenant id, or `null` when the host runs without tenancy (local dev). */
+    tenantId: string | null;
+    /** The run's user id, or `null` when the run has no user marker (a system run). */
+    userId: string | null;
+  };
   emit: {
     success(result: SkillExecutionResult): SkillExecutionResult;
     /** Prints the failure envelope; the optional result fills `data`/`present`. */

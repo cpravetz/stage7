@@ -20,6 +20,11 @@ export interface CreateCodeSkillOptions {
   configSchema?: SchemaRecord
   triggers?: SkillTrigger[]
   confirmBeforeSend?: boolean
+  /**
+   * Side-effect classification (OD-35 D7); defaults to `external-side-effect`
+   * when omitted.
+   */
+  sideEffectClass?: 'read' | 'idempotent-write' | 'external-side-effect'
   domainKnowledge?: string
   isSkill?: boolean
   timeoutMs?: number
@@ -65,6 +70,7 @@ export function createCodeSkill(options: CreateCodeSkillOptions): Tool {
     updatedAt: now,
     triggers: options.triggers,
     confirmBeforeSend: options.confirmBeforeSend,
+    sideEffectClass: options.sideEffectClass,
     domainKnowledge: options.domainKnowledge,
     isSkill: options.isSkill,
     schemaVersion: resolveSchemaVersion(options.schemaVersion),
@@ -138,6 +144,11 @@ export interface ExternalActionSkillOptions {
   timeoutMs?: number
   manifest?: Record<string, unknown>
   confirmBeforeSend?: boolean
+  /**
+   * Side-effect classification (OD-35 D7); defaults to `external-side-effect`
+   * when omitted.
+   */
+  sideEffectClass?: 'read' | 'idempotent-write' | 'external-side-effect'
   domainKnowledge?: string
   isSkill?: boolean
   emitEvent?: string | string[]
@@ -614,6 +625,11 @@ export interface DeclarativeSkillOptions {
   outputSchema: SchemaRecord
   triggers?: SkillTrigger[]
   confirmBeforeSend?: boolean
+  /**
+   * Side-effect classification (OD-35 D7); defaults to `external-side-effect`
+   * when omitted.
+   */
+  sideEffectClass?: 'read' | 'idempotent-write' | 'external-side-effect'
   domainKnowledge?: string
   isSkill?: boolean
   /**
@@ -1374,6 +1390,7 @@ export function createDeclarativeCodeSkill(options: DeclarativeSkillOptions): To
     // declaration itself, and `GET /triggers` reports it as an emitted event.
     triggers: options.triggers,
     confirmBeforeSend: options.confirmBeforeSend,
+    sideEffectClass: options.sideEffectClass,
     domainKnowledge: options.domainKnowledge,
     isSkill: options.isSkill,
     schemaVersion: options.schemaVersion,

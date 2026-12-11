@@ -884,6 +884,15 @@ function createRuntimeContext(opts) {
       ? __skill_credentials
       : {});
 
+  // Dry-run harness seam (OD-35 D3): in-process tests inject transports here
+  // instead of letting the ports call live services. Every entry is optional —
+  // an absent transport keeps that port's production HTTP behavior untouched,
+  // so the harness runs the same context() code the sandbox runs.
+  const transports =
+    options.transports && typeof options.transports === "object"
+      ? options.transports
+      : null;
+
   const schemaVersion =
     typeof options.schemaVersion === "number" && options.schemaVersion >= 1
       ? options.schemaVersion
@@ -1559,6 +1568,17 @@ function createRuntimeContext(opts) {
     },
   };
 
+  // Harness override (OD-35 D3): when the dry run supplies an in-memory store,
+  // its load/save stand in for the file mirror entirely — same call shapes, no
+  // I/O. Production runs never set transports.store, so the real implementation
+  // above stays the only one they see. Bound through arrows so the mock's own
+  // `this` (its record map) survives being called off the store object.
+  if (transports && transports.store) {
+    store.load = (key, defaultValue) => transports.store.load(key, defaultValue);
+    store.save = (key, value) => transports.store.save(key, value);
+  }
+
+
   const emit = {
     success(result) {
       const res = result || {};
@@ -1626,6 +1646,38 @@ function createRuntimeContext(opts) {
       console.log(JSON.stringify(output));
       return output;
     },
+    awaitInput(question, options) {
+      // Checkpointed clarification (OD-35 D6): the additive result kind. The run
+      // ends here — the executor persists a resumable checkpoint from this
+      // envelope and pauses — rather than the sandbox blocking mid-execution,
+      // which no one could answer. `inputField` names where the user's answer
+      // lands when the run resumes.
+      const opts = options || {};
+      const inputField =
+        typeof opts.inputField === "string" && opts.inputField.trim()
+          ? opts.inputField.trim()
+          : "userAnswer";
+      const output = {
+        success: false,
+        status: "awaiting-input",
+        data: null,
+        error: "Run paused: awaiting user input before it can continue.",
+        awaitingInput: {
+          question: String(question === undefined ? "" : question),
+          inputField,
+        },
+        present: [
+          {
+            id: "awaiting-input",
+            title: "Your input is needed",
+            kind: "text",
+            body: String(question === undefined ? "" : question),
+          },
+        ],
+      };
+      console.log(JSON.stringify(output));
+      return output;
+    },
   };
 
   /**
@@ -1636,6 +1688,11 @@ function createRuntimeContext(opts) {
    * `tools.call`, and having them behave differently would be the bug.
    */
   const delegate = async (toolId, toolInput) => {
+    // Harness transport first (OD-35 D3): the recording delegate stands in for
+    // the executor bridge, so dry runs capture who was called with what.
+    if (transports && typeof transports.delegate === "function") {
+      return await transports.delegate(toolId, toolInput);
+    }
     if (typeof __execute_tool === "function") {
       return await __execute_tool(toolId, toolInput);
     }
@@ -1746,6 +1803,11 @@ function createRuntimeContext(opts) {
     async generateStructured(prompt, outputSchema) {
       if (typeof prompt !== "string" || !prompt.trim())
         throw new Error("ctx.llm.generateStructured requires a prompt");
+      // Harness transport first (OD-35 D3): the scripted reply stands in for
+      // the Brain call, same shape, same validation downstream.
+      if (transports && typeof transports.llm === "function") {
+        return await transports.llm(prompt, outputSchema);
+      }
       const payload = await postJson(
         `${brainUrl}/api/brain/complete`,
         {
@@ -1754,6 +1816,9 @@ function createRuntimeContext(opts) {
           options: { temperature: 0.2, outputFormat: "json" },
           assistantId: assistantId || undefined,
           tenantId: tenantId || undefined,
+          // Join the LLM call to the run it belongs to (OD-35 D8): one id
+          // across the executor, the dispatcher, and every ctx port.
+          executionId: options.executionId || undefined,
         },
         LLM_TIMEOUT_MS,
       );
@@ -1782,13 +1847,21 @@ function createRuntimeContext(opts) {
   const knowledge = {
     async query(text, queryOpts) {
       if (typeof text !== "string" || !text.trim()) return [];
+      // Harness transport first (OD-35 D3): scripted retrieval stands in for
+      // the worker call; the returned shape is the port's own.
+      if (transports && typeof transports.knowledge === "function") {
+        return await transports.knowledge(text, queryOpts || {});
+      }
       const topK =
         queryOpts && Number.isFinite(queryOpts.topK) && queryOpts.topK > 0
           ? Math.floor(queryOpts.topK)
           : 5;
       const url =
         `${workerUrl}/api/workers/knowledge/search?q=${encodeURIComponent(text)}&topK=${topK}` +
-        (assistantId ? `&assistantId=${encodeURIComponent(assistantId)}` : "");
+        (assistantId ? `&assistantId=${encodeURIComponent(assistantId)}` : "") +
+        // Correlated to the run (OD-35 D8) so a slow query is traceable to the
+        // Skill execution that issued it.
+        (options.executionId ? `&executionId=${encodeURIComponent(options.executionId)}` : "");
       try {
         const controller =
           typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -1840,6 +1913,11 @@ function createRuntimeContext(opts) {
     async notify(message) {
       const body = typeof message === "string" ? message.trim() : "";
       if (!body) return;
+      // Harness transport first (OD-35 D3): notifications are recorded, not sent.
+      if (transports && typeof transports.notify === "function") {
+        await transports.notify(message);
+        return;
+      }
       try {
         await postJson(
           `${toolExecutorUrl}/api/tool-executor/chat/notifications`,
@@ -1866,6 +1944,12 @@ function createRuntimeContext(opts) {
     getCredential,
     assistantId,
     executionId: options.executionId,
+    // Verified tenancy (OD-35 D9): the identity the executor threaded in, never
+    // a wire value. Skills read this instead of hardcoding a tenant.
+    tenant: {
+      tenantId: tenantId || null,
+      userId: currentRunUserId || null,
+    },
     store,
     emit,
     delegate,

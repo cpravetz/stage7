@@ -170,12 +170,20 @@ export interface Tool {
    * (ADK_DEVELOPER_GUIDE.md §2.2).
    */
   confirmBeforeSend?: boolean;
+  /**
+   * What running this Skill does to the world outside its own sandbox (OD-35 D7).
+   * `read` and `idempotent-write` runs may be re-attempted after a lost response;
+   * `external-side-effect` runs may not — the executor consults the execution
+   * receipt before any re-attempt and refuses one whose handler may already have
+   * taken effect. Defaults to `external-side-effect`.
+   */
+  sideEffectClass?: 'read' | 'idempotent-write' | 'external-side-effect';
   domainKnowledge?: string;
   knowledgeIds?: string[];
   actionLabel?: string;
 }
 
-export type WorkflowState = 'analysis' | 'recommendation' | 'draft' | 'approved' | 'executed' | 'rejected';
+export type WorkflowState = 'analysis' | 'recommendation' | 'draft' | 'approved' | 'executed' | 'rejected' | /** A run paused on a clarification checkpoint (OD-35 D6). */ 'waiting-on-user';
 
 export interface StateTransitionEvent {
   from: WorkflowState;
@@ -195,7 +203,9 @@ export type ExecutionLifecycleState =
   | 'in_progress'
   | 'completed'
   | 'failed'
-  | 'pending_credentials';
+  | 'pending_credentials'
+  /** The run ended with an awaitInput result and a resumable checkpoint (OD-35 D6). */
+  | 'awaiting_input';
 
 export interface ExecutionReconciliation {
   idempotencyKey?: string;
@@ -517,14 +527,16 @@ export interface WorkspaceRevision {
 }
 
 export const WORKFLOW_STATE_MACHINE: WorkflowStateContract = {
-  states: ['analysis', 'recommendation', 'draft', 'approved', 'executed', 'rejected'],
+  states: ['analysis', 'recommendation', 'draft', 'approved', 'executed', 'rejected', 'waiting-on-user'],
   transitions: {
-    analysis: ['recommendation', 'rejected'],
-    recommendation: ['draft', 'rejected'],
-    draft: ['approved', 'rejected'],
-    approved: ['executed', 'rejected'],
+    analysis: ['recommendation', 'rejected', 'waiting-on-user'],
+    recommendation: ['draft', 'rejected', 'waiting-on-user'],
+    draft: ['approved', 'rejected', 'waiting-on-user'],
+    approved: ['executed', 'rejected', 'waiting-on-user'],
     executed: [],
     rejected: ['draft'],
+    // A run paused on a clarification checkpoint (OD-35 D6) rests here.
+    'waiting-on-user': [],
   },
   initial: 'analysis',
 };

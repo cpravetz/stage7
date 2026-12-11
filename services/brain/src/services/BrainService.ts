@@ -32,6 +32,8 @@ export interface CompletionOptions {
   tenantId?: string;
   /** Attribution for per-user spend limits; unresolved callers fall to the system bucket. */
   userId?: string;
+  /** The tool-executor run this completion belongs to (OD-35 D8 trace correlation). */
+  executionId?: string;
   inputFormat?: string;
   outputFormat?: string;
 }

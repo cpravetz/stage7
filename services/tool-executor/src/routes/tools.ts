@@ -818,4 +818,27 @@ router.get(
   })
 )
 
+// Clarification checkpoints (OD-35 D6): the workspace queue of runs paused on
+// a question, and the answer endpoint that resolves one and resumes the work.
+router.get(
+  '/checkpoints',
+  asyncHandler(async (_req: Request, res: Response) => {
+    res.json({ checkpoints: await executor.listClarificationCheckpoints() });
+  })
+)
+
+const checkpointAnswerSchema = z.object({
+  answer: z.unknown(),
+  answeredBy: z.string().min(1).max(200).optional(),
+})
+
+router.post(
+  '/checkpoints/:executionId/answer',
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = checkpointAnswerSchema.parse(req.body);
+    const execution = await executor.resumeClarification(req.params.executionId, body.answer, body.answeredBy);
+    res.json({ execution });
+  })
+)
+
 export default router

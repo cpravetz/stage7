@@ -27,8 +27,73 @@ import { ToolConfigResolver, redactSecrets } from './ToolConfig';
 import { ToolDispatcher } from './ToolDispatcher';
 import { reconciliationProvider, type ReconciliationProvider } from './ExecutorBindings';
 import { ToolEventDispatcher } from './ToolEventDispatcher';
+import { recordRunTrace } from './RunTrace';
+import { projectHandoff } from '../adk/handoffs';
+import { sideEffectClassOf } from '../adk/contracts';
+import {
+  budgetRefusalReason,
+  isRuntimeCompiledSkill,
+  resolveEndpointHost,
+  createCapabilityBudgetStore,
+  type CapabilityBudgetStore,
+} from './CapabilityBudgetStore';
+import {
+  clarificationCheckpointStore,
+  DEFAULT_CHECKPOINT_TTL_MS,
+  type ClarificationCheckpoint,
+  type ClarificationCheckpointStore,
+} from './ClarificationCheckpointStore';
 
 const MAX_NESTING_DEPTH = 4;
+
+/**
+ * The `awaiting-input` result kind a run emits when it needs a human answer
+ * (OD-35 D6). Anything else — including a failed run — is not a checkpoint.
+ *
+ * A code tool's envelope reaches the executor as the sandbox's raw stdout
+ * string under `output`, and the factory wrapper re-emits a handler's returned
+ * envelope, so stdout can hold more than one JSON line: scan from the end and
+ * take the last line that is an awaiting-input envelope.
+ */
+function extractAwaitingInput(output: unknown): { question: string; inputField: string } | undefined {
+  if (output === null || output === undefined) return undefined;
+
+  // The sandbox result wraps stdout as a string under `output`.
+  if (typeof output === 'object' && !Array.isArray(output)) {
+    const record = output as Record<string, unknown>;
+    if (typeof record.output === 'string') {
+      return extractAwaitingInput(record.output);
+    }
+    return awaitingInputFromEnvelope(record);
+  }
+
+  if (typeof output !== 'string') return undefined;
+  const lines = output.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim();
+    if (!line.startsWith('{')) continue;
+    try {
+      const found = awaitingInputFromEnvelope(JSON.parse(line));
+      if (found) return found;
+    } catch {
+      // Not JSON — keep scanning backwards.
+    }
+  }
+  return undefined;
+}
+
+function awaitingInputFromEnvelope(value: unknown): { question: string; inputField: string } | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const record = value as { status?: unknown; awaitingInput?: unknown };
+  if (record.status !== 'awaiting-input' || typeof record.awaitingInput !== 'object' || record.awaitingInput === null) {
+    return undefined;
+  }
+  const detail = record.awaitingInput as { question?: unknown; inputField?: unknown };
+  return {
+    question: typeof detail.question === 'string' ? detail.question : '',
+    inputField: typeof detail.inputField === 'string' && detail.inputField.trim() ? detail.inputField.trim() : 'userAnswer',
+  };
+}
 
 /**
  * Object-continuity keys, expressed as an ADK context policy so the guard and
@@ -123,6 +188,18 @@ export class ToolExecutor {
   private pendingCredentialOverrides = new Map<string, Record<string, string>>();
   private nestedExecutionDepth = 0;
   private currentExecutionApproved = false;
+  /** The assistant the top-level run belongs to; the `from` side of a delegation contract (OD-35 D5). */
+  private currentExecutionAssistantId: string | undefined;
+  /**
+   * Executions whose handler has been reached (OD-35 D7). Terminal saves spread
+   * the ToolExecution result over the record, which would otherwise drop the
+   * handlerReached marker; this set lets saveExecutionRecord re-stamp it.
+   */
+  private handlerReachedExecutions = new Set<string>();
+  /** Runtime-compiled skills dispatch only under an active capability budget (OD-35 D4). */
+  private readonly capabilityBudgets: CapabilityBudgetStore = createCapabilityBudgetStore();
+  /** Awaiting-input runs pause as resumable checkpoints here (OD-35 D6). */
+  private readonly clarificationCheckpoints: ClarificationCheckpointStore = clarificationCheckpointStore;
   private activeContextObject: string | null = null;
   private executionStates: Map<string, WorkflowState> = new Map();
   private toolRegistry: Map<string, Tool> | null = null;
@@ -253,6 +330,12 @@ export class ToolExecutor {
         { executionId, toolId: tool.id, triggerKind, expiresAt: approval.expiresAt },
         'Gated run queued for approval',
       );
+      recordRunTrace({
+        executionId,
+        phase: 'approval',
+        event: 'approval.pending',
+        detail: { toolId: tool.id, triggerKind, expiresAt: approval.expiresAt },
+      });
     } catch (error) {
       logger.warn(
         { executionId, toolId: tool.id, err: error instanceof Error ? error.message : String(error) },
@@ -315,6 +398,20 @@ export class ToolExecutor {
       this.normalizeAssistantId(workflow.assistant) === normalized ||
       workflow.assistant.toLowerCase() === assistantId.toLowerCase()
     ));
+  }
+
+  /**
+   * The assistant a Tool belongs to, by workflow ownership — the same resolution
+   * ToolEventDispatcher uses, so a handoff contract names the same assistants on
+   * both wiring sites (OD-35 D5).
+   */
+  private assistantOwnerOf(tool: Tool): string {
+    for (const workflow of allWorkflows) {
+      if ((workflow.skills ?? []).some((skill) => skill.id === tool.id)) {
+        return workflow.assistant.trim().toLowerCase();
+      }
+    }
+    return this.normalizeAssistantId(tool.id);
   }
 
 
@@ -454,6 +551,157 @@ export class ToolExecutor {
     return { kind: 'fresh', prior: existing };
   }
 
+  /**
+   * Receipt gate for re-attempts (OD-35 D7): a receipt recording that the
+   * handler was reached means the side effect may already have happened, so an
+   * `external-side-effect` Skill is never re-attempted on that execution id —
+   * the caller gets the stored record back, stamped as receipt-blocked. `read`
+   * and `idempotent-write` Skills may be re-attempted freely.
+   */
+  private receiptBlocksReattempt(tool: Tool, executionId: string, prior: ExecutionRecord | null): ExecutionRecord | null {
+    if (!prior || prior.metadata?.handlerReached !== true) return null;
+    if (sideEffectClassOf(tool) !== 'external-side-effect') return null;
+    logger.warn(
+      { executionId, toolId: tool.id, priorStatus: prior.status },
+      'Execution receipt shows the handler was reached; external-side-effect Skill will not be re-executed',
+    );
+    recordRunTrace({
+      executionId,
+      phase: 'execute',
+      event: 'run.skipped',
+      reason: 'side-effect-receipt',
+      detail: { toolId: tool.id, priorStatus: prior.status },
+    });
+    const stamped: ExecutionRecord = {
+      ...prior,
+      metadata: { ...prior.metadata, receiptBlocked: true },
+      reconciliation: {
+        ...(prior.reconciliation || {}),
+        idempotencyKey: executionId,
+        duplicatePrevented: true,
+        outcomeKnown: prior.reconciliation?.outcomeKnown ?? false,
+        note: 'External-side-effect receipt: a prior attempt reached the handler and may have taken effect; not re-executed.',
+      },
+    };
+    return stamped;
+  }
+
+  /**
+   * Why this run must not dispatch, or null when it may (OD-35 D4). Only
+   * runtime-compiled skills are budgeted: the compiler stamps its manifest, and
+   * a budget nobody reviewed — or one past its TTL — stops the run before the
+   * point of no return. Host allowlists bind native/MCP endpoints only; the
+   * compiled code sandbox has no network to allow.
+   */
+  private capabilityBudgetRefusal(tool: Tool): string | null {
+    if (!isRuntimeCompiledSkill(tool)) return null;
+    const budget = this.capabilityBudgets.latestForTool(tool.id);
+    const refusal = budgetRefusalReason(budget, new Date(), resolveEndpointHost(tool));
+    if (refusal) logger.warn({ toolId: tool.id, budgetId: budget?.id }, `Capability budget refused dispatch: ${refusal}`);
+    return refusal;
+  }
+
+  /**
+   * End the run as a resumable clarification checkpoint (OD-35 D6). The run does
+   * not block — nothing in a sandboxed execution can wait on a human — so this
+   * persists the question beside the approval store, flips the workflow state to
+   * waiting-on-user, and answers with an `awaiting_input` execution.
+   */
+  private async pauseForClarification(
+    tool: Tool,
+    input: Record<string, unknown>,
+    output: Record<string, unknown>,
+    executionId: string,
+    startedAt: Date,
+    awaitingInput: { question: string; inputField: string },
+    opts?: { workspaceId?: string; assistantId?: string; context?: Record<string, unknown> },
+  ): Promise<ToolExecution> {
+    const triggerContext = (opts?.context || {}) as Record<string, unknown>;
+    const checkpoint: ClarificationCheckpoint = {
+      executionId,
+      toolId: tool.id,
+      toolName: tool.name,
+      status: 'waiting',
+      question: awaitingInput.question,
+      inputField: awaitingInput.inputField,
+      input,
+      ...(opts?.workspaceId ? { workspaceId: opts.workspaceId } : {}),
+      ...(opts?.assistantId ? { assistantId: opts.assistantId } : {}),
+      ...(typeof triggerContext.triggerKey === 'string' ? { triggerKey: triggerContext.triggerKey } : {}),
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + DEFAULT_CHECKPOINT_TTL_MS).toISOString(),
+    };
+    await this.clarificationCheckpoints.save(checkpoint);
+    this.transitionTo(executionId, 'waiting-on-user');
+    this.events.dispatchOutcomeEvent(
+      tool, 'aborted', 'awaiting user input', opts?.workspaceId, opts?.assistantId, executionId,
+      this.loopOf({ ...opts, executionId }),
+    );
+    recordRunTrace({
+      executionId,
+      phase: 'execute',
+      event: 'run.paused',
+      reason: 'awaiting-input',
+      detail: { toolId: tool.id, question: awaitingInput.question },
+    });
+    logger.info({ executionId, toolId: tool.id }, 'Run paused on a clarification checkpoint');
+    const result: ToolExecution = {
+      executionId,
+      idempotencyKey: executionId,
+      toolId: tool.id,
+      toolName: tool.name,
+      input,
+      output: output as Record<string, unknown>,
+      status: 'awaiting_input',
+      workflowState: this.getWorkflowState(executionId),
+      startedAt,
+      completedAt: new Date(),
+      workspaceId: opts?.workspaceId,
+      assistantId: opts?.assistantId,
+      context: opts?.context,
+    };
+    await this.saveExecutionRecord({ ...(result as unknown as { version?: number }), version: 0 } as Parameters<typeof this.saveExecutionRecord>[0]);
+    return result;
+  }
+
+  /**
+   * Resume a paused clarification (OD-35 D6): mark the checkpoint answered and
+   * re-dispatch the tool with the answer merged under the checkpoint's input
+   * field, as a fresh execution with its own idempotency record.
+   */
+  async resumeClarification(checkpointExecutionId: string, answer: unknown, answeredBy?: string): Promise<ToolExecution> {
+    const checkpoint = await this.clarificationCheckpoints.get(checkpointExecutionId);
+    if (!checkpoint) {
+      throw new Error(`No clarification checkpoint found for execution ${checkpointExecutionId}.`);
+    }
+    if (checkpoint.status !== 'waiting') {
+      throw new Error(`Clarification checkpoint ${checkpointExecutionId} is ${checkpoint.status}, not waiting for an answer.`);
+    }
+    const resumedExecutionId = `exec_${randomUUID()}`;
+    await this.clarificationCheckpoints.resolve(checkpointExecutionId, 'answered', {
+      answer,
+      answeredBy,
+      answeredAt: new Date().toISOString(),
+      resumedExecutionId,
+    });
+    const tool = this.resolveNestedTool(checkpoint.toolId);
+    if (!tool) {
+      throw new Error(`Tool ${checkpoint.toolId} from checkpoint ${checkpointExecutionId} is no longer registered.`);
+    }
+    return this.execute(tool, { ...checkpoint.input, [checkpoint.inputField]: answer }, {
+      executionId: resumedExecutionId,
+      workspaceId: checkpoint.workspaceId,
+      assistantId: checkpoint.assistantId,
+      context: { ...(checkpoint.triggerKey ? { triggerKey: checkpoint.triggerKey } : {}) },
+    });
+  }
+
+  /** Open clarification checkpoints, newest first — the workspace queue (OD-35 D6). */
+  async listClarificationCheckpoints(): Promise<ClarificationCheckpoint[]> {
+    const waiting = await this.clarificationCheckpoints.list('waiting');
+    return waiting.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
   /** Stamp a terminal duplicate with the shared reconciliation marker. */
   private withDuplicateReconciliation(record: ExecutionRecord, executionId: string): ExecutionRecord {
     return {
@@ -476,8 +724,14 @@ export class ToolExecutor {
   }
 
   private async saveExecutionRecord(record: ExecutionRecord): Promise<void> {
+    // Once a handler has been reached, the marker must survive every later save
+    // of the same execution id (OD-35 D7): terminal saves spread the result
+    // object over the record, and that object carries no marker of its own.
+    const stamped = this.handlerReachedExecutions.has(record.executionId)
+      ? { ...record, metadata: { ...(record.metadata || {}), handlerReached: true } }
+      : record;
     try {
-      await this.executionRecordStore.save({ ...record, updatedAt: new Date(), version: (record.version || 0) + 1 });
+      await this.executionRecordStore.save({ ...stamped, updatedAt: new Date(), version: (record.version || 0) + 1 });
     } catch (err) {
       logger.warn({ executionId: record.executionId, err: err instanceof Error ? err.message : String(err) }, 'Execution record save failed');
     }
@@ -621,6 +875,9 @@ export class ToolExecutor {
   async execute(tool: Tool, input: Record<string, unknown>, opts?: { workspaceId?: string; assistantId?: string; context?: Record<string, unknown>; executionId?: string; idempotencyKey?: string; requestId?: string; [key: string]: unknown }): Promise<ToolExecution> {
     const requestedId = this.requestedExecutionId(input, opts);
     const executionId = requestedId || `exec_${randomUUID()}`;
+    // A top-level run carries its assistant for the nested delegation path:
+    // the `from` side of a handoff contract is the caller's assistant (OD-35 D5).
+    if (this.nestedExecutionDepth === 0) this.currentExecutionAssistantId = opts?.assistantId;
     const startedAt = new Date();
 
     if (requestedId) {
@@ -634,6 +891,8 @@ export class ToolExecutor {
       }
       const reconciliation = await this.reconcileExternalExecution(tool, input, executionId, resolution.prior);
       opts = { ...(opts || {}), __reconciliation: reconciliation };
+      const receiptBlock = this.receiptBlocksReattempt(tool, executionId, resolution.prior);
+      if (receiptBlock) return this.executionFromRecord(receiptBlock);
     }
 
     await this.saveExecutionRecord({
@@ -665,6 +924,12 @@ export class ToolExecutor {
     input = this.stripLoopMarker(input);
 
     logger.info({ executionId, idempotencyKey: executionId, toolId: tool.id, toolName: tool.name, toolType: tool.type, workspaceId: opts?.workspaceId, assistantId: opts?.assistantId }, 'Tool execution started');
+    recordRunTrace({
+      executionId,
+      phase: 'execute',
+      event: 'run.started',
+      detail: { toolId: tool.id, toolType: tool.type, workspaceId: opts?.workspaceId },
+    });
 
     const secretValues: string[] = [];
     try {
@@ -677,12 +942,47 @@ export class ToolExecutor {
         );
         return configResult;
       }
+      // Runtime-compiled skills dispatch only under an active capability
+      // budget (OD-35 D4); the refusal fires before the point of no return so
+      // an unreviewed or expired budget yields a failed run, never a run.
+      const budgetRefusal = this.capabilityBudgetRefusal(tool);
+      if (budgetRefusal) {
+        throw new Error(`Capability budget refused dispatch of ${tool.id}: ${budgetRefusal}`);
+      }
       const { resolved, sources } = await this.config.resolveCredentials(tool, input, executionId);
       const hydratedInput = await this.config.hydrateSecretInputs(tool, { ...input, executionId, idempotencyKey: executionId }, secretValues);
+      // Point of no return (OD-35 D7): from here the handler may take external
+      // effect, so the receipt records that the handler was reached — any later
+      // re-attempt consults this before running the handler again.
+      await this.saveExecutionRecord({
+        executionId,
+        idempotencyKey: executionId,
+        toolId: tool.id,
+        toolName: tool.name,
+        input,
+        status: 'in_progress',
+        startedAt,
+        workspaceId: opts?.workspaceId,
+        assistantId: opts?.assistantId,
+        context: opts?.context,
+        reconciliation: (opts as any)?.__reconciliation,
+        metadata: { handlerReached: true },
+        version: 0,
+      });
+      this.handlerReachedExecutions.add(executionId);
       const rawOutput = await this.dispatcher.dispatch(tool, hydratedInput, { resolved, sources }, this.runtimeFor(tool, executionId, opts));
       const storedOutput = await this.config.storeSecretOutputs(tool, rawOutput, opts?.context?.tenantId, secretValues);
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
       this.pendingCredentialOverrides.delete(tool.id);
+      // An `awaiting-input` result ends the run as a resumable checkpoint
+      // (OD-35 D6): the executor persists the question, flips the workflow state
+      // to waiting-on-user, and an answer resumes the work later. The
+      // synchronous ctx.chat.ask refusal is untouched — this is the run-level
+      // alternative that lets a run stop instead of blocking.
+      const awaitingInput = extractAwaitingInput(output);
+      if (awaitingInput) {
+        return await this.pauseForClarification(tool, input, output, executionId, startedAt, awaitingInput, opts);
+      }
       const executionFailed = Boolean(output && output.error !== undefined);
       // A write the run itself recorded as failed (ok === false, OD-25 D4)
       // degrades the run: the change it was for did not land, so the run
@@ -776,6 +1076,13 @@ export class ToolExecutor {
       };
       this.recordWorkspaceExecution(result, tool, opts, workflow);
       await this.saveExecutionRecord({ ...(result as any), version: 0, pendingCredentialRequest: undefined });
+      recordRunTrace({
+        executionId,
+        phase: 'execute',
+        event: result.status === 'completed' ? 'run.completed' : 'run.failed',
+        ...(failureText !== undefined ? { reason: failureText } : {}),
+        detail: { toolId: tool.id, degraded },
+      });
       return result;
       } catch (error) {
         if (error instanceof ConfirmationRequiredError) {
@@ -856,6 +1163,8 @@ export class ToolExecutor {
       }
       const reconciliation = await this.reconcileExternalExecution(tool, input, executionId, resolution.prior);
       (opts as any) = { ...(opts || {}), __reconciliation: reconciliation };
+      const receiptBlock = this.receiptBlocksReattempt(tool, executionId, resolution.prior);
+      if (receiptBlock) return this.executionFromRecord(receiptBlock);
     }
 
     await this.saveExecutionRecord({
@@ -903,12 +1212,47 @@ export class ToolExecutor {
         );
         return configResult;
       }
+      // Runtime-compiled skills dispatch only under an active capability
+      // budget (OD-35 D4); the refusal fires before the point of no return so
+      // an unreviewed or expired budget yields a failed run, never a run.
+      const budgetRefusal = this.capabilityBudgetRefusal(tool);
+      if (budgetRefusal) {
+        throw new Error(`Capability budget refused dispatch of ${tool.id}: ${budgetRefusal}`);
+      }
       const { resolved, sources } = await this.config.resolveCredentials(tool, input, executionId);
       const hydratedInput = await this.config.hydrateSecretInputs(tool, { ...input, executionId, idempotencyKey: executionId }, secretValues);
+      // Point of no return (OD-35 D7): from here the handler may take external
+      // effect, so the receipt records that the handler was reached — any later
+      // re-attempt consults this before running the handler again.
+      await this.saveExecutionRecord({
+        executionId,
+        idempotencyKey: executionId,
+        toolId: tool.id,
+        toolName: tool.name,
+        input,
+        status: 'in_progress',
+        startedAt,
+        workspaceId: opts?.workspaceId,
+        assistantId: opts?.assistantId,
+        context: opts?.context,
+        reconciliation: (opts as any)?.__reconciliation,
+        metadata: { handlerReached: true },
+        version: 0,
+      });
+      this.handlerReachedExecutions.add(executionId);
       const rawOutput = await this.dispatcher.dispatch(tool, hydratedInput, { resolved, sources }, this.runtimeFor(tool, executionId, opts));
       const storedOutput = await this.config.storeSecretOutputs(tool, rawOutput, opts?.context?.tenantId, secretValues);
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
       this.pendingCredentialOverrides.delete(tool.id);
+      // An `awaiting-input` result ends the run as a resumable checkpoint
+      // (OD-35 D6): the executor persists the question, flips the workflow state
+      // to waiting-on-user, and an answer resumes the work later. The
+      // synchronous ctx.chat.ask refusal is untouched — this is the run-level
+      // alternative that lets a run stop instead of blocking.
+      const awaitingInput = extractAwaitingInput(output);
+      if (awaitingInput) {
+        return await this.pauseForClarification(tool, input, output, executionId, startedAt, awaitingInput, opts);
+      }
       const executionFailed = Boolean(output && output.error !== undefined);
       // A write the run itself recorded as failed (ok === false, OD-25 D4)
       // degrades the run: the change it was for did not land, so the run
@@ -1288,10 +1632,14 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
   }
   if (!pending) throw new Error(`No pending execution to retry for ${key}`);
   this.pendingCredentialRequests.delete(key);
+  // A retry re-saves the receipt as in_progress; it must carry the prior
+  // metadata through, or the handlerReached marker (OD-35 D7) would be lost
+  // and a retried external-side-effect Skill would re-execute its side effect.
+  const priorReceipt = await this.loadExecutionRecord(key);
   await this.saveExecutionRecord({
     executionId: key, idempotencyKey: key, toolId: pending.toolId, toolName: pending.toolName, input: pending.input,
     status: 'in_progress', startedAt: new Date(), workspaceId: pending.opts?.workspaceId, assistantId: pending.opts?.assistantId,
-    context: pending.opts?.context, version: 0,
+    context: pending.opts?.context, metadata: priorReceipt?.metadata, version: 0,
   });
   return this.executeOrRequestCredentials(pending.tool, pending.input, undefined, { ...(pending.opts || {}), executionId: key, idempotencyKey: key, resumePending: true });
 }
@@ -1479,12 +1827,16 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
   }
 
   private readonly stateTransitions: Record<WorkflowState, WorkflowState[]> = {
-    analysis: ['recommendation', 'rejected'],
-    recommendation: ['draft', 'rejected'],
-    draft: ['approved', 'rejected'],
-    approved: ['executed', 'rejected'],
+    analysis: ['recommendation', 'rejected', 'waiting-on-user'],
+    recommendation: ['draft', 'rejected', 'waiting-on-user'],
+    draft: ['approved', 'rejected', 'waiting-on-user'],
+    approved: ['executed', 'rejected', 'waiting-on-user'],
     executed: [],
     rejected: ['draft'],
+    // A run paused on a clarification checkpoint (OD-35 D6). It is a resting
+    // state: the answer resumes work as a fresh execution, and this one's
+    // record keeps the question as its audit trail.
+    'waiting-on-user': [],
   };
 
   private setWorkflowState(executionId: string, state: WorkflowState): void {
@@ -1547,9 +1899,24 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
         ? { ...input, confirmation: true }
         : input;
 
+      // A declared handoff contract projects what the caller passes across the
+      // assistant boundary (OD-35 D5): keys the contract does not list stay on
+      // the caller's side. The executor's control keys (`dryRun`,
+      // `confirmation`) are not the caller's payload to promise, so they are
+      // re-attached after projection — a contract may not silently strip the
+      // gate decision the caller already cleared. No contract crosses whole.
+      const calleeOwner = this.assistantOwnerOf(callee);
+      const handoff = projectHandoff(this.currentExecutionAssistantId ?? calleeOwner, calleeOwner, calleeInput);
+      const projectedInput = (handoff.payload !== null && typeof handoff.payload === 'object' && !Array.isArray(handoff.payload)
+        ? handoff.payload
+        : calleeInput) as Record<string, unknown>;
+      const finalCalleeInput = handoff.projected
+        ? { ...projectedInput, ...(calleeInput.dryRun !== undefined ? { dryRun: calleeInput.dryRun } : {}), ...(calleeInput.confirmation !== undefined ? { confirmation: calleeInput.confirmation } : {}) }
+        : calleeInput;
+
       // An event-fired run inherits the upstream user (OD-25 D1); a plain
       // delegation from a running Skill already runs in that Skill's context.
-      const { input: calleeStrippedInput, userId } = this.liftUserMarker(calleeInput);
+      const { input: calleeStrippedInput, userId } = this.liftUserMarker(finalCalleeInput);
 
       this.nestedExecutionDepth++;
       try {

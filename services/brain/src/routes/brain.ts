@@ -87,7 +87,7 @@ router.post('/complete', asyncHandler(async (req: any, res: any) => {
   const brain = await getBrain();
   const requestId = `brain_${randomUUID()}`;
   const startedAt = Date.now();
-  const { prompt, options, systemPrompt, maxTokens, budget, temperature, missionId, routingSessionId, entityId, assistantId, tenantId, userId, inputFormat, outputFormat } = req.body as {
+  const { prompt, options, systemPrompt, maxTokens, budget, temperature, missionId, routingSessionId, entityId, assistantId, tenantId, userId, executionId, inputFormat, outputFormat } = req.body as {
     prompt: string;
     options?: CompletionOptions;
     systemPrompt?: string;
@@ -100,13 +100,14 @@ router.post('/complete', asyncHandler(async (req: any, res: any) => {
     assistantId?: string;
     tenantId?: string;
     userId?: string;
+    executionId?: string;
     inputFormat?: string;
     outputFormat?: string;
   };
   if (!prompt) {
     throw Stage7Error.badRequest('Missing prompt');
   }
-  logger.info({ requestId, promptLength: prompt.length }, 'Brain completion request started');
+  logger.info({ requestId, promptLength: prompt.length, executionId }, 'Brain completion request started');
   const mergedOptions: CompletionOptions = {
     schema: options?.schema,
     systemPrompt: systemPrompt ?? options?.systemPrompt,
@@ -120,6 +121,7 @@ router.post('/complete', asyncHandler(async (req: any, res: any) => {
     assistantId: assistantId ?? options?.assistantId,
     tenantId: tenantId ?? options?.tenantId,
     userId: userId ?? options?.userId,
+    executionId: executionId ?? options?.executionId,
     inputFormat: inputFormat ?? options?.inputFormat,
     outputFormat: outputFormat ?? options?.outputFormat,
   };

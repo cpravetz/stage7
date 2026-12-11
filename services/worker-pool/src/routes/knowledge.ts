@@ -41,6 +41,12 @@ router.get(
       typeof req.query.assistantId === "string" && req.query.assistantId.trim()
         ? req.query.assistantId.trim()
         : undefined;
+    // The tool-executor run that issued this query (OD-35 D8); logged, never
+    // scoped on — retrieval stays tenant-scoped, the id only joins traces.
+    const executionId =
+      typeof req.query.executionId === "string" && req.query.executionId.trim()
+        ? req.query.executionId.trim()
+        : undefined;
 
     const requested = Number.parseInt(String(req.query.topK ?? ""), 10);
     const topK =
@@ -67,7 +73,7 @@ router.get(
       // not fail the Skill. Report an empty result and leave the decision to the
       // handler, which sees `ctx.knowledge` resolve with nothing rather than throw.
       logger.warn(
-        { err: err instanceof Error ? err.message : String(err), assistantId },
+        { err: err instanceof Error ? err.message : String(err), assistantId, executionId },
         "Knowledge search unavailable; returning no results",
       );
       res.json({ results: [], degraded: true });

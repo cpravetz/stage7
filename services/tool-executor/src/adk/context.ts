@@ -69,6 +69,8 @@ export interface ExecutionContextPorts {
   hydration?: HydrationRegistry;
   /** The run's id, used to root the dispatch chain (§8.5). */
   executionId?: string;
+  /** Verified tenancy for the run (OD-35 D9); defaults to nulls in local dev. */
+  tenant?: { tenantId?: string | null; userId?: string | null };
 }
 
 function unavailable(capability: string): never {
@@ -224,6 +226,10 @@ export function createExecutionContext(input: any, ports: ExecutionContextPorts)
       origin: ports.executionId ?? '',
       depth: 0,
       maxDepth: 3,
+    },
+    tenant: {
+      tenantId: ports.tenant?.tenantId ?? null,
+      userId: ports.tenant?.userId ?? null,
     },
     emit: {
       success(result: SkillExecutionResult) {
