@@ -29,6 +29,7 @@ import { reconciliationProvider, type ReconciliationProvider } from './ExecutorB
 import { ToolEventDispatcher } from './ToolEventDispatcher';
 import { recordRunTrace } from './RunTrace';
 import { projectHandoff } from '../adk/handoffs';
+import { sideEffectClassOf } from '../adk/contracts';
 
 const MAX_NESTING_DEPTH = 4;
 
@@ -127,6 +128,12 @@ export class ToolExecutor {
   private currentExecutionApproved = false;
   /** The assistant the top-level run belongs to; the `from` side of a delegation contract (OD-35 D5). */
   private currentExecutionAssistantId: string | undefined;
+  /**
+   * Executions whose handler has been reached (OD-35 D7). Terminal saves spread
+   * the ToolExecution result over the record, which would otherwise drop the
+   * handlerReached marker; this set lets saveExecutionRecord re-stamp it.
+   */
+  private handlerReachedExecutions = new Set<string>();
   private activeContextObject: string | null = null;
   private executionStates: Map<string, WorkflowState> = new Map();
   private toolRegistry: Map<string, Tool> | null = null;
@@ -478,6 +485,41 @@ export class ToolExecutor {
     return { kind: 'fresh', prior: existing };
   }
 
+  /**
+   * Receipt gate for re-attempts (OD-35 D7): a receipt recording that the
+   * handler was reached means the side effect may already have happened, so an
+   * `external-side-effect` Skill is never re-attempted on that execution id —
+   * the caller gets the stored record back, stamped as receipt-blocked. `read`
+   * and `idempotent-write` Skills may be re-attempted freely.
+   */
+  private receiptBlocksReattempt(tool: Tool, executionId: string, prior: ExecutionRecord | null): ExecutionRecord | null {
+    if (!prior || prior.metadata?.handlerReached !== true) return null;
+    if (sideEffectClassOf(tool) !== 'external-side-effect') return null;
+    logger.warn(
+      { executionId, toolId: tool.id, priorStatus: prior.status },
+      'Execution receipt shows the handler was reached; external-side-effect Skill will not be re-executed',
+    );
+    recordRunTrace({
+      executionId,
+      phase: 'execute',
+      event: 'run.skipped',
+      reason: 'side-effect-receipt',
+      detail: { toolId: tool.id, priorStatus: prior.status },
+    });
+    const stamped: ExecutionRecord = {
+      ...prior,
+      metadata: { ...prior.metadata, receiptBlocked: true },
+      reconciliation: {
+        ...(prior.reconciliation || {}),
+        idempotencyKey: executionId,
+        duplicatePrevented: true,
+        outcomeKnown: prior.reconciliation?.outcomeKnown ?? false,
+        note: 'External-side-effect receipt: a prior attempt reached the handler and may have taken effect; not re-executed.',
+      },
+    };
+    return stamped;
+  }
+
   /** Stamp a terminal duplicate with the shared reconciliation marker. */
   private withDuplicateReconciliation(record: ExecutionRecord, executionId: string): ExecutionRecord {
     return {
@@ -500,8 +542,14 @@ export class ToolExecutor {
   }
 
   private async saveExecutionRecord(record: ExecutionRecord): Promise<void> {
+    // Once a handler has been reached, the marker must survive every later save
+    // of the same execution id (OD-35 D7): terminal saves spread the result
+    // object over the record, and that object carries no marker of its own.
+    const stamped = this.handlerReachedExecutions.has(record.executionId)
+      ? { ...record, metadata: { ...(record.metadata || {}), handlerReached: true } }
+      : record;
     try {
-      await this.executionRecordStore.save({ ...record, updatedAt: new Date(), version: (record.version || 0) + 1 });
+      await this.executionRecordStore.save({ ...stamped, updatedAt: new Date(), version: (record.version || 0) + 1 });
     } catch (err) {
       logger.warn({ executionId: record.executionId, err: err instanceof Error ? err.message : String(err) }, 'Execution record save failed');
     }
@@ -661,6 +709,8 @@ export class ToolExecutor {
       }
       const reconciliation = await this.reconcileExternalExecution(tool, input, executionId, resolution.prior);
       opts = { ...(opts || {}), __reconciliation: reconciliation };
+      const receiptBlock = this.receiptBlocksReattempt(tool, executionId, resolution.prior);
+      if (receiptBlock) return this.executionFromRecord(receiptBlock);
     }
 
     await this.saveExecutionRecord({
@@ -712,6 +762,25 @@ export class ToolExecutor {
       }
       const { resolved, sources } = await this.config.resolveCredentials(tool, input, executionId);
       const hydratedInput = await this.config.hydrateSecretInputs(tool, { ...input, executionId, idempotencyKey: executionId }, secretValues);
+      // Point of no return (OD-35 D7): from here the handler may take external
+      // effect, so the receipt records that the handler was reached — any later
+      // re-attempt consults this before running the handler again.
+      await this.saveExecutionRecord({
+        executionId,
+        idempotencyKey: executionId,
+        toolId: tool.id,
+        toolName: tool.name,
+        input,
+        status: 'in_progress',
+        startedAt,
+        workspaceId: opts?.workspaceId,
+        assistantId: opts?.assistantId,
+        context: opts?.context,
+        reconciliation: (opts as any)?.__reconciliation,
+        metadata: { handlerReached: true },
+        version: 0,
+      });
+      this.handlerReachedExecutions.add(executionId);
       const rawOutput = await this.dispatcher.dispatch(tool, hydratedInput, { resolved, sources }, this.runtimeFor(tool, executionId, opts));
       const storedOutput = await this.config.storeSecretOutputs(tool, rawOutput, opts?.context?.tenantId, secretValues);
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
@@ -896,6 +965,8 @@ export class ToolExecutor {
       }
       const reconciliation = await this.reconcileExternalExecution(tool, input, executionId, resolution.prior);
       (opts as any) = { ...(opts || {}), __reconciliation: reconciliation };
+      const receiptBlock = this.receiptBlocksReattempt(tool, executionId, resolution.prior);
+      if (receiptBlock) return this.executionFromRecord(receiptBlock);
     }
 
     await this.saveExecutionRecord({
@@ -945,6 +1016,25 @@ export class ToolExecutor {
       }
       const { resolved, sources } = await this.config.resolveCredentials(tool, input, executionId);
       const hydratedInput = await this.config.hydrateSecretInputs(tool, { ...input, executionId, idempotencyKey: executionId }, secretValues);
+      // Point of no return (OD-35 D7): from here the handler may take external
+      // effect, so the receipt records that the handler was reached — any later
+      // re-attempt consults this before running the handler again.
+      await this.saveExecutionRecord({
+        executionId,
+        idempotencyKey: executionId,
+        toolId: tool.id,
+        toolName: tool.name,
+        input,
+        status: 'in_progress',
+        startedAt,
+        workspaceId: opts?.workspaceId,
+        assistantId: opts?.assistantId,
+        context: opts?.context,
+        reconciliation: (opts as any)?.__reconciliation,
+        metadata: { handlerReached: true },
+        version: 0,
+      });
+      this.handlerReachedExecutions.add(executionId);
       const rawOutput = await this.dispatcher.dispatch(tool, hydratedInput, { resolved, sources }, this.runtimeFor(tool, executionId, opts));
       const storedOutput = await this.config.storeSecretOutputs(tool, rawOutput, opts?.context?.tenantId, secretValues);
       const output = redactSecrets(storedOutput, secretValues) as typeof rawOutput;
@@ -1328,10 +1418,14 @@ async retryExecution(executionId: string): Promise<ToolExecution | CredentialReq
   }
   if (!pending) throw new Error(`No pending execution to retry for ${key}`);
   this.pendingCredentialRequests.delete(key);
+  // A retry re-saves the receipt as in_progress; it must carry the prior
+  // metadata through, or the handlerReached marker (OD-35 D7) would be lost
+  // and a retried external-side-effect Skill would re-execute its side effect.
+  const priorReceipt = await this.loadExecutionRecord(key);
   await this.saveExecutionRecord({
     executionId: key, idempotencyKey: key, toolId: pending.toolId, toolName: pending.toolName, input: pending.input,
     status: 'in_progress', startedAt: new Date(), workspaceId: pending.opts?.workspaceId, assistantId: pending.opts?.assistantId,
-    context: pending.opts?.context, version: 0,
+    context: pending.opts?.context, metadata: priorReceipt?.metadata, version: 0,
   });
   return this.executeOrRequestCredentials(pending.tool, pending.input, undefined, { ...(pending.opts || {}), executionId: key, idempotencyKey: key, resumePending: true });
 }

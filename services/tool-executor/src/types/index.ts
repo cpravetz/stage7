@@ -170,6 +170,14 @@ export interface Tool {
    * (ADK_DEVELOPER_GUIDE.md §2.2).
    */
   confirmBeforeSend?: boolean;
+  /**
+   * What running this Skill does to the world outside its own sandbox (OD-35 D7).
+   * `read` and `idempotent-write` runs may be re-attempted after a lost response;
+   * `external-side-effect` runs may not — the executor consults the execution
+   * receipt before any re-attempt and refuses one whose handler may already have
+   * taken effect. Defaults to `external-side-effect`.
+   */
+  sideEffectClass?: 'read' | 'idempotent-write' | 'external-side-effect';
   domainKnowledge?: string;
   knowledgeIds?: string[];
   actionLabel?: string;

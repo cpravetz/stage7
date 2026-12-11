@@ -15,6 +15,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { Tool } from '../types';
 import { expectedSubfolder, inspectLayout } from './blueprint';
+import { TOOL_SIDE_EFFECT_CLASSES, type ToolSideEffectClass } from './contracts';
 import { validateNativeTriggers } from './triggers';
 import { parseCadence, parseCron } from './cron';
 import { altersData, completionEventId, declaredEventIds, emittedEventIds, hasDeclaredEvent, outcomeEventId } from './events';
@@ -41,7 +42,8 @@ export type RuleId =
   | 'invalid-cron-expression'
   | 'emit-event-declared'
   | 'unreferenced-lower-order-tool'
-  | 'assistant-list-drift';
+  | 'assistant-list-drift'
+  | 'invalid-side-effect-class';
 
 export interface ValidationFinding {
   rule: RuleId;
@@ -283,6 +285,19 @@ export function validateBlueprint(
         'error',
         sourceFile,
         'must declare an integer schemaVersion for its input, config and output schemas',
+      );
+    }
+
+    // A misspelled side-effect class must not silently fall back to the safe
+    // default: the author meant `read` and would get `external-side-effect`
+    // retry behavior instead. Absent is fine (default applies).
+    const declaredSideEffectClass = (skill as { sideEffectClass?: string }).sideEffectClass;
+    if (declaredSideEffectClass !== undefined && !TOOL_SIDE_EFFECT_CLASSES.includes(declaredSideEffectClass as ToolSideEffectClass)) {
+      add(
+        'invalid-side-effect-class',
+        'error',
+        sourceFile,
+        `declares sideEffectClass '${declaredSideEffectClass}'; expected one of ${TOOL_SIDE_EFFECT_CLASSES.join(', ')}`,
       );
     }
 

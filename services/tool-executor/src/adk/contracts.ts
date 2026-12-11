@@ -5,6 +5,26 @@ export type AssistantConfigurationValues = Record<string, unknown>;
 export type AssistantTool = Tool;
 export type MaybePromise<T> = T | Promise<T>;
 
+/**
+ * Side-effect classification (OD-35 D7): what a run does outside its own
+ * sandbox. Unlisted runs are treated as `external-side-effect` — the safe
+ * default — so a Skill the author never classified is never re-attempted.
+ */
+export type ToolSideEffectClass = 'read' | 'idempotent-write' | 'external-side-effect';
+
+export const TOOL_SIDE_EFFECT_CLASSES: readonly ToolSideEffectClass[] = [
+  'read',
+  'idempotent-write',
+  'external-side-effect',
+];
+
+export const DEFAULT_TOOL_SIDE_EFFECT_CLASS: ToolSideEffectClass = 'external-side-effect';
+
+/** The effective side-effect class of a Tool: the declared one, or the safe default. */
+export function sideEffectClassOf(tool: Pick<Tool, 'sideEffectClass'>): ToolSideEffectClass {
+  return tool.sideEffectClass ?? DEFAULT_TOOL_SIDE_EFFECT_CLASS;
+}
+
 export interface AssistantIdentity {
   id: string;
   name: string;
