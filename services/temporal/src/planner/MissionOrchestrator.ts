@@ -2540,6 +2540,12 @@ agentRole: 'mission-executor',
       missionId: ctx.missionId,
       tenantId: ctx.tenantId || '',
       assistantId: ctx.assistantId || '',
+      // Owner attribution survives this full-replace write: artifacts stores
+      // scoped reads filter on it, and this write lands after the launch-time
+      // record that carried it.
+      ...(typeof ctx.metadata?.createdBy === 'string' && ctx.metadata.createdBy.trim()
+        ? { createdBy: ctx.metadata.createdBy.trim() }
+        : {}),
       status: 'awaiting_review',
       controlState: 'running',
       currentStep: 1,

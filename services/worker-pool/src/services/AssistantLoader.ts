@@ -1,4 +1,4 @@
-import { AssistantDefinition, AssistantRuntimeConfig } from '@stage7/shared';
+import { AssistantDefinition, AssistantRuntimeConfig, tenantVisible } from '@stage7/shared';
 import { ArtifactsService } from '@stage7/artifacts';
 import { logger } from '@stage7/shared';
 import { buildAssistantManifest, validateManifest } from '../data/assistantManifest';
@@ -175,18 +175,18 @@ export class AssistantLoader {
   /**
    * The assistant record, scoped to the caller (multi-tenancy + OD-25 D2).
    *
-   * A tenant-scoped caller sees only an assistant with that tenant; an owner
-   * (the verified user) sees only an assistant it created or one that no one
-   * owns (the seeded catalog). A request with neither is the unscoped service
-   * caller. Returns undefined for anything outside the scope, so routes can
-   * answer 404 rather than leaking existence.
+   * A tenant-scoped caller sees an assistant in its own tenant, plus the
+   * deployment-shared catalog (assistants with no tenant, or stamped with the
+   * shared SYSTEM_TENANT_ID — the seeded catalog, which f8c1331 stated
+   * "remains shared"). An owner (the verified user) sees only an assistant it
+   * created or one that no one owns. A request with neither tenant nor owner
+   * is the unscoped service caller. Returns undefined for anything outside the
+   * scope, so routes can answer 404 rather than leaking existence.
    */
   getScoped(assistantId: string, scope: AssistantScope): AssistantDefinition | undefined {
     const assistant = this.assistants.get(assistantId);
     if (!assistant) return undefined;
-    // A tenantless assistant (the seeded catalog) is shared: visible to every
-    // tenant. Only an assistant that declares a different tenant is hidden.
-    if (scope.tenantId && assistant.tenantId && assistant.tenantId !== scope.tenantId) return undefined;
+    if (!tenantVisible(assistant.tenantId, scope.tenantId)) return undefined;
     if (scope.owner && assistant.ownerId && assistant.ownerId !== scope.owner) return undefined;
     return assistant;
   }
@@ -195,13 +195,13 @@ export class AssistantLoader {
     return Array.from(this.assistants.values());
   }
 
-  /** Assistants visible to the caller: same tenant, and created by them or unowned. */
+  /** Assistants visible to the caller: shared catalog entries (no tenant, or the shared SYSTEM_TENANT_ID stamp) plus their own tenant's, created by them or unowned. */
   listScoped(scope: AssistantScope): AssistantDefinition[] {
-    return this.list().filter((assistant) => {
-      if (scope.tenantId && assistant.tenantId && assistant.tenantId !== scope.tenantId) return false;
-      if (scope.owner && assistant.ownerId && assistant.ownerId !== scope.owner) return false;
-      return true;
-    });
+    return this.list().filter(
+      (assistant) =>
+        tenantVisible(assistant.tenantId, scope.tenantId) &&
+        !(scope.owner && assistant.ownerId && assistant.ownerId !== scope.owner),
+    );
   }
 
   async configureRuntime(assistantId: string, config: Partial<AssistantRuntimeConfig>): Promise<AssistantRuntimeConfig> {

@@ -6,13 +6,14 @@ import {
   EmbeddingResult,
   embeddableContentHash,
   logger,
+  SYSTEM_TENANT_ID,
 } from '@stage7/shared';
 import type { KnowledgeEntryWithMeta } from './knowledgeBudget';
 
 const COLLECTION = 'knowledge';
 
-/** Tenant of the deployment-scoped knowledge written by services and seeding. */
-const SYSTEM_TENANT = 'system';
+/** Tenant of the deployment-scoped knowledge written by services and seeding (single source: @stage7/shared). */
+const SYSTEM_TENANT = SYSTEM_TENANT_ID;
 
 /**
  * The tenant/owner a knowledge operation is scoped to.
@@ -244,13 +245,23 @@ export class KnowledgeService {
 
   /**
    * Substring search over stored knowledge. Returns at most `limit` entries.
-   * Matches on title, content, tags, and domain. The search is tenant-scoped.
+   * Matches on title, content, tags, and domain. The search is tenant-scoped:
+   * the caller's own tenant plus the deployment-shared system tenant, whose
+   * entries (boot-seeded assistant knowledge) are visible to every tenant.
    */
   async search(query: string, assistantId?: string, limit = 10, tenantId = SYSTEM_TENANT): Promise<StoredKnowledgeEntry[]> {
     await this.artifacts.ready();
-    const all = assistantId
-      ? await this.listForAssistant(assistantId, tenantId)
-      : await this.listAll(tenantId);
+    const tenants = tenantId === SYSTEM_TENANT ? [tenantId] : [tenantId, SYSTEM_TENANT];
+    const merged = new Map<string, StoredKnowledgeEntry>();
+    for (const scopeTenant of tenants) {
+      const scoped = assistantId
+        ? await this.listForAssistant(assistantId, scopeTenant)
+        : await this.listAll(scopeTenant);
+      for (const entry of scoped) {
+        if (!merged.has(entry.id)) merged.set(entry.id, entry);
+      }
+    }
+    const all = Array.from(merged.values());
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (!terms.length) return all.slice(0, limit);
 
