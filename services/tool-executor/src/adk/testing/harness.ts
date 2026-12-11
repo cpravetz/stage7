@@ -8,7 +8,6 @@
 
 import * as vm from 'vm';
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const runtimeModule = require('../shared/stage7-runtime.js') as {
   context: (opts: Record<string, unknown>) => unknown;
 };

@@ -30,6 +30,13 @@ import { ToolEventDispatcher } from './ToolEventDispatcher';
 import { recordRunTrace } from './RunTrace';
 import { projectHandoff } from '../adk/handoffs';
 import { sideEffectClassOf } from '../adk/contracts';
+import {
+  budgetRefusalReason,
+  isRuntimeCompiledSkill,
+  resolveEndpointHost,
+  createCapabilityBudgetStore,
+  type CapabilityBudgetStore,
+} from './CapabilityBudgetStore';
 
 const MAX_NESTING_DEPTH = 4;
 
@@ -134,6 +141,8 @@ export class ToolExecutor {
    * handlerReached marker; this set lets saveExecutionRecord re-stamp it.
    */
   private handlerReachedExecutions = new Set<string>();
+  /** Runtime-compiled skills dispatch only under an active capability budget (OD-35 D4). */
+  private readonly capabilityBudgets: CapabilityBudgetStore = createCapabilityBudgetStore();
   private activeContextObject: string | null = null;
   private executionStates: Map<string, WorkflowState> = new Map();
   private toolRegistry: Map<string, Tool> | null = null;
@@ -520,6 +529,21 @@ export class ToolExecutor {
     return stamped;
   }
 
+  /**
+   * Why this run must not dispatch, or null when it may (OD-35 D4). Only
+   * runtime-compiled skills are budgeted: the compiler stamps its manifest, and
+   * a budget nobody reviewed — or one past its TTL — stops the run before the
+   * point of no return. Host allowlists bind native/MCP endpoints only; the
+   * compiled code sandbox has no network to allow.
+   */
+  private capabilityBudgetRefusal(tool: Tool): string | null {
+    if (!isRuntimeCompiledSkill(tool)) return null;
+    const budget = this.capabilityBudgets.latestForTool(tool.id);
+    const refusal = budgetRefusalReason(budget, new Date(), resolveEndpointHost(tool));
+    if (refusal) logger.warn({ toolId: tool.id, budgetId: budget?.id }, `Capability budget refused dispatch: ${refusal}`);
+    return refusal;
+  }
+
   /** Stamp a terminal duplicate with the shared reconciliation marker. */
   private withDuplicateReconciliation(record: ExecutionRecord, executionId: string): ExecutionRecord {
     return {
@@ -759,6 +783,13 @@ export class ToolExecutor {
           tool, 'aborted', 'invalid or incomplete configuration', opts?.workspaceId, opts?.assistantId, executionId,
         );
         return configResult;
+      }
+      // Runtime-compiled skills dispatch only under an active capability
+      // budget (OD-35 D4); the refusal fires before the point of no return so
+      // an unreviewed or expired budget yields a failed run, never a run.
+      const budgetRefusal = this.capabilityBudgetRefusal(tool);
+      if (budgetRefusal) {
+        throw new Error(`Capability budget refused dispatch of ${tool.id}: ${budgetRefusal}`);
       }
       const { resolved, sources } = await this.config.resolveCredentials(tool, input, executionId);
       const hydratedInput = await this.config.hydrateSecretInputs(tool, { ...input, executionId, idempotencyKey: executionId }, secretValues);
@@ -1013,6 +1044,13 @@ export class ToolExecutor {
           tool, 'aborted', 'invalid or incomplete configuration', opts?.workspaceId, opts?.assistantId, executionId,
         );
         return configResult;
+      }
+      // Runtime-compiled skills dispatch only under an active capability
+      // budget (OD-35 D4); the refusal fires before the point of no return so
+      // an unreviewed or expired budget yields a failed run, never a run.
+      const budgetRefusal = this.capabilityBudgetRefusal(tool);
+      if (budgetRefusal) {
+        throw new Error(`Capability budget refused dispatch of ${tool.id}: ${budgetRefusal}`);
       }
       const { resolved, sources } = await this.config.resolveCredentials(tool, input, executionId);
       const hydratedInput = await this.config.hydrateSecretInputs(tool, { ...input, executionId, idempotencyKey: executionId }, secretValues);
