@@ -88,6 +88,12 @@ describe('capability budgets (OD-35 D4)', () => {
         .toContain('not in the capability budget');
       // An empty allowlist binds nothing.
       expect(budgetRefusalReason(reviewed(), new Date(), 'anything.example.net')).toBeNull();
+      // Fail closed (review D4): an endpoint no host can be parsed from is
+      // refused, not waved through an unenforced allowlist — while a budget
+      // with no allowlist still admits it, because there is nothing to bind.
+      expect(budgetRefusalReason(reviewed({ allowedHosts: ['api.example.com'] }), new Date(), undefined, 'not a valid url'))
+        .toContain('not a valid URL');
+      expect(budgetRefusalReason(reviewed(), new Date(), undefined, 'not a valid url')).toBeNull();
     });
   });
 
@@ -97,8 +103,11 @@ describe('capability budgets (OD-35 D4)', () => {
       const handAuthored = { manifest: { generatedBy: 'hand' } };
       expect(isRuntimeCompiledSkill(compiled as any)).toBe(true);
       expect(isRuntimeCompiledSkill(handAuthored as any)).toBe(false);
-      expect(resolveEndpointHost({ externalConfig: { endpoint: 'https://api.example.com/v1' } } as any)).toBe('api.example.com');
-      expect(resolveEndpointHost({ externalConfig: {} } as any)).toBeUndefined();
+      expect(resolveEndpointHost({ externalConfig: { endpoint: 'https://api.example.com/v1' } } as any)).toEqual({ host: 'api.example.com' });
+      // A declared endpoint that is not a valid URL is reported, so the gate
+      // can refuse it rather than skip the allowlist check (review D4).
+      expect(resolveEndpointHost({ externalConfig: { endpoint: 'not a valid url' } } as any)).toEqual({ unparseable: 'not a valid url' });
+      expect(resolveEndpointHost({ externalConfig: {} } as any)).toEqual({});
     });
   });
 
@@ -247,6 +256,23 @@ describe('capability budgets (OD-35 D4)', () => {
       store.promote(created.id, { reviewedBy: 'admin' });
       const reviewedRun = await executor.execute(tool as any, {}, { executionId: `exec-budget-reviewed-${runId}` });
       expect(reviewedRun.status).toBe('completed');
+    });
+
+    it('fails the run when the allowlist cannot bind an unparseable endpoint — refused, not skipped (review D4)', async () => {
+      const store = makeBudget();
+      const tool = { ...compiledTool('budget-unparseable-endpoint'), externalConfig: { endpoint: 'not a valid url' } };
+      const created = store.createGenerated({ toolId: tool.id, toolName: tool.name, createdBy: 'career' });
+      // Reviewed with an allowlist: the status and TTL checks pass, so the
+      // unparseable endpoint is the only thing standing between this run and
+      // the handler — and it must stop the run, not let it through unbound.
+      store.promote(created.id, { reviewedBy: 'admin', allowedHosts: ['api.example.com'] });
+
+      const registry = new Map<string, any>();
+      registry.set(tool.id, tool);
+      const result = await new ToolExecutor(registry).execute(tool as any, {}, { executionId: `exec-budget-unparseable-${Date.now()}-${process.pid}` });
+
+      expect(result.status).toBe('failed');
+      expect(result.error).toContain('not a valid URL');
     });
   });
 });

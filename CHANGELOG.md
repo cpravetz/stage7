@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Capability budgets for runtime-compiled skills**: a budget (TTL, status
   `generated`/`reviewed`/`revoked`) is created with every `POST /api/v1/compile-skill` result;
   `POST /skill-compilation/promote-budget` moves generated → reviewed; dispatch consults the
-  latest budget for the tool and refuses expired or revoked ones.
+  latest budget for the tool and refuses unreviewed (still `generated`), expired, or revoked ones,
+  and refuses a tool whose declared endpoint is not a valid URL when the budget's allowlist has
+  allowed hosts to bind.
 - **Typed cross-assistant handoff contracts** (`adk/handoffs.ts`): `registerHandoffContract`
   declares which top-level payload keys cross an assistant boundary; event fan-out and nested
   delegation project payloads through the contract (opt-in — no contract, no projection) and
