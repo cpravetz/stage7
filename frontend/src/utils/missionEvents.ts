@@ -1098,7 +1098,7 @@ function friendlyMissionErrorText(error: string): string {
               if (innerParsed && typeof innerParsed === 'object' && typeof innerParsed.error === 'string') {
                 return innerParsed.error.trim();
               }
-            } catch {}
+            } catch { /* inner payload not JSON — fall through to raw text */ }
           }
           return inner;
         }

@@ -350,7 +350,7 @@ function transformBody(rawSource, constants, notes, warnings) {
       return target + ' = (' + cond.trim() + ") ? ctx.store.load('" + keyOf(pathVar) + "', []) : [];";
     },
   );
-  // Handle: if (fs.existsSync(pathVar)) { try { target = JSON.parse(fs.readFileSync(pathVar, 'utf8')); } catch(e) {} }
+  // Handle: if (fs.existsSync(pathVar)) { try { target = JSON.parse(fs.readFileSync(pathVar, 'utf8')); } catch(e) { /* fall through to default */ } }
   code = code.replace(
     /if\s*\(\s*fs\.existsSync\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)\s*\)\s*\{\s*try\s*\{\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*JSON\.parse\(\s*fs\.readFileSync\(\s*\1\s*,\s*'utf8'\s*\)\s*\)\s*;\s*\}\s*catch\s*\([^)]*\)\s*\{\s*\}\s*\}/g,
     (_all, pathVar, target) => {

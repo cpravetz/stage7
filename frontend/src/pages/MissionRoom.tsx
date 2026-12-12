@@ -988,7 +988,7 @@ const MissionRoom = () => {
               {plan.clarificationQuestions.map((question, index) => {
                 const secretQuestion = question.match(/^\s*\[secret:([a-z0-9_-]+)\]\s*(.*)$/i);
                 let label = secretQuestion ? secretQuestion[2] : question;
-                try { const p = JSON.parse(label); if (p && typeof p.question === 'string') label = p.question; } catch {}
+                try { const p = JSON.parse(label); if (p && typeof p.question === 'string') label = p.question; } catch { /* not JSON — use raw text */ }
                 label = label.replace(/__ASK_USER__:\s*/g, '').replace(/\{[\s\S]*\.\.\.[\s\S]*\}/g, '').replace(/[{}]/g, ' ').replace(/\s+/g, ' ').trim() || 'Provide the requested information.';
                 return (
                   <li key={index} style={{ marginBottom: 8 }}>

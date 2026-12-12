@@ -180,7 +180,7 @@ export function normalize(raw: unknown): FeedEvent | null {
         break;
       case 'question_asked': {
         let q = typeof data.question === 'string' ? data.question : '';
-        try { const p = JSON.parse(q); if (p && typeof p.question === 'string') q = p.question; } catch {}
+        try { const p = JSON.parse(q); if (p && typeof p.question === 'string') q = p.question; } catch { /* not JSON — use raw text */ }
         q = q.replace(/^\s*\[secret:[a-z0-9_-]+\]\s*/i, '').replace(/__ASK_USER__:\s*/g, '').replace(/\{[\s\S]*\.\.\.[\s\S]*\}/g, '').replace(/[{}]/g, ' ').replace(/\s+/g, ' ').trim();
         message = q ? `Agent needs your input: ${q}` : 'Agent needs your input';
         break;

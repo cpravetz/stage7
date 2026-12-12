@@ -327,7 +327,7 @@ describe('Tool Host API — ctx.* runtime context', () => {
 ctx.store.save('host-api-test-key', { ok: true, n: 7 });
 const readBack = ctx.store.load('host-api-test-key');
 console.log(JSON.stringify({ success: true, readBack }));
-try { require('fs').rmSync(require('path').join(ctx.store.getFilePath('host-api-test-key'))); } catch (e) {}`,
+try { require('fs').rmSync(require('path').join(ctx.store.getFilePath('host-api-test-key'))); } catch (e) { /* cleanup is best-effort in tests */ }`,
     );
 
     const exec = await executor.execute(tool, {});

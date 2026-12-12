@@ -2665,7 +2665,7 @@ agentRole: 'mission-executor',
       const parsed = JSON.parse(result.output.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));
       if (parsed.acknowledgement) acknowledgement = parsed.acknowledgement;
       if (parsed.response) response = parsed.response;
-    } catch {}
+    } catch { /* output is not the expected JSON envelope — keep raw text as reply */ }
     // The director is asked for a short plain-text reply; anything else (raw
     // tool manifests, execution receipts) is internal output, not conversation.
     if (!response.trim()) response = 'I received your message.';
