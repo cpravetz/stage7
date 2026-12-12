@@ -56,7 +56,7 @@ describe('Inter-skill reference data handoff', () => {
       if (fs.existsSync(listingsPath)) {
         fs.unlinkSync(listingsPath);
       }
-    } catch {}
+    } catch { /* cleanup is best-effort in tests */ }
   });
 
   it('serves job search reference data from the listings store via GET /tools/reference-data/:sourceId', async () => {
@@ -80,7 +80,7 @@ describe('Inter-skill reference data handoff', () => {
       if (fs.existsSync(listingsPath)) {
         fs.unlinkSync(listingsPath);
       }
-    } catch {}
+    } catch { /* cleanup is best-effort in tests */ }
 
     const response = await request(app)
       .get('/tools/reference-data/nonexistent-skill-id')

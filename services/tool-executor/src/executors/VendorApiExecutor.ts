@@ -32,7 +32,7 @@ export class VendorApiExecutor {
         const res = await fetch(options.lookupUrl, { method: 'GET', headers: { Accept: 'application/json', ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) } });
         const text = await res.text().catch(() => '');
         let data: unknown = text;
-        try { data = text ? JSON.parse(text) : text; } catch {}
+        try { data = text ? JSON.parse(text) : text; } catch { /* non-JSON body — keep raw text */ }
         return {
           success: res.ok,
           data,
