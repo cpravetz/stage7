@@ -80,7 +80,7 @@ describe('Inter-skill reference data handoff', () => {
       if (fs.existsSync(listingsPath)) {
         fs.unlinkSync(listingsPath);
       }
-    } catch {}
+    } catch { /* cleanup is best-effort in tests */ }
 
     const response = await request(app)
       .get('/tools/reference-data/nonexistent-skill-id')
