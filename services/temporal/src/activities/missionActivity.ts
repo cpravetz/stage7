@@ -40,7 +40,7 @@ async function executeMissionActivity(
           try {
             const persisted = (await response.json()) as Record<string, unknown> | undefined;
             if (persisted?.id) persistedEvent = persisted;
-          } catch {}
+          } catch { /* non-JSON body — event stays unpersisted; failure path below logs */ }
         } else {
           logger.warn({ missionId: input.missionId, status: response.status }, 'Event persist failed');
         }

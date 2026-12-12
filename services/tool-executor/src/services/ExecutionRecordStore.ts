@@ -120,7 +120,7 @@ export function createExecutionRecordStore(): ExecutionRecordStore {
       await artifactsFetch(`/${encodeURIComponent(`${EXECUTION_RECORDS_COLLECTION}:${executionId}`)}`, { method: 'DELETE' });
       const target = resolveLocal(executionId);
       if (target && fs.existsSync(target)) {
-        try { fs.unlinkSync(target); } catch {}
+        try { fs.unlinkSync(target); } catch { /* file already gone or locked — record removal still succeeds */ }
       }
       return true;
     },

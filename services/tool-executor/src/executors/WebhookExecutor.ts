@@ -52,7 +52,7 @@ export class WebhookExecutor {
         const res = await fetch(options.lookupUrl, { method: 'GET', headers: { Accept: 'application/json', ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) } });
         const responseText = await res.text().catch(() => '');
         let responseData: unknown = responseText;
-        try { responseData = JSON.parse(responseText); } catch {}
+        try { responseData = JSON.parse(responseText); } catch { /* non-JSON body — keep raw text */ }
         return {
           success: res.ok,
           statusCode: res.status,
@@ -110,7 +110,7 @@ export class WebhookExecutor {
 
         const responseText = await response.text();
         let responseData: unknown = responseText;
-        try { responseData = JSON.parse(responseText); } catch {}
+        try { responseData = JSON.parse(responseText); } catch { /* non-JSON body — keep raw text */ }
 
         if (response.ok) {
           return {
