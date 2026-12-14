@@ -661,4 +661,7 @@ export class ToolDispatcher {
       toolName: tool.name,
     };
   }
+  setToolRegistry(registry: Map<string, Tool> | null): void {
+    (this as any).toolRegistry = registry;
+  }
 }

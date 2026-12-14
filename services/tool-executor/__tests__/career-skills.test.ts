@@ -833,7 +833,7 @@ describe('canonical shared store keys (OD-24 D2)', () => {
       'skills/career-job-discovery-fit-ranking.ts',
       'skills/career-job-market-positioning-evaluator.ts',
       'tools/career-application-execution.ts',
-      'tools/career-job-discovery.ts',
+      'tools/career-orchestrator.ts',
     ];
     for (const file of files) {
       const src = sourceOf(file);
@@ -848,7 +848,8 @@ describe('canonical shared store keys (OD-24 D2)', () => {
       'tools/career-base-tools.ts',
       'tools/career-rank.ts',
       'tools/career-outcome.ts',
-      'tools/career-job-discovery.ts',
+      'tools/career-orchestrator.ts',
+      'tools/career-targeting.ts',
     ];
     for (const file of files) {
       const src = sourceOf(file);

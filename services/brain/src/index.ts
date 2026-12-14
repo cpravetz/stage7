@@ -8,6 +8,7 @@ import { errorHandler, requestId } from '@stage7/shared';
 
 export { brainInstance } from './utils/sharedInstance';
 export { BrainService } from './services/BrainService';
+export { BrainServiceFacade } from './services/modules/BrainServiceFacade';
 export { DistillationService, createDistillationService } from './services/DistillationService';
 export { DistillationOrchestrator, createDistillationOrchestrator } from './services/DistillationOrchestrator';
 export * from './services/DistillationService';
@@ -24,13 +25,8 @@ setTimeout(() => {
 
 app.use('/api/brain', brainRoutes);
 app.use('/api/brain/distillation', distillationRoutes);
-// Mounted separately so it resolves at POST /api/brain/embeddings (the router
-// defines POST '/'). Regression QA finding H1: the import alone left the route
-// 404ing in every deployment, silently degrading hybrid retrieval to lexical-only.
 app.use('/api/brain/embeddings', embeddingsRoutes);
 
-// OD-19 D4: terminal JSON handler — nothing falls through to Express's
-// bare-text finalhandler.
 app.use(errorHandler());
 
 const PORT = process.env.PORT || 3100;

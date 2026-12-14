@@ -639,6 +639,17 @@ export interface DeclarativeSkillOptions {
    */
   manifest?: Record<string, unknown>
   handler: (input: any, ctx: any) => Promise<any> | any
+  /**
+   * Extra source emitted verbatim into the sandboxed program immediately
+   * before the handler definition. The executor runs `handler.toString()`
+   * as plain JavaScript in a spawned Node child with no host module scope,
+   * so a handler that delegates to imported helpers must also supply those
+   * helpers here (typically assembled from the imported functions'
+   * `Function.prototype.toString()` plus serialized constants). Callers
+   * pass runtime JavaScript, not TypeScript: the assembled text is emitted
+   * as-is.
+   */
+  preamble?: string
 }
 
 /** Placeholder written over every character of a string/template/comment/regex literal. */
@@ -1205,9 +1216,30 @@ export function resolveActionLabel(skillName: string, explicit?: string): { acti
   return { actionLabel: name || 'Run' };
 }
 
+/**
+ * Rewrites CommonJS import references back to bare identifiers.
+ *
+ * A handler (or preamble assembled from imported functions) that calls an
+ * imported binding is transpiled by tsc/ts-jest into the CJS form
+ * `(0, career_http_1.getJson)(url)` — and bare references into
+ * `career_helpers_1.careerRuntimeConfig`, and same-module exported
+ * consts are referenced as `exports.careerRuntimeConfig`. None of those
+ * namespaces exists in the sandboxed program, where the preamble declares
+ * the same names directly.
+ * The `(0, ns_1.name)` callee wrapper and the `ns_1.` qualifier are both
+ * artifacts of that transpilation only, so they are stripped here. Code
+ * that never references an import is untouched.
+ */
+function desugarSandboxImports(source: string): string {
+  return source
+    .replace(/\(0,\s*[A-Za-z_$][\w$]*_1\.([A-Za-z_$][\w$]*)\)/g, '$1')
+    .replace(/\b[A-Za-z_$][\w$]*_1\.([A-Za-z_$][\w$]*)/g, '$1')
+    .replace(/\bexports\.([A-Za-z_$][\w$]*)/g, '$1')
+}
+
 export function createDeclarativeCodeSkill(options: DeclarativeSkillOptions): Tool {
   const persistenceEnvVar = options.persistenceEnvVar || 'ASSISTANT_HOME'
-  let rawFnStr = stripTypeScript(options.handler.toString().trim())
+  let rawFnStr = desugarSandboxImports(stripTypeScript(options.handler.toString().trim()))
   // Arrow functions first: an arrow source also matches the named-function patterns
   // below (`async (a, b) => {}` looks like an identifier call), and prefixing it with
   // `function` yields `function async (a, b) => {}`, a syntax error.
@@ -1345,7 +1377,7 @@ export function createDeclarativeCodeSkill(options: DeclarativeSkillOptions): To
     // scope, so skills call the same single implementation the host-side
     // executors use instead of re-rolling the greedy-regex extraction.
     const extractJsonObject = ${extractJsonObject.toString()};
-    const handler = ${rawFnStr};
+    ${options.preamble ? desugarSandboxImports(options.preamble) + '\n' : ''}const handler = ${rawFnStr};
     try {
       const result = await handler(ctx.input, ctx);
       if (result) {

@@ -761,7 +761,7 @@ describe('career-job-discovery — tenancy below the skill (OD-35 D9)', () => {
   // hardcoded id. A regression here reintroduces a literal tenant into skill code.
   it('reads the board slug from ctx.tenant and carries no hardcoded fallback', () => {
     const source = fs.readFileSync(
-      path.join(__dirname, '../src/assistants/career/tools/career-job-discovery.ts'),
+      path.join(__dirname, '../src/assistants/career/tools/career-ats-providers.ts'),
       'utf8',
     );
     expect(source).not.toMatch(/token \|\| 'stage7'/);
