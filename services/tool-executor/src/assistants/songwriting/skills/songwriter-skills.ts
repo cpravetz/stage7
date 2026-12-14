@@ -1,7 +1,32 @@
-// @ts-nocheck
+// Type declarations for preamble-injected variables (sandbox runtime)
+// These are declared via the preamble option in createDeclarativeCodeSkill
+// and exist in the sandbox IIFE closure scope at runtime.
+declare const SECTION_LABEL: RegExp;
+declare const SECTION_BOUNDARY: RegExp;
+declare function estimateSyllables(value: string): number;
+declare function endSyllables(line: string): number[];
+declare function rhymeKey(line: string): string;
+
+declare const THEMES: Record<string, { nouns: string[]; verbs: string[]; places: string[]; times: string[]; rhyme: string[][] }>;
+declare const GENRE_MUSIC: Record<string, { key: string; meter: string; tempo: string; progressions: string[][]; linesPerSection: number }>;
+declare const STRUCTURES: Record<string, string[]>;
+declare const ROLE_PURPOSE: Record<string, string>;
+declare const VERSE_A: string[];
+declare const VERSE_B: string[];
+declare const CHORUS_SETS: string[][];
+declare const BRIDGE_LINES: string[];
+declare const INTRO_LINES: string[];
+declare const OUTRO_LINES: string[];
+declare function roleOf(name: string): string;
+declare function syllables(text: string): number;
+declare function fill(template: string, rhyme: string, pick: (list: string[]) => string, bank: any): string;
+declare function endWord(line: string): string;
+declare function rhymeKey(word: string): string;
+declare function schemeFor(lines: string[]): string;
 
 import { Tool } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
+import { PROSODY_PREAMBLE, CO_CREATION_PREAMBLE } from './songwriter-skills/helpers/preamble-builder';
 
 export const lyricProsodyEvaluator = createDeclarativeCodeSkill({
   id: 'songwriting_lyric_prosody_evaluator',
@@ -26,31 +51,31 @@ export const lyricProsodyEvaluator = createDeclarativeCodeSkill({
     properties: {
       success: { type: 'boolean', description: 'Whether the evaluation completed successfully' },
       data: { type: 'object', description: 'Prosody metrics, rhyme pairs, refrain lines, per-line metrics, theme signals, recommendations, and a formatted report' },
-        present: {
-      type: 'array',
-      description: 'Pre-formatted, user-facing text blocks. This is how a skill controls its own layout without the renderer needing any knowledge of the skill.',
-      items: {
-        type: 'object',
-        properties: {
-          id: { type: 'string', description: 'Stable identifier for the block' },
-          title: { type: 'string', description: 'Optional heading shown above the block' },
-          kind: { type: 'string', description: "How to interpret the body. Defaults to 'text'." },
-          body: { type: 'string', description: 'Pre-formatted plain text, rendered verbatim with line breaks preserved' },
+      present: {
+        type: 'array',
+        description: 'Pre-formatted, user-facing text blocks. This is how a skill controls its own layout without the renderer needing any knowledge of the skill.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'Stable identifier for the block' },
+            title: { type: 'string', description: 'Optional heading shown above the block' },
+            kind: { type: 'string', description: "How to interpret the body. Defaults to 'text'." },
+            body: { type: 'string', description: 'Pre-formatted plain text, rendered verbatim with line breaks preserved' },
+          },
+          required: ['id', 'body'],
         },
-        required: ['id', 'body'],
       },
-    },
       error: { type: 'string', description: 'Validation or execution error message' },
     },
     required: ['success', 'present'],
   },
   triggers: [
-    // User, not Event: the lyrics are the input and the Skill blocks without them.
     { kind: 'user', phrase_examples: ['Check the prosody of these lyrics', 'Do these lines scan in iambic meter', 'Fix the stress pattern in this verse'] },
   ],
   isSkill: true,
   manifest: {},
-  handler: async function handler(input, ctx) {
+  preamble: PROSODY_PREAMBLE,
+  handler: async function handler(input: any, ctx: any) {
       const lyrics = String(input.lyrics || '').trim();
       const genre = String(input.genre || 'general').toLowerCase();
       const structure = String(input.structure || 'verse-chorus');
@@ -64,22 +89,9 @@ export const lyricProsodyEvaluator = createDeclarativeCodeSkill({
         };
       }
 
-      // Section labels like "[Chorus]", "Chorus:", "Verse 1" are structure, not lyric. Counting them as
-      // lyric lines pulled the syllable average around and polluted the rhyme scheme.
-      const SECTION_LABEL = /^\s*[\[(]?\s*(intro|verse|pre|chorus|refrain|hook|bridge|breakdown|drop|outro|interlude|instrumental|tag|coda|post)\b[^\])\n]*[\])]?\s*:?\s*$/i;
-
-      function estimateSyllables(value) {
-        const word = String(value).toLowerCase().replace(/[^a-z']/g, '');
-        if (!word) return 0;
-        const groups = word.match(/[aeiouy]+/g);
-        let count = groups ? groups.length : 1;
-        if (word.endsWith('e') && !word.endsWith('le') && count > 1) count -= 1;
-        return Math.max(1, count);
-      }
-
       const rawLines = lyrics.split(/\r?\n/);
-      const sectionMarkers = [];
-      const lyricLines = [];
+      const sectionMarkers: Array<{ label: string; beforeLine: number }> = [];
+      const lyricLines: string[] = [];
       rawLines.forEach(function (line) {
         const trimmed = line.trim();
         if (!trimmed) return;
@@ -96,22 +108,6 @@ export const lyricProsodyEvaluator = createDeclarativeCodeSkill({
           error: 'Every line was a section label, so there is no lyric to evaluate.',
           present: [{ id: 'message', title: 'Not completed', kind: 'text', body: 'Every line was a section label, so there is no lyric to evaluate.' }],
         };
-      }
-
-      const SECTION_BOUNDARY = /\b(chorus|refrain|hook|bridge|tag|outro|intro)\b/i;
-
-      function endSyllables(line) {
-        const words = line.split(/\s+/).filter(Boolean);
-        if (!words.length) return [];
-        const tail = words.slice(-2);
-        return tail.map(estimateSyllables);
-      }
-
-      function rhymeKey(line) {
-        const words = line.split(/\s+/).filter(Boolean);
-        if (!words.length) return '';
-        const word = words[words.length - 1].toLowerCase().replace(/[^a-z]/g, '');
-        return word.length >= 3 ? word.slice(-3) : word;
       }
 
       const lineMetrics = lyricLines.map(function (line, index) {
@@ -134,7 +130,6 @@ export const lyricProsodyEvaluator = createDeclarativeCodeSkill({
           const a = lineMetrics[i];
           const b = lineMetrics[j];
           if (a.rhymeKey.length < 3 || a.rhymeKey !== b.rhymeKey) continue;
-          // Refrains are meant to repeat verbatim; do not score the hook against itself.
           if (SECTION_BOUNDARY.test(a.text) || a.text.toLowerCase() === b.text.toLowerCase()) continue;
           rhymePairs.push({ lines: [a.line, b.line], rhyme: a.rhymeKey, type: 'full' });
         }
@@ -147,7 +142,7 @@ export const lyricProsodyEvaluator = createDeclarativeCodeSkill({
       const withinTarget = syllableCounts.filter(function (v) { return Math.abs(v - targetMeter) <= 2; }).length;
       const meterConsistency = Math.round((withinTarget / syllableCounts.length) * 1000) / 1000;
 
-      const repeatedWords = {};
+      const repeatedWords: Record<string, number> = {};
       lyricLines.forEach(function (line) {
         line.toLowerCase().replace(/[^a-z']/g, ' ').split(/\s+/).forEach(function (word) {
           if (word.length > 3) repeatedWords[word] = (repeatedWords[word] || 0) + 1;
@@ -158,7 +153,7 @@ export const lyricProsodyEvaluator = createDeclarativeCodeSkill({
         .sort(function (a, b) { return repeatedWords[b] - repeatedWords[a]; })
         .slice(0, 8);
 
-      const refrainLines = [];
+      const refrainLines: string[] = [];
       lyricLines.forEach(function (line) {
         if (SECTION_BOUNDARY.test(line) && refrainLines.indexOf(line) === -1) refrainLines.push(line);
       });
@@ -242,15 +237,14 @@ export const lyricProsodyEvaluator = createDeclarativeCodeSkill({
       const store = ctx.store.load('lyric-evaluations', []);
       store.push(evaluation);
       ctx.store.save('lyric-evaluations', store);
-      // The skill owns its user-facing layout. 'present' blocks are the generic contract the
-      // renderer understands; the core never needs to know what a prosody report looks like.
+
       return {
         success: true,
         data: { evaluation: evaluation, storePath: ctx.store.getFilePath('lyric-evaluations') },
         present: [{ id: 'report', title: 'Lyric & Prosody Report', kind: 'text', body: reportBody }],
       };
     },
-  });
+});
 
 export const musicalCoCreation = createDeclarativeCodeSkill({
   id: 'songwriting_musical_lyric_cocreation',
@@ -287,7 +281,8 @@ export const musicalCoCreation = createDeclarativeCodeSkill({
   ],
   isSkill: true,
   manifest: { lowerOrderTools: ['songwriting-lyric-co-creation'] },
-  handler: async function handler(input, ctx) {
+  preamble: CO_CREATION_PREAMBLE,
+  handler: async function handler(input: any, ctx: any) {
       const theme = String(input.theme || '').trim();
       const genre = String(input.genre || 'pop').toLowerCase();
       const mood = String(input.mood || 'hopeful').toLowerCase();
@@ -303,111 +298,9 @@ export const musicalCoCreation = createDeclarativeCodeSkill({
         };
       }
 
-      // ---- Theme material --------------------------------------------------------------
-      // Each theme carries real rhyme families, so generated couplets actually rhyme instead of
-      // merely repeating one sentence shape.
-      const THEMES = {
-        love: {
-          nouns: ['the heart', 'the promise', 'the silence', 'the window', 'the kitchen light'],
-          verbs: ['waited', 'held on', 'let go', 'came back'],
-          places: ['the front steps', 'the kitchen light', 'the long way round', 'the open window'],
-          times: ['the morning', 'the evening', 'the winter', 'the summer', 'the small hours'],
-          rhyme: [
-            ['home', 'alone', 'gone', 'known', 'own'],
-            ['night', 'light', 'sight', 'bright', 'right'],
-            ['heart', 'apart', 'start', 'dark', 'chart'],
-            ['hold', 'gold', 'cold', 'told', 'sold'],
-            ['street', 'meet', 'feet', 'complete', 'heat'],
-          ],
-        },
-        loss: {
-          nouns: ['the ashes', 'the silence', 'the last winter', 'the empty chair', 'the old photograph'],
-          verbs: ['let go', 'kept waiting', 'folded up', 'moved on'],
-          places: ['the empty room', 'the train platform', 'the old address', 'the harbour road'],
-          times: ['the autumn', 'the last winter', 'the slow morning', 'the late hour'],
-          rhyme: [
-            ['gone', 'alone', 'known', 'own', 'stone'],
-            ['rain', 'again', 'pain', 'chain', 'gain'],
-            ['cold', 'old', 'gold', 'hold', 'told'],
-            ['night', 'light', 'right', 'sight', 'white'],
-            ['away', 'day', 'stay', 'grey', 'say'],
-          ],
-        },
-        triumph: {
-          nouns: ['the summit', 'the starting line', 'the red ribbon', 'the open road', 'the morning'],
-          verbs: ['climbed', 'earned', 'refused', 'held on', 'kept going'],
-          places: ['the top of the hill', 'the starting line', 'the open road', 'the last mile'],
-          times: ['the first light', 'the late summer', 'day one', 'this morning'],
-          rhyme: [
-            ['fire', 'higher', 'wire', 'desire', 'inspire'],
-            ['rise', 'prize', 'eyes', 'surprise', 'wise'],
-            ['gold', 'bold', 'hold', 'told', 'cold'],
-            ['run', 'sun', 'done', 'won', 'one'],
-            ['road', 'load', 'code', 'owed', 'showed'],
-          ],
-        },
-        journey: {
-          nouns: ['the highway', 'the ticket', 'the border', 'the compass', 'the first mile'],
-          verbs: ['drove', 'left', 'counted', 'kept walking', 'turned back'],
-          places: ['the county line', 'the old highway', 'the train car', 'the first mile'],
-          times: ['the daylight', 'day one', 'the late autumn', 'some morning'],
-          rhyme: [
-            ['away', 'day', 'way', 'stay', 'grey'],
-            ['road', 'load', 'home', 'alone', 'known'],
-            ['open', 'broken', 'spoken', 'chosen', 'olden'],
-            ['horizon', 'rising', 'surprise', 'realise', 'promised'],
-            ['free', 'sea', 'three', 'key', 'me'],
-          ],
-        },
-        rebellion: {
-          nouns: ['the quiet', 'the red paint', 'the locked gate', 'the paperwork', 'the old rules'],
-          verbs: ['refused', 'signed', 'spoke up', 'broke', 'answered'],
-          places: ['the city hall', 'the front steps', 'the kitchen table', 'the locked gate'],
-          times: ['day one', 'the last night', 'the monday morning', 'this week'],
-          rhyme: [
-            ['fire', 'higher', 'wire', 'desire', 'choir'],
-            ['fall', 'all', 'wall', 'call', 'tall'],
-            ['free', 'me', 'see', 'three', 'be'],
-            ['out', 'shout', 'about', 'doubt', 'mouth'],
-            ['break', 'wake', 'take', 'make', 'shake'],
-          ],
-        },
-        nostalgia: {
-          nouns: ['the summer', 'the kitchen', 'the old radio', 'the photograph', 'the back seat'],
-          verbs: ['remembered', 'kept', 'drove past', 'played again', 'left'],
-          places: ['the old house', 'the back steps', 'the drive-in', 'the kitchen window'],
-          times: ['the summer', 'the august', 'that september', 'the last sunday'],
-          rhyme: [
-            ['summer', 'under', 'thunder', 'wonder', 'number'],
-            ['gold', 'old', 'told', 'hold', 'cold'],
-            ['again', 'then', 'when', 'rain', 'home'],
-            ['blue', 'true', 'you', 'through', 'new'],
-            ['highway', 'yesterday', 'always', 'someday', 'friday'],
-          ],
-        },
-      };
       const bank = THEMES[theme.toLowerCase()] || THEMES.love;
-
-      // ---- Musical material -----------------------------------------------------------
-      const GENRE_MUSIC = {
-        pop:     { key: 'C major', meter: '4/4', tempo: 'mid-tempo', progressions: [['I', 'V', 'vi', 'IV'], ['vi', 'IV', 'I', 'V'], ['I', 'iii', 'IV', 'V']], linesPerSection: 4 },
-        rock:    { key: 'E minor', meter: '4/4', tempo: 'driving', progressions: [['i', 'VII', 'VI', 'VII'], ['i', 'III', 'VII', 'i']], linesPerSection: 4 },
-        country: { key: 'G major', meter: '4/4', tempo: 'steady', progressions: [['I', 'IV', 'V', 'I'], ['I', 'V', 'vi', 'IV']], linesPerSection: 4 },
-        folk:    { key: 'D major', meter: '4/4', tempo: 'unhurried', progressions: [['I', 'V', 'vi', 'IV'], ['I', 'iii', 'vi', 'IV']], linesPerSection: 4 },
-        edm:     { key: 'A minor', meter: '4/4', tempo: 'build', progressions: [['i', 'VI', 'III', 'VII'], ['i', 'VII', 'VI', 'VII']], linesPerSection: 4 },
-        rnb:     { key: 'F major', meter: '4/4', tempo: 'slow', progressions: [['ii', 'V', 'Imaj7', 'vi'], ['Imaj7', 'vi', 'ii', 'V']], linesPerSection: 4 },
-        hiphop:  { key: 'B minor', meter: '4/4', tempo: 'steady 90', progressions: [['i', 'VII', 'VI', 'VII'], ['i', 'VI', 'III', 'VII']], linesPerSection: 4 },
-      };
       const music = GENRE_MUSIC[genre] || GENRE_MUSIC.pop;
 
-      // ---- Structure ------------------------------------------------------------------
-      const STRUCTURES = {
-        standard: ['verse 1', 'chorus', 'verse 2', 'chorus', 'bridge', 'chorus'],
-        'verse-chorus': ['verse 1', 'chorus', 'verse 2', 'chorus', 'bridge', 'chorus'],
-        aaba: ['verse 1', 'verse 2', 'bridge', 'verse 3'],
-        simple: ['verse 1', 'chorus', 'verse 2', 'chorus'],
-        rap: ['intro', 'verse 1', 'chorus', 'verse 2', 'chorus', 'verse 3', 'outro'],
-      };
       const templateNames = (STRUCTURES[structure] || STRUCTURES.standard).slice();
       const sectionCount = Math.max(2, Math.min(12, Number(input.sectionCount || 0) || templateNames.length));
       let sectionNames = templateNames.slice(0, sectionCount);
@@ -416,128 +309,27 @@ export const musicalCoCreation = createDeclarativeCodeSkill({
         sectionNames.splice(Math.max(1, sectionNames.length - 1), 0, 'verse ' + verseNumber);
       }
 
-      function roleOf(name) {
-        const n = name.toLowerCase();
-        if (n.indexOf('chorus') === 0) return 'chorus';
-        if (n.indexOf('verse') === 0) return 'verse';
-        if (n.indexOf('bridge') === 0) return 'bridge';
-        if (n.indexOf('intro') === 0) return 'intro';
-        if (n.indexOf('outro') === 0) return 'outro';
-        return 'verse';
-      }
-
-      const ROLE_PURPOSE = {
-        chorus: 'The hook. States the central promise in the most repeatable form in the song; every chorus sings these exact words.',
-        verse: 'Narration. Moves the story forward and earns the emotional turn the chorus pays off.',
-        bridge: 'Contrast. Changes angle or texture so the return to the chorus lands as a release.',
-        intro: 'Establishes the key, tempo and mood before the first line lands.',
-        outro: 'Lets the last chord ring out and closes the loop opened by the intro.',
-      };
-
-      // ---- Lyric construction ---------------------------------------------------------
       let cursor = seed;
-      function pick(list) {
+      function pick<T>(list: T[]): T {
         const value = list[cursor % list.length];
         cursor += 1;
         return value;
       }
-      function rhymeWord(index) {
+      function rhymeWord(index: number) {
         const family = bank.rhyme[index % bank.rhyme.length];
         return family[cursor % family.length];
       }
 
-      // Slots are filled from the theme bank so lines read as English. {{r}} resolves to the rhyming
-      // word for the current couplet, so the end words actually rhyme.
-      // Nouns, places and times carry their own determiner so a template never has to guess whether it
-      // needs one. That is what stops generated lines reading as "the an open window".
-      const VERSE_A = [
-        'I {{v}} by {{p}} till {{t}} went quiet',
-        'I told myself {{n}} would hold this time',
-        'I kept {{n}} where you could see it from the street',
-        'I let {{t}} do the talking, which is worse than lying',
-        'I counted the hours like they were mine to spend',
-        'I said I was fine, which is a kind of lie',
-      ];
-      const VERSE_B = [
-        'You said {{n}} would hold, and I believed you then',
-        'I {{v}} until {{p}} gave up and I did too',
-        'I am still out here, out of reach of {{p}}',
-        '{{n}} is still here, and {{t}} is the proof',
-        'Nothing in the world was ever going to be enough',
-        'Every road out of {{p}} was a reason to {{r}}',
-      ];
-      const CHORUS_SETS = [
-        ['Take me back to {{p}}', 'I am still your {{r}}, coming home'],
-        ['Hold {{n}} a little longer', 'I am not done, I am not done'],
-        ['If I had one more night', 'I would spend every one of them on you'],
-        ['Do not let {{t}} decide', 'Follow me to {{p}}, I will get you through'],
-      ];
-      const BRIDGE_LINES = [
-        'And if {{n}} is gone and the road is shut behind you,',
-        'I will still be the one who kept the door open,',
-        'So tell me honestly what it is you want',
-        'Because I am not doing this halfway',
-      ];
-      const INTRO_LINES = ['One more before the day starts', 'Say it now, before the lights come up'];
-      const OUTRO_LINES = ['And that is how {{n}} ended up on the shelf', 'Same as before, same as now, nothing left but myself'];
-
-      function syllables(text) {
-        const words = String(text).toLowerCase().replace(/[^a-z']/g, ' ').split(/\s+/).filter(Boolean);
-        return words.reduce(function (sum, w) {
-          const groups = w.match(/[aeiouy]+/g);
-          let c = groups ? groups.length : 1;
-          if (w.endsWith('e') && !w.endsWith('le') && c > 1) c -= 1;
-          return sum + Math.max(1, c);
-        }, 0);
-      }
-
-      function fill(template, rhyme) {
-        return template.replace(/\{\{(\w+)\}\}/g, function (_, slot) {
-          if (slot === 'r') return rhyme;
-          if (slot === 'n') return pick(bank.nouns);
-          if (slot === 'v') return pick(bank.verbs);
-          if (slot === 'p') return pick(bank.places);
-          if (slot === 't') return pick(bank.times);
-          return slot;
-        });
-      }
-
-      function endWord(line) {
-        const words = String(line).split(/\s+/).filter(Boolean);
-        return words.length ? words[words.length - 1].toLowerCase() : '';
-      }
-
-      function rhymeKey(word) {
-        const clean = String(word).toLowerCase().replace(/[^a-z]/g, '');
-        return clean.length >= 2 ? clean.slice(-2) : clean;
-      }
-
-      function schemeFor(lines) {
-        const map = {};
-        const letters = 'ABCDEFGH';
-        return lines.map(function (line) {
-          const key = rhymeKey(endWord(line));
-          if (key.length < 2) return '-';
-          if (map[key] === undefined) {
-            map[key] = letters[Object.keys(map).length % letters.length];
-          }
-          return map[key];
-        }).join(' ');
-      }
-
-      // The chorus is written once and repeated verbatim, which is what a hook is.
       const chorusSetIndex = seed % CHORUS_SETS.length;
       const chorusRhymes = [rhymeWord(0), rhymeWord(1)];
       const chorusLines = [
-        fill(CHORUS_SETS[chorusSetIndex][0], chorusRhymes[0]),
-        fill(CHORUS_SETS[chorusSetIndex][1], chorusRhymes[1]),
+        fill(CHORUS_SETS[chorusSetIndex][0], chorusRhymes[0], pick, bank),
+        fill(CHORUS_SETS[chorusSetIndex][1], chorusRhymes[1], pick, bank),
       ];
 
       const verseCounter = { verse: 0, bridge: 0 };
-
-      // A verse line that has already been used is never reused, so verses do not echo each other.
-      const usedLines = {};
-      function uniqueLine(make) {
+      const usedLines: Record<string, boolean> = {};
+      function uniqueLine(make: (attempt: number) => string) {
         for (let attempt = 0; attempt < 12; attempt += 1) {
           const line = make(attempt);
           if (!usedLines[line]) {
@@ -554,34 +346,47 @@ export const musicalCoCreation = createDeclarativeCodeSkill({
         verseCounter.verse += 1;
         const r = rhymeWord(verseCounter.verse);
         const lines = [
-          uniqueLine(function (a) { return fill(VERSE_A[(verseCounter.verse - 1 + a) % VERSE_A.length], r); }),
-          uniqueLine(function (a) { return fill(VERSE_B[(verseCounter.verse - 1 + a) % VERSE_B.length], r); }),
+          uniqueLine(function (a) { return fill(VERSE_A[(verseCounter.verse - 1 + a) % VERSE_A.length], r, pick, bank); }),
+          uniqueLine(function (a) { return fill(VERSE_B[(verseCounter.verse - 1 + a) % VERSE_B.length], r, pick, bank); }),
         ];
         if (music.linesPerSection >= 4) {
           const r2 = rhymeWord(verseCounter.verse + 2);
-          lines.push(uniqueLine(function (a) { return fill(VERSE_A[(verseCounter.verse + a) % VERSE_A.length], r2); }));
-          lines.push(uniqueLine(function (a) { return fill(VERSE_B[(verseCounter.verse + a) % VERSE_B.length], r2); }));
+          lines.push(uniqueLine(function (a) { return fill(VERSE_A[(verseCounter.verse + a) % VERSE_A.length], r2, pick, bank); }));
+          lines.push(uniqueLine(function (a) { return fill(VERSE_B[(verseCounter.verse + a) % VERSE_B.length], r2, pick, bank); }));
         }
         return lines;
       }
 
-      const sections = sectionNames.map(function (name, index) {
+      interface Section {
+        order: number;
+        section: string;
+        role: string;
+        purpose: string;
+        chordProgression: string[];
+        lines: string[];
+        rhymeScheme: string;
+        endWords: string[];
+        averageSyllablesPerLine: number;
+        transition: string;
+      }
+
+      const sections: Section[] = sectionNames.map(function (name, index) {
         const role = roleOf(name);
-        const progression = pick(music.progressions);
-        let lines;
+        const progression: string[] = pick(music.progressions);
+        let lines: string[];
         if (role === 'chorus') {
           lines = chorusLines.slice();
         } else if (role === 'bridge') {
           verseCounter.bridge += 1;
           const r = rhymeWord(verseCounter.bridge + 3);
           lines = [
-            fill(BRIDGE_LINES[(verseCounter.bridge - 1) % BRIDGE_LINES.length], r),
-            fill(BRIDGE_LINES[((verseCounter.bridge - 1) + 1) % BRIDGE_LINES.length], r),
+            fill(BRIDGE_LINES[(verseCounter.bridge - 1) % BRIDGE_LINES.length], r, pick, bank),
+            fill(BRIDGE_LINES[((verseCounter.bridge - 1) + 1) % BRIDGE_LINES.length], r, pick, bank),
           ];
         } else if (role === 'intro') {
-          lines = [fill(INTRO_LINES[0], ''), fill(INTRO_LINES[1], '')];
+          lines = [fill(INTRO_LINES[0], '', pick, bank), fill(INTRO_LINES[1], '', pick, bank)];
         } else if (role === 'outro') {
-          lines = [fill(OUTRO_LINES[0], ''), fill(OUTRO_LINES[1], '')];
+          lines = [fill(OUTRO_LINES[0], '', pick, bank), fill(OUTRO_LINES[1], '', pick, bank)];
         } else {
           lines = buildVerse();
         }
@@ -621,13 +426,13 @@ export const musicalCoCreation = createDeclarativeCodeSkill({
         };
       });
 
-      const chordVocabulary = [];
+      const chordVocabulary: string[] = [];
       sections.forEach(function (s) {
         s.chordProgression.forEach(function (c) { if (chordVocabulary.indexOf(c) === -1) chordVocabulary.push(c); });
       });
 
       const verseSections = sections.filter(function (s) { return s.role === 'verse'; });
-      const distinctVerseLines = {};
+      const distinctVerseLines: Record<string, boolean> = {};
       verseSections.forEach(function (s) { s.lines.forEach(function (l) { distinctVerseLines[l] = true; }); });
       const totalVerseLines = verseSections.reduce(function (sum, s) { return sum + s.lines.length; }, 0);
 
@@ -640,7 +445,7 @@ export const musicalCoCreation = createDeclarativeCodeSkill({
       const formattedSong = header + '\n\n--- LYRICS & CHORDS ---\n\n' + fullText + '\n\n--- BEAT SHEET ---\n'
         + beatSheet.map(function (b) { return b.order + '. ' + b.section.toUpperCase() + ' [' + b.role + '] ' + b.chordProgression + ' - ' + b.musicalFocus; }).join('\n');
 
-      const syllableProfile = [];
+      const syllableProfile: Array<{ section: string; line: number; text: string; syllables: number }> = [];
       sections.forEach(function (s) {
         s.lines.forEach(function (l, i) {
           syllableProfile.push({ section: s.section, line: i + 1, text: l, syllables: syllables(l) });
@@ -677,7 +482,7 @@ export const musicalCoCreation = createDeclarativeCodeSkill({
         createdAt: new Date().toISOString(),
       };
 
-      const result = { success: true, data: { draft: draft }, present: [{ id: 'song', title: topic, kind: 'text', body: formattedSong }] };
+      const result: { success: boolean; data: { draft: any; storePath?: string }; present: any[] } = { success: true, data: { draft: draft }, present: [{ id: 'song', title: topic, kind: 'text', body: formattedSong }] };
       if (input.save !== false) {
         const store = ctx.store.load('drafts', []);
         store.push(draft);
@@ -686,5 +491,5 @@ export const musicalCoCreation = createDeclarativeCodeSkill({
       }
 
       return result;
-    }
-  });
+    },
+});
