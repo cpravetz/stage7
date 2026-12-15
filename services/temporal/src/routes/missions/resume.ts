@@ -46,7 +46,7 @@ export async function handleResumeMission(
   }
 }
 
-function assertClarificationAnswers(value: unknown): void {
+function assertClarificationAnswers(value: unknown): asserts value is string[] | undefined {
   if (
     value !== undefined &&
     (!Array.isArray(value) ||
@@ -57,34 +57,34 @@ function assertClarificationAnswers(value: unknown): void {
   }
 }
 
-function assertInteractionResponse(value: unknown): void {
+function assertInteractionResponse(value: unknown): asserts value is string | undefined {
   if (value !== undefined && (typeof value !== "string" || !value.trim())) {
     throw Stage7Error.badRequest("interactionResponse must be a non-empty string");
   }
 }
 
-function assertUseConfiguredCredentials(value: unknown): void {
+function assertUseConfiguredCredentials(value: unknown): asserts value is boolean | undefined {
   if (value !== undefined && typeof value !== "boolean") {
     throw Stage7Error.badRequest("useConfiguredCredentials must be a boolean");
   }
 }
 
-function assertPermissionDecision(value: unknown): void {
+function assertPermissionDecision(value: unknown): asserts value is "granted" | "denied" | undefined {
   if (value !== undefined && value !== "granted" && value !== "denied") {
     throw Stage7Error.badRequest("permissionDecision must be granted or denied");
   }
 }
 
-function assertPermissionScope(value: unknown): void {
+function assertPermissionScope(value: unknown): asserts value is "task" | "assistant" | "all_agents" | undefined {
   if (
     value !== undefined &&
-    !["task", "assistant", "all_agents"].includes(value as string)
+    value !== "task" && value !== "assistant" && value !== "all_agents"
   ) {
     throw Stage7Error.badRequest("permissionScope must be task, assistant, or all_agents");
   }
 }
 
-function validateResumeBody(body: ResumeBody): void {
+function validateResumeBody(body: ResumeBody): asserts body is ResumeBody & Omit<ResumeContinuation, "headers"> {
   assertClarificationAnswers(body.clarificationAnswers);
   assertInteractionResponse(body.interactionResponse);
   assertUseConfiguredCredentials(body.useConfiguredCredentials);
@@ -98,20 +98,17 @@ function parseResumeBody(body: ResumeBody, req: Request): ResumeContinuation {
   const { permissionDecision, permissionScope } = body;
   return {
     ...(clarificationAnswers
-      ? { clarificationAnswers: clarificationAnswers as string[] }
+      ? { clarificationAnswers }
       : {}),
     ...(interactionResponse ? { interactionResponse } : {}),
     ...(useConfiguredCredentials !== undefined
       ? { useConfiguredCredentials }
       : {}),
     ...(permissionDecision
-      ? { permissionDecision: permissionDecision as "granted" | "denied" }
+      ? { permissionDecision }
       : {}),
     ...(permissionScope
-      ? {
-          permissionScope:
-            permissionScope as ResumeContinuation["permissionScope"],
-        }
+      ? { permissionScope }
       : {}),
     headers: continuationHeaders(req),
   };

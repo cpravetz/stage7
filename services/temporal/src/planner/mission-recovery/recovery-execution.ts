@@ -355,9 +355,10 @@ type RecordRecoveryOutcomeArgs = {
   lastRecoveryIssue: string
 }
 
-function applyRecoveryOutcome(args: RecordRecoveryOutcomeArgs, completedAt: number): { pendingArtifactNames: string[]; lastRecoveryIssue: string } {
+function applyRecoveryOutcome(args: RecordRecoveryOutcomeArgs, completedAt: number): { pendingArtifactNames: string[]; lastRecoveryIssue: string; status: 'completed' | 'incomplete' | 'failed' } {
   const { recoveryTask, expectedArtifacts, artifactAttempts, result, failure } = args
-  recoveryTask.status = result ? (result.incompleteReason ? 'incomplete' : 'completed') : 'failed'
+  const status = result ? (result.incompleteReason ? 'incomplete' : 'completed') : 'failed'
+  recoveryTask.status = status
   recoveryTask.completedAt = completedAt
   recoveryTask.output = result?.output || failure
   const lastRecoveryIssue = failure || result?.incompleteReason || ''
@@ -367,7 +368,7 @@ function applyRecoveryOutcome(args: RecordRecoveryOutcomeArgs, completedAt: numb
   const stillMissing = new Set(missingExpectedArtifacts(recoveryTask.artifacts, expectedArtifacts))
   const pendingArtifactNames = args.pendingArtifactNames.filter((name) => stillMissing.has(name))
   if (stillMissing.size === 0) artifactAttempts.clear()
-  return { pendingArtifactNames, lastRecoveryIssue }
+  return { pendingArtifactNames, lastRecoveryIssue, status }
 }
 
 function applyRecoveryPhaseOutcome(args: RecordRecoveryOutcomeArgs): void {
@@ -436,7 +437,7 @@ async function recordRecoveryOutcome(args: RecordRecoveryOutcomeArgs): Promise<{
   })
   phaseOutput.tasks.push({
     taskId: recoveryTask.id,
-    status: recoveryTask.status,
+    status: outcome.status,
     artifacts: recoveryTask.artifacts,
     output: recoveryTask.output,
   })

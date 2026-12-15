@@ -127,12 +127,6 @@ export class MissionAgentRuntimeFacade {
   private runtimeContext: MissionAgentRuntimeContext;
 
   constructor(config: MissionAgentConfig) {
-    this.initFields(config);
-    this.initBrainClient();
-    this.runtimeContext = this.buildRuntimeContext();
-  }
-
-  private initFields(config: MissionAgentConfig): void {
     this.missionId = config.missionId;
     this.tenantId = config.tenantId;
     this.agentApi = new AgentApi({ missionId: config.missionId, agentRuntimeUrl: config.agentRuntimeUrl });
@@ -146,9 +140,11 @@ export class MissionAgentRuntimeFacade {
     this.missionRetryCount = missionRetryCountFromConfig(config);
     this.agentCache = new Map();
     this.taskAgentMap = new Map();
+    this.brainClient = this.createBrainClient();
+    this.runtimeContext = this.buildRuntimeContext();
   }
 
-  private initBrainClient(): void {
+  private createBrainClient(): BrainClient {
     const self = this;
     const brainAdapter = createBrainAdapter({
       missionId: self.missionId,
@@ -158,7 +154,7 @@ export class MissionAgentRuntimeFacade {
       DEFAULT_AGENT_EXECUTION_POLICY,
       BRAIN_ROUTING_SESSION_CONTEXT_KEY,
     });
-    this.brainClient = new BrainClient(brainAdapter);
+    return new BrainClient(brainAdapter);
   }
 
   private buildRuntimeContext(): MissionAgentRuntimeContext {

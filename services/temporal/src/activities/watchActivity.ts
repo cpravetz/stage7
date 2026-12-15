@@ -12,6 +12,19 @@ const DEFAULT_WATCH_ASSISTANT = 'watch-runner'
 
 const artifactsUrl = (): string => process.env.ARTIFACTS_URL || ''
 
+type WatchRunResult = {
+  success: boolean
+  runId: string
+  skill: string
+  runAt: string
+  persisted: boolean
+  lastRunRecorded: boolean
+  error?: string | null
+  result?: Record<string, unknown> | null
+  skipped?: boolean
+  fingerprint?: string
+}
+
 export function stableWatchFingerprint(value: unknown): string {
   const canonical = (candidate: unknown): unknown => {
     if (Array.isArray(candidate)) return candidate.map(canonical)
@@ -258,7 +271,7 @@ async function recordWatchLastRun(args: {
   }
 }
 
-export async function runWatchActivity(input: { watchId: string }) {
+export async function runWatchActivity(input: { watchId: string }): Promise<WatchRunResult> {
   const { watchId } = input
   const base = artifactsUrl()
   const toolExecutorUrl = process.env.TOOL_EXECUTOR_URL || 'http://tool-executor:3500'
