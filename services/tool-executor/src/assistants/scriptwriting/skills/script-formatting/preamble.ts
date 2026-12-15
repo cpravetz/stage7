@@ -10,6 +10,8 @@ import {
   parseScreenplayElements,
   renderStandardLayout,
   renderFountainLayout,
+} from "./helpers";
+import {
   countScreenplayWords,
   estimateScreenplayPages,
   assembleFormattedBody,
@@ -17,7 +19,7 @@ import {
   buildFormatChecks,
   dispatchScriptSubmission,
   buildFormattingReport,
-} from "./helpers";
+} from "./submission";
 
 /** Preamble for the script formatting & submission manager skill. */
 export const SCRIPT_FORMATTING_PREAMBLE = serializePreamble([

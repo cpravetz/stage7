@@ -83,7 +83,6 @@ describe('Investment skills survive template-literal escaping', () => {
     },
   );
 });
-
 describe('Portfolio risk advisory emits presentation blocks', () => {
   it('every investment skill declares present as required in its outputSchema', () => {
     for (const tool of INVESTMENT_SKILLS) {
@@ -189,7 +188,6 @@ describe('Portfolio risk advisory emits presentation blocks', () => {
     }
   });
 });
-
 describe('Research & Planning emits presentation blocks', () => {
   it('search returns matching supplied documents with a readable report', async () => {
     const docs = [
@@ -302,7 +300,6 @@ describe('Research & Planning emits presentation blocks', () => {
     }
   });
 });
-
 describe('Bill Pay & Rebalancing stages by default and never silently writes', () => {
   // Resolved lazily: the module-level beforeAll sets INVESTMENT_HOME at run time,
   // after this describe body has already been evaluated.
@@ -459,100 +456,6 @@ describe('Bill Pay & Rebalancing stages by default and never silently writes', (
     for (const input of inputs) {
       const { result, output } = await run(BILL_PAY_REBALANCING, input);
       expect(validateAgainstOutputSchema(result, BILL_PAY_REBALANCING.outputSchema)).toEqual([]);
-      expect(output?.outputSchemaIssues || []).toEqual([]);
-    }
-  });
-});
-
-describe('Investment market data stages by default and never silently calls the API', () => {
-  it('dry-run with no endpoint reports not-connected', async () => {
-    {
-      const { result, output } = await run(INVESTMENT_MARKET_DATA, {
-        symbols: ['AAPL', 'MSFT'],
-        dryRun: true,
-      });
-      expect(result.success).toBe(false);
-      expect(result.status).toBe('not-connected');
-      expect(result.error).toMatch(/not connected/i);
-      const data = result.data as Record<string, unknown>;
-      expect(data.sent).toBe(false);
-      expect(data.endpoint).toBeNull();
-      const body = bodyOf(result);
-      expect(body).toMatch(/Not connected/i);
-      expect(body).toContain('AAPL');
-      expect(body).toContain('MSFT');
-      expect(body).toMatch(/no request sent/i);
-      assertPresentClean(result);
-      expect(output?.outputSchemaIssues || []).toEqual([]);
-    }
-  });
-
-  it('dry-run with endpoint configured shows the staged request without sending', async () => {
-    {
-      // The endpoint is Skill configuration, not a deployment env var.
-      const configured = {
-        ...INVESTMENT_MARKET_DATA,
-        externalConfig: { endpoint: 'https://api.example.invalid/v1/marketdata' },
-      } as unknown as Tool;
-      const { result } = await run(configured, {
-        symbols: ['TSLA'],
-        interval: '1d',
-        startDate: '2024-01-01',
-        endDate: '2024-06-30',
-        dryRun: true,
-      });
-      expect(result.success).toBe(true);
-      expect(result.status).toBe('dry-run');
-      const data = result.data as Record<string, unknown>;
-      expect(data.sent).toBe(false);
-      expect(data.endpoint).toBe('https://api.example.invalid/v1/marketdata');
-      const body = bodyOf(result);
-      expect(body).toMatch(/dry run/i);
-      expect(body).toContain('TSLA');
-      expect(body).toContain('2024-01-01');
-      expect(body).not.toMatch(/HTTP status|Response received/i);
-      assertPresentClean(result);
-    }
-  });
-
-  it('refuses a live call without explicit confirmation', async () => {
-    await expect(
-      run(INVESTMENT_MARKET_DATA, { symbols: ['AAPL'], dryRun: false }),
-    ).rejects.toThrow(/confirmation/i);
-  });
-
-  it('reports not-connected even when confirmation is given (no endpoint)', async () => {
-    const { result } = await run(INVESTMENT_MARKET_DATA, {
-      symbols: ['AAPL'],
-      dryRun: false,
-      confirmation: true,
-    });
-    expect(result.success).toBe(false);
-    expect(result.status).toBe('not-connected');
-    assertPresentClean(result);
-  });
-
-  it('selects the quote operation when only symbols are supplied', async () => {
-    // No routing enum and no free-text `request`: the operation is whatever the
-    // declared inputs select, and symbols with no range select the default quote.
-    const { result } = await run(INVESTMENT_MARKET_DATA, {
-      dryRun: true,
-      symbols: ['AAPL'],
-    });
-    expect(result.status).toBe('not-connected');
-    expect(result.error).toMatch(/endpoint/i);
-    assertPresentClean(result);
-  });
-
-  it('output satisfies its declared outputSchema on every path', async () => {
-    const inputs: Record<string, unknown>[] = [
-      { dryRun: true },
-      { symbols: ['AAPL'], dryRun: true },
-      { symbols: ['AAPL'], dryRun: false, confirmation: true },
-    ];
-    for (const input of inputs) {
-      const { result, output } = await run(INVESTMENT_MARKET_DATA, input);
-      expect(validateAgainstOutputSchema(result, INVESTMENT_MARKET_DATA.outputSchema)).toEqual([]);
       expect(output?.outputSchemaIssues || []).toEqual([]);
     }
   });

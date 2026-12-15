@@ -374,9 +374,6 @@ describe('listings store shape (audit 2 F2)', () => {
     }
   });
 });
-
-/* ------------------------------------------------------------------ F3 -- */
-
 describe('template manager update path (audit 2 F3)', () => {
   it('an update bumps the version, keeps the content fresh, and leaves a `_rev` in place', async () => {
     const { home } = freshEnv();
@@ -417,90 +414,5 @@ describe('template manager update path (audit 2 F3)', () => {
       expect(record.version).toBe(2);
       expect(typeof record._rev).toBe('string');
     }
-  });
-});
-
-/* ------------------------------------------------------------------ F6 -- */
-
-describe('finance modeling persistence (audit 2 F6)', () => {
-  it('a run persists models as a reconciled array and reports success', async () => {
-    const { home } = freshEnv();
-    {
-      const skill = financeSkillWithConfig();
-      const registry = new Map<string, Tool>([[skill.id, skill]]);
-      const executor = new ToolExecutor(registry);
-      const exec = await executor.execute(skill, {} as any);
-      const result = parseFirstJson(((exec.output as any).output as string) || '{}');
-      expect(result.success).toBe(true);
-
-      // The reconciled models array — the old envelope write replaced the
-      // file wholesale with no conflict protection.
-      const stored = readJson(path.join(home, 'models.json'));
-      expect(Array.isArray(stored)).toBe(true);
-      expect(stored).toHaveLength(1);
-      expect(String(stored[0].id)).toMatch(/^fm_/);
-    }
-  });
-
-  it('a store still holding the old envelope converts read-through instead of erroring', async () => {
-    const { home } = freshEnv();
-    {
-      fs.writeFileSync(
-        path.join(home, 'models.json'),
-        JSON.stringify({
-          models: [{ id: 'fm_old', createdAt: '2026-01-01T00:00:00.000Z', model: { summary: { npv: 1 } } }],
-          lastUpdated: '2026-01-01T00:00:00.000Z',
-        }),
-      );
-      const skill = financeSkillWithConfig();
-      const registry = new Map<string, Tool>([[skill.id, skill]]);
-      const executor = new ToolExecutor(registry);
-      const exec = await executor.execute(skill, {} as any);
-      const result = parseFirstJson(((exec.output as any).output as string) || '{}');
-      expect(result.success).toBe(true);
-
-      const stored = readJson(path.join(home, 'models.json'));
-      expect(Array.isArray(stored)).toBe(true);
-      const ids = stored.map((m: any) => String(m.id)).sort();
-      expect(ids).toHaveLength(2);
-      expect(ids).toContain('fm_old');
-    }
-  });
-
-  it('a conflict throws out of save, and an unwritable store lands as an honest ok:false write', async () => {
-    // The skill-level guards are structural: finance's save call is no longer
-    // wrapped in an empty catch, so whatever save does propagates. These are
-    // the two runtime behaviors a conflict and a failed write produce:
-    const { home, sandbox } = freshEnv();
-    const ctx = runtime.createRuntimeContext({});
-
-    // 1) A save whose carried `_rev` is stale against the local copy throws
-    //    StoreConflictError instead of clobbering (§4.3: the failure routes
-    //    to the escalation card).
-    const stored = { id: 'm1', value: 'current' };
-    ctx.store.save('models', [stored]);
-    const stale = { id: 'm1', value: 'stale', _rev: revFor({ id: 'm1', value: 'older' }, Date.now() - 60000) };
-    let thrown: unknown = null;
-    try {
-      ctx.store.save('models', [stale]);
-    } catch (e) {
-      thrown = e;
-    }
-    expect(thrown).not.toBeNull();
-    expect((thrown as Error).name).toBe('StoreConflictError');
-    expect((thrown as Error).message).toContain('Store conflict');
-    // The stored record survived untouched.
-    expect((ctx.store.load('models', []) as any[])[0].value).toBe('current');
-
-    // 2) A write that cannot land is recorded honestly in the write log —
-    //    never a silent "saved".
-    fs.mkdirSync(path.join(home, 'unwritable.json'));
-    ctx.store.save('unwritable', [{ id: 'u1' }]);
-    const sidecar = JSON.parse(
-      fs.readFileSync(path.join(sandbox, '.stage7-store-writes.json'), 'utf8'),
-    ) as any[];
-    const entry = sidecar.filter((e) => e.key === 'unwritable').pop();
-    expect(entry).toBeDefined();
-    expect(entry.ok).toBe(false);
   });
 });

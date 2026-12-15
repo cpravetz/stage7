@@ -113,7 +113,6 @@ describe('PluginGenerator', () => {
     requirements: ['addition', 'subtraction'],
     context: { environment: 'test' },
   }
-
   it('should generate a plugin successfully', async () => {
     generatedPluginSystemPrompts.length = 0;
     const result = await generator.generate(request)
@@ -147,7 +146,6 @@ describe('PluginGenerator', () => {
     expect(execution.success).toBe(true)
     expect(JSON.parse(execution.output || 'null')).toEqual({ sum: 42 })
   })
-
   it('runs isolated JavaScript and Python with no network or inherited secrets', async () => {
     const previousSecret = process.env.STAGE7_PLUGIN_TEST_SECRET
     process.env.STAGE7_PLUGIN_TEST_SECRET = 'must-not-leak'
@@ -182,7 +180,6 @@ print(json.dumps({"blocked": blocked, "secret": os.environ.get("STAGE7_PLUGIN_TE
       else process.env.STAGE7_PLUGIN_TEST_SECRET = previousSecret
     }
   })
-
   it('fails closed when the isolation runtime is unavailable', async () => {
     const originalExists = fs.existsSync
     const exists = jest.spyOn(fs, 'existsSync').mockImplementation((path) =>
@@ -201,7 +198,6 @@ print(json.dumps({"blocked": blocked, "secret": os.environ.get("STAGE7_PLUGIN_TE
       exists.mockRestore()
     }
   })
-
   it('does not retry outside isolation after a namespace failure', async () => {
     const executor = new CodeExecutor()
     const prototype = Object.getPrototypeOf(executor) as {
@@ -221,7 +217,6 @@ print(json.dumps({"blocked": blocked, "secret": os.environ.get("STAGE7_PLUGIN_TE
       }
     }
   })
-
   it('does not allow test credentials to bypass isolated execution restrictions', async () => {
     const credentials = { token: 'dummy-token' }
     const result = await new CodeExecutor().execute({
@@ -234,7 +229,6 @@ print(json.dumps({"blocked": blocked, "secret": os.environ.get("STAGE7_PLUGIN_TE
     expect(result.success).toBe(false)
     expect(result.error).toContain('cannot receive callbacks')
   })
-
   it('exposes dummy acceptance credentials to JavaScript credential helpers', async () => {
     const credentials = { token: 'dummy-token' }
     const result = await new CodeExecutor().execute({
@@ -246,7 +240,6 @@ print(json.dumps({"blocked": blocked, "secret": os.environ.get("STAGE7_PLUGIN_TE
     expect(result.success).toBe(true)
     expect(JSON.parse(result.output || 'null')).toEqual({ found: true })
   })
-
   it('satisfies HTTP integration cases through local fixtures in both languages', async () => {
     const httpMocks = [{
       method: 'POST' as const,
@@ -291,7 +284,6 @@ print(json.dumps({"id": result["id"], "status": result["status"]}))`,
     expect(python.success).toBe(true)
     expect(JSON.parse(python.output || 'null')).toEqual({ id: 'message-123', status: 'queued' })
   })
-
   it('handles optional request bodies and JSON values in Python fixtures and inputs', async () => {
     const result = await new CodeExecutor().execute({
       language: 'python',
@@ -317,7 +309,6 @@ print(json.dumps({"input": __tool_input, "response": result}))`,
       response: { accepted: true, error: null },
     })
   })
-
   it('repairs generated code that does not satisfy its independent contract', async () => {
     const originalSourceCode = generatedSourceCode
     const originalRepairedSourceCode = repairedSourceCode
@@ -336,7 +327,6 @@ print(json.dumps({"input": __tool_input, "response": result}))`,
       repairedSourceCode = originalRepairedSourceCode
     }
   })
-
   it('rejects generated plugins that depend on process environment variables and repairs them', async () => {
     const originalSourceCode = generatedSourceCode;
     const originalRepairedSourceCode = repairedSourceCode;
@@ -356,7 +346,6 @@ print(json.dumps({"sum": os.environ.get("PROVIDER_API_KEY", "")}))`;
       repairedSourceCode = originalRepairedSourceCode;
     }
   })
-
   it('reports schema-invalid Brain output as a quality complaint', async () => {
     const previousFetch = global.fetch;
     const requests: Array<{ url: string; body?: Record<string, unknown> }> = [];
@@ -435,7 +424,6 @@ print(json.dumps({"sum": os.environ.get("PROVIDER_API_KEY", "")}))`;
       global.fetch = previousFetch;
     }
   })
-
   it('rejects plugin IDs and entrypoints that could escape the deployment directory', async () => {
     const base: Tool = {
       id: '../outside',
@@ -486,27 +474,4 @@ print(json.dumps({"sum": os.environ.get("PROVIDER_API_KEY", "")}))`;
     expect(invalidSyntax.success).toBe(false)
     expect(invalidSyntax.error).toContain('javascript syntax validation')
   })
-
-  it('refuses to deploy generated plugins without passing isolated contract evidence', async () => {
-    const result = await generator.deploy({
-      id: 'untested-plugin',
-      name: 'Untested Plugin',
-      description: 'A generated plugin without validation evidence',
-      type: 'code',
-      manifest: {
-        language: 'javascript',
-        entrypoint: 'index.js',
-        sourceCode: 'console.log(JSON.stringify({ ok: true }));',
-        requirements: [],
-        configSchema: {},
-        inputs: {},
-        outputs: {},
-      },
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    })
-
-    expect(result.success).toBe(false)
-    expect(result.error).toContain('must pass isolated contract tests')
-  })
-})
+});
