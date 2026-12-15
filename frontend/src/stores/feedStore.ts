@@ -1,6 +1,11 @@
 import { create } from 'zustand';
-import { agentDisplayName, missionAgentRoleLabel, sanitizeAgentMessage } from '../utils/missionEvents';
-import { deriveFeedMessage } from './feedMessage';
+import { agentDisplayName, missionAgentRoleLabel } from '../utils/missionEvents';
+import {
+  buildNormalizedMeta,
+  resolveFeedMessage,
+  resolveFeedSource,
+  sanitizeFeedMessage,
+} from './feedNormalize';
 
 export type FeedEventType =
   | 'log'
@@ -112,54 +117,12 @@ export function normalize(raw: unknown): FeedEvent | null {
   const timestamp = (r.timestamp as number) || Date.now();
   const missionId = (r.missionId as string) || (data.missionId as string) || undefined;
 
-  let source = (r.source as string) || 'mission';
-  if (!r.source) {
-    // For task/agent events, prioritize agentRole as the source for proper grouping
-    if ((data.agentRole as string) || (data.assistantId as string)) {
-      source = (data.agentRole as string) || (data.assistantId as string);
-    } else if (missionId) {
-      source = `mission:${missionId}`;
-    } else if (type.startsWith('mission_') || type.startsWith('phase_') || type.startsWith('task_') || type.startsWith('planner_') || type.startsWith('plan_') || type === 'brain_error') {
-      source = 'orchestrator';
-    }
-  }
-
-  let message = (r.message as string) || '';
-  if (!message) {
-    message = deriveFeedMessage(type, data, r);
-  }
-
-  // Monologue events ARE reasoning — they must never be sanitized or replaced
-  // with fallback text. The Agents view ReasoningBox depends on the thought
-  // field flowing through intact. Only conversational agent messages and task
-  // outcome messages are sanitized.
-  const isAgentAuthoredMessage = type === 'assistant'
-    || type === 'agent_delegation'
-    || type === 'agent_acknowledgement'
-    || type === 'agent_response'
-    || type === 'agent_error'
-    || type === 'task_completed'
-    || type === 'task_incomplete'
-    || type === 'task_failed';
-  if (isAgentAuthoredMessage) {
-    message = sanitizeAgentMessage(
-      message,
-      type === 'agent_error'
-        ? 'An Agent reported an error.'
-        : type.startsWith('task_')
-          ? 'An Agent completed a task step.'
-          : 'An Agent responded.',
-    ).text;
-  }
-
-  const normalizedMeta: Record<string, unknown> = data && Object.keys(data).length ? { ...data } : {};
-  const nested = normalizedMeta.data as Record<string, unknown> | undefined;
-  if (typeof normalizedMeta.thought !== 'string' && nested && typeof nested.thought === 'string') normalizedMeta.thought = nested.thought;
-  if (typeof normalizedMeta.reason !== 'string' && nested && typeof nested.reason === 'string') normalizedMeta.reason = nested.reason;
-  if (typeof normalizedMeta.text !== 'string' && nested && typeof nested.text === 'string') normalizedMeta.text = nested.text;
-  if (type === 'planner_progress' && typeof normalizedMeta.thought !== 'string' && typeof normalizedMeta.reason === 'string') {
-    normalizedMeta.thought = normalizedMeta.reason;
-  }
+  const source = resolveFeedSource(r, data, missionId, type);
+  const message = sanitizeFeedMessage(
+    resolveFeedMessage(r, type, data),
+    type,
+  );
+  const normalizedMeta = buildNormalizedMeta(data, type);
 
   return {
     id: (r.id as string) || stableId(type, timestamp, data),

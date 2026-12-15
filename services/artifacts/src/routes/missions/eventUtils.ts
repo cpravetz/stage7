@@ -46,68 +46,66 @@ export function sanitizeMissionEventForConversation(event: any): any {
   return event;
 }
 
-export function deriveEventsFromMissionState(state: any): Array<{ type: string; timestamp: number; data: Record<string, unknown> }> {
-  if (!state) return [];
-  const events: Array<{ type: string; timestamp: number; data: Record<string, unknown> }> = [];
-  const startedAt = state.startedAt ? new Date(state.startedAt).getTime() : Date.now();
-  events.push({ type: 'mission_started', timestamp: startedAt, data: { prompt: state.input?.prompt } });
-  const output = state.output;
-  if (!output || typeof output !== 'object') return events;
-  const phases = (output as { phases?: Array<{ phaseId: string; name?: string; status: string; tasks?: Array<{ taskId: string; status: string; output?: string }> }> }).phases || [];
-  let cursor = startedAt;
-  if (phases.length > 0) {
-    for (const phase of phases) {
-      cursor += 1000;
-      events.push({ type: 'phase_started', timestamp: cursor, data: { phaseId: phase.phaseId, phaseName: phase.name } });
-      for (const task of phase.tasks || []) {
-        cursor += 500;
-        events.push({
-          type: task.status === 'failed' ? 'task_failed' : task.status === 'incomplete' ? 'task_incomplete' : task.status === 'completed' ? 'task_completed' : 'task_started',
-          timestamp: cursor,
-          data: { phaseId: phase.phaseId, taskId: task.taskId, output: task.output },
-        });
-      }
-      cursor += 1000;
-      events.push({ type: 'phase_completed', timestamp: cursor, data: { phaseId: phase.phaseId, phaseName: phase.name } });
+type DerivedEvent = { type: string; timestamp: number; data: Record<string, unknown> };
+
+function outputPhaseEvents(phases: any[], events: DerivedEvent[], cursor: { value: number }): void {
+  for (const phase of phases) {
+    cursor.value += 1000;
+    events.push({ type: 'phase_started', timestamp: cursor.value, data: { phaseId: phase.phaseId, phaseName: phase.name } });
+    for (const task of phase.tasks || []) {
+      cursor.value += 500;
+      events.push({
+        type: task.status === 'failed' ? 'task_failed' : task.status === 'incomplete' ? 'task_incomplete' : task.status === 'completed' ? 'task_completed' : 'task_started',
+        timestamp: cursor.value,
+        data: { phaseId: phase.phaseId, taskId: task.taskId, output: task.output },
+      });
     }
-  } else {
-    const plan = (output as { plan?: { phases?: Array<{ id: string; name?: string; tasks?: Array<{ id: string; title?: string; agentRole?: string }> }> } }).plan;
-    if (plan?.phases) {
-      for (const phase of plan.phases) {
-        cursor += 1000;
-        events.push({ type: 'phase_started', timestamp: cursor, data: { phaseId: phase.id, phaseName: phase.name } });
-        for (const task of phase.tasks || []) {
-          cursor += 500;
-          events.push({
-            type: 'task_completed',
-            timestamp: cursor,
-            data: { phaseId: phase.id, taskId: task.id, taskTitle: task.title, agentRole: task.agentRole },
-          });
-        }
-        cursor += 1000;
-        events.push({ type: 'phase_completed', timestamp: cursor, data: { phaseId: phase.id, phaseName: phase.name } });
-      }
-    }
+    cursor.value += 1000;
+    events.push({ type: 'phase_completed', timestamp: cursor.value, data: { phaseId: phase.phaseId, phaseName: phase.name } });
   }
+}
+
+function planPhaseEvents(planPhases: any[], events: DerivedEvent[], cursor: { value: number }): void {
+  for (const phase of planPhases) {
+    cursor.value += 1000;
+    events.push({ type: 'phase_started', timestamp: cursor.value, data: { phaseId: phase.id, phaseName: phase.name } });
+    for (const task of phase.tasks || []) {
+      cursor.value += 500;
+      events.push({
+        type: 'task_completed',
+        timestamp: cursor.value,
+        data: { phaseId: phase.id, taskId: task.id, taskTitle: task.title, agentRole: task.agentRole },
+      });
+    }
+    cursor.value += 1000;
+    events.push({ type: 'phase_completed', timestamp: cursor.value, data: { phaseId: phase.id, phaseName: phase.name } });
+  }
+}
+
+function storedIncompleteGaps(state: any): string[] {
+  return Array.isArray(state.output?.outputs?.gaps)
+    ? state.output.outputs.gaps.filter(
+        (gap: unknown): gap is string => typeof gap === 'string' && gap.trim().length > 0,
+      )
+    : [];
+}
+
+function terminalStateEvent(state: any, events: DerivedEvent[], cursor: { value: number }): void {
   if (state.status === 'completed') {
-    cursor += 1000;
-    events.push({ type: 'mission_completed', timestamp: cursor, data: {} });
+    cursor.value += 1000;
+    events.push({ type: 'mission_completed', timestamp: cursor.value, data: {} });
   } else if (state.status === 'failed') {
-    cursor += 1000;
-    events.push({ type: 'mission_failed', timestamp: cursor, data: { error: state.error } });
+    cursor.value += 1000;
+    events.push({ type: 'mission_failed', timestamp: cursor.value, data: { error: state.error } });
   } else if (state.status === 'canceled') {
-    cursor += 1000;
-    events.push({ type: 'mission_failed', timestamp: cursor, data: { error: 'Mission canceled' } });
+    cursor.value += 1000;
+    events.push({ type: 'mission_failed', timestamp: cursor.value, data: { error: 'Mission canceled' } });
   } else if (state.status === 'incomplete') {
-    cursor += 1000;
-    const storedGaps = Array.isArray(state.output?.outputs?.gaps)
-      ? state.output.outputs.gaps.filter(
-          (gap: unknown): gap is string => typeof gap === 'string' && gap.trim().length > 0,
-        )
-      : [];
+    cursor.value += 1000;
+    const storedGaps = storedIncompleteGaps(state);
     events.push({
       type: 'mission_incomplete',
-      timestamp: cursor,
+      timestamp: cursor.value,
       data: {
         error: state.error,
         reason: storedGaps.join('; ') || state.output?.outputs?.reason || 'Outputs did not satisfy the mission goal',
@@ -115,8 +113,26 @@ export function deriveEventsFromMissionState(state: any): Array<{ type: string; 
       },
     });
   } else if (state.status === 'awaiting_review') {
-    cursor += 1000;
-    events.push({ type: 'mission_needs_review', timestamp: cursor, data: { reason: state.output?.outputs?.reason || 'Awaiting user review' } });
+    cursor.value += 1000;
+    events.push({ type: 'mission_needs_review', timestamp: cursor.value, data: { reason: state.output?.outputs?.reason || 'Awaiting user review' } });
   }
+}
+
+export function deriveEventsFromMissionState(state: any): Array<DerivedEvent> {
+  if (!state) return [];
+  const events: DerivedEvent[] = [];
+  const startedAt = state.startedAt ? new Date(state.startedAt).getTime() : Date.now();
+  events.push({ type: 'mission_started', timestamp: startedAt, data: { prompt: state.input?.prompt } });
+  const output = state.output;
+  if (!output || typeof output !== 'object') return events;
+  const phases = (output as { phases?: any[] }).phases || [];
+  const cursor = { value: startedAt };
+  if (phases.length > 0) {
+    outputPhaseEvents(phases, events, cursor);
+  } else {
+    const plan = (output as { plan?: { phases?: any[] } }).plan;
+    if (plan?.phases) planPhaseEvents(plan.phases, events, cursor);
+  }
+  terminalStateEvent(state, events, cursor);
   return events;
 }

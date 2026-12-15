@@ -204,32 +204,48 @@ export function compactBrainRequest(input: {
   if (compacted) return done(compacted.body, state.systemPrompt, compacted.history)
   history = state.history
   req = requiredIndexes(history)
+  const finalStage = trimShrinkAndSplit({
+    history, req, input, maxBytes, tryBuild, state,
+  })
+  if (finalStage) return done(finalStage.body, finalStage.systemPrompt ?? state.systemPrompt, finalStage.history)
+  throwIrreducible(state.systemPrompt, state.history, attempt.bytes, maxBytes)
+}
 
-  // 3) trim system prompt/transcript scaffolding
+function trimShrinkAndSplit(args: {
+  history: ChatMessage[]
+  req: Set<number>
+  input: { systemPrompt: string; base: Record<string, unknown> }
+  maxBytes: number
+  tryBuild: TryBuild
+  state: { systemPrompt: string; history: ChatMessage[] }
+}): FitResult | null {
+  const { req, input, maxBytes, tryBuild, state } = args
+  let history = args.history
   const trimmed = trimSystemPromptUntilFits({ history, req, input, maxBytes, tryBuild, state })
-  if (trimmed) return done(trimmed.body, trimmed.systemPrompt ?? state.systemPrompt, trimmed.history)
+  if (trimmed) return trimmed
   history = state.history
-
-  // 4) best-effort shrink of required fields down to floor
   const preservedOnly = history.filter((_, i) => req.has(i))
   history = preservedOnly.length ? preservedOnly : [history[0]!]
-  const preservedReq = new Set(history.map((_, i) => i)) // all preserved now required
+  const preservedReq = new Set(history.map((_, i) => i))
   state.history = history
   const shrunkRequired = shrinkRequiredUntilFits({ history, preservedReq, input, maxBytes, tryBuild, state })
-  if (shrunkRequired) return done(shrunkRequired.body, shrunkRequired.systemPrompt ?? state.systemPrompt, shrunkRequired.history)
+  if (shrunkRequired) return shrunkRequired
   history = state.history
-
-  // 5) split the remaining byte budget between system prompt and messages.
   const split = splitBudgetLastResort({ systemPrompt: state.systemPrompt, history, input, maxBytes, tryBuild, state })
-  if (split) return done(split.body, split.systemPrompt ?? state.systemPrompt, split.history)
-  systemPrompt = state.systemPrompt
-  history = state.history
+  return split
+}
 
+function throwIrreducible(
+  systemPrompt: string,
+  history: ChatMessage[],
+  requestBytes: number,
+  maxBytes: number,
+): never {
   const irreducible: BrainRequestIrreducibleParts = {
     systemPromptBytes: byteLength(systemPrompt),
     transcriptBytes: byteLength(renderBrainTranscriptWithSuffix(history, '\n\nReply.')),
     preservedMessageIndexes: history.map((_, i) => i),
-    requestBytes: attempt.bytes,
+    requestBytes,
     limitBytes: maxBytes,
   }
   throw new BrainRequestIrreducibleError(

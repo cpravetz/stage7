@@ -13,6 +13,50 @@ export interface ServiceInfo {
 
 const REFRESH_INTERVAL = 20000;
 
+async function fetchServiceHealth(svc: ServiceInfo): Promise<ServiceInfo> {
+  try {
+    const res = await fetch(`/api/gateway/services/${svc.id}/health`, withAuthHeaders({
+      method: 'GET',
+    }));
+    if (res.ok) {
+      const health = await res.json();
+      return {
+        ...svc,
+        status: health.status || 'unknown',
+        lastChecked: health.lastChecked || Date.now(),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    ...svc,
+    status: 'unknown' as const,
+    lastChecked: Date.now(),
+  };
+}
+
+function useRunningInterval(hasRunning: boolean, setNow: (now: number) => void) {
+  useEffect(() => {
+    if (!hasRunning) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [hasRunning, setNow]);
+}
+
+function useAutoRefresh(loadServices: () => Promise<void>, fetchMissions: () => void, ensureConnected: () => void) {
+  useEffect(() => {
+    ensureConnected();
+    loadServices();
+    fetchMissions();
+    const interval = setInterval(() => {
+      loadServices();
+      fetchMissions();
+    }, REFRESH_INTERVAL);
+    return () => clearInterval(interval);
+  }, [loadServices, fetchMissions, ensureConnected]);
+}
+
 export function useDashboardData() {
   const [services, setServices] = useState<ServiceInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,40 +75,13 @@ export function useDashboardData() {
 
   const [now, setNow] = useState(Date.now());
   const hasRunning = missions.some((m) => m.status === 'running');
-  useEffect(() => {
-    if (!hasRunning) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [hasRunning]);
+  useRunningInterval(hasRunning, setNow);
 
   const loadServices = useCallback(async () => {
     try {
       const data = await fetchJSON<{ services?: ServiceInfo[] }>(`/api/gateway/services`);
       const list = (data.services || []) as ServiceInfo[];
-      const withHealth = await Promise.all(
-        list.map(async (svc) => {
-          try {
-            const res = await fetch(`/api/gateway/services/${svc.id}/health`, withAuthHeaders({
-              method: 'GET',
-            }));
-            if (res.ok) {
-              const health = await res.json();
-              return {
-                ...svc,
-                status: health.status || 'unknown',
-                lastChecked: health.lastChecked || Date.now(),
-              };
-            }
-          } catch {
-            // ignore
-          }
-          return {
-            ...svc,
-            status: 'unknown' as const,
-            lastChecked: Date.now(),
-          };
-        })
-      );
+      const withHealth = await Promise.all(list.map(fetchServiceHealth));
       setServices(withHealth);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load services');
@@ -73,16 +90,7 @@ export function useDashboardData() {
     }
   }, []);
 
-  useEffect(() => {
-    ensureConnected();
-    loadServices();
-    fetchMissions();
-    const interval = setInterval(() => {
-      loadServices();
-      fetchMissions();
-    }, REFRESH_INTERVAL);
-    return () => clearInterval(interval);
-  }, [loadServices, fetchMissions, ensureConnected]);
+  useAutoRefresh(loadServices, fetchMissions, ensureConnected);
 
   return {
     services,

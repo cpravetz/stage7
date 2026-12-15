@@ -26,9 +26,7 @@ export interface TranscriptTurn {
 
 const MAX_PLANNER_PROGRESS_LINES = 12;
 
-function isMachineReadable(value: string): boolean {
-  return /^\s*[\[{]/.test(value);
-}
+import { friendlyToolMessage } from './transcriptToolMessage';
 
 function friendlyTaskMessage(value: string): string {
   const cleaned = stripInternalReasoning(value);
@@ -73,67 +71,6 @@ function friendlyTaskOutput(value: string): string {
   const readable = stripInternalReasoning(trimmed);
   if (!readable || isJsonPayload(readable) || isAgentConversationPayload(readable) || isInternalReasoning(readable)) return '';
   return readable;
-}
-
-function friendlyToolMessage(value: string): string {
-  const raw = (value || '').trim();
-  const uncertain = /The outcome of tool "([^"]+)" is uncertain; reconcile the recorded action before attempting another operation\.?/i;
-  const uncertainMatch = raw.match(uncertain);
-  const jsonStart = raw.search(/[\[{]/);
-  const jsonCandidate = jsonStart >= 0 ? raw.slice(jsonStart) : raw;
-  let parsed: unknown;
-  if (isMachineReadable(jsonCandidate)) {
-    try {
-      parsed = JSON.parse(jsonCandidate);
-    } catch {
-      // ignore
-    }
-  }
-
-  if (uncertainMatch || (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && (parsed as Record<string, unknown>).outcomeUnknown === true)) {
-    const record = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : undefined;
-    const nested = (v: unknown): Record<string, unknown> | undefined =>
-      v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
-    const tool = uncertainMatch?.[1]
-      || (typeof record?.tool === 'string' ? record.tool : 'tool');
-    const detailCandidates = [
-      nested(nested(record?.output)?.output)?.error,
-      nested(record?.output)?.error,
-      record?.error,
-      record?.message,
-      record?.reason,
-      nested(record?.output)?.message,
-    ];
-    let detail = '';
-    for (const candidate of detailCandidates) {
-      if (typeof candidate === 'string' && candidate.trim() && !/^\s*[\[{]/.test(candidate)) {
-        detail = candidate.trim();
-        break;
-      }
-    }
-    return detail
-      ? `The outcome of tool "${tool}" is uncertain; reconcile the recorded action before retrying. ${detail}`
-      : `The outcome of tool "${tool}" is uncertain; reconcile the recorded action before retrying.`;
-  }
-
-  if (!isMachineReadable(raw)) {
-    const readable = stripInternalReasoning(raw);
-    return readable || 'Working on the requested task.';
-  }
-  try {
-    const parsedValue: unknown = JSON.parse(raw);
-    if (parsedValue && typeof parsedValue === 'object' && !Array.isArray(parsedValue)) {
-      const tool = (parsedValue as Record<string, unknown>).tool;
-      if (tool === '__list_tools') return 'Checking which services are available.';
-      if (tool === '__create_tool') return 'Setting up a service for this task.';
-      if (typeof tool === 'string' && tool.trim()) return 'Using a configured service to complete the requested step.';
-    }
-  } catch {
-    return 'Working on the requested task.';
-  }
-  return 'Working on the requested task.';
 }
 
 function friendlyPlanMessage(type: string, value: string): string {
@@ -335,6 +272,96 @@ function addFallbackTurn(
   turn.lines.push({ kind: 'text', type, text });
 }
 
+const PLAN_EVENT_TYPES = new Set([
+  'planner_started',
+  'planner_progress',
+  'plan_generated',
+  'phase_started',
+  'phase_completed',
+  'phase_approved',
+  'phase_rejected',
+  'phase_plan_amended',
+  'clarification_needed',
+]);
+
+const AGENT_EVENT_TYPES = new Set([
+  'agent_delegation',
+  'agent_acknowledgement',
+  'agent_response',
+  'agent_error',
+]);
+
+const MISSION_EVENT_TYPES = new Set([
+  'mission_started',
+  'mission_completed',
+  'mission_failed',
+  'mission_incomplete',
+  'mission_needs_review',
+  'mission_canceled',
+  'mission_paused',
+  'mission_resumed',
+  'approval_requested',
+  'approval_approved',
+  'approval_rejected',
+]);
+
+type TranscriptEventKind =
+  | 'user'
+  | 'interaction'
+  | 'userInputResolved'
+  | 'plan'
+  | 'task'
+  | 'toolOrMonologue'
+  | 'agent'
+  | 'mission'
+  | 'fallback';
+
+function classifyTranscriptEvent(type: string): TranscriptEventKind {
+  if (type === 'user' || type === 'user_message') return 'user';
+  if (type === 'question_asked' || type === 'permission_required') return 'interaction';
+  if (type === 'user_input_resolved') return 'userInputResolved';
+  if (PLAN_EVENT_TYPES.has(type)) return 'plan';
+  if (type.startsWith('task_')) return 'task';
+  if (type === 'tool' || type === 'monologue') return 'toolOrMonologue';
+  if (AGENT_EVENT_TYPES.has(type)) return 'agent';
+  if (MISSION_EVENT_TYPES.has(type)) return 'mission';
+  return 'fallback';
+}
+
+function appendTranscriptEvent(startTurn: StartTurn, evt: FeedEvent): void {
+  const type = String(evt.type);
+  const ts = evt.timestamp || Date.now();
+  const data = evt.metadata || {};
+  switch (classifyTranscriptEvent(type)) {
+    case 'user':
+      addUserTurn(startTurn, evt, type, ts);
+      return;
+    case 'interaction':
+      addInteractionTurn(startTurn, evt, type, ts, data);
+      return;
+    case 'userInputResolved':
+      addUserInputResolvedTurn(startTurn, evt, type, ts, data);
+      return;
+    case 'plan':
+      addPlanTurn(startTurn, evt, type, ts, data);
+      return;
+    case 'task':
+      addTaskTurn(startTurn, evt, type, ts, data);
+      return;
+    case 'toolOrMonologue':
+      addToolOrMonologueTurn(startTurn, evt, type, ts, data);
+      return;
+    case 'agent':
+      addAgentTurn(startTurn, evt, type, ts, data);
+      return;
+    case 'mission':
+      addMissionTurn(startTurn, evt, type, ts, data);
+      return;
+    default:
+      addFallbackTurn(startTurn, evt, type, ts, data);
+  }
+}
+
 export function buildTranscript(events: FeedEvent[]): TranscriptTurn[] {
   const turns: TranscriptTurn[] = [];
   const orderedEvents = events
@@ -354,71 +381,7 @@ export function buildTranscript(events: FeedEvent[]): TranscriptTurn[] {
     return t;
   };
 
-  for (const evt of orderedEvents) {
-    const type = String(evt.type);
-    const ts = evt.timestamp || Date.now();
-    const data = evt.metadata || {};
-    if (type === 'user' || type === 'user_message') {
-      addUserTurn(startTurn, evt, type, ts);
-      continue;
-    }
-    if (type === 'question_asked' || type === 'permission_required') {
-      addInteractionTurn(startTurn, evt, type, ts, data);
-      continue;
-    }
-    if (type === 'user_input_resolved') {
-      addUserInputResolvedTurn(startTurn, evt, type, ts, data);
-      continue;
-    }
-    if (
-      type === 'planner_started' ||
-      type === 'planner_progress' ||
-      type === 'plan_generated' ||
-      type === 'phase_started' ||
-      type === 'phase_completed' ||
-      type === 'phase_approved' ||
-      type === 'phase_rejected' ||
-      type === 'phase_plan_amended' ||
-      type === 'clarification_needed'
-    ) {
-      addPlanTurn(startTurn, evt, type, ts, data);
-      continue;
-    }
-    if (type.startsWith('task_')) {
-      addTaskTurn(startTurn, evt, type, ts, data);
-      continue;
-    }
-    if (type === 'tool' || type === 'monologue') {
-      addToolOrMonologueTurn(startTurn, evt, type, ts, data);
-      continue;
-    }
-    if (
-      type === 'agent_delegation'
-      || type === 'agent_acknowledgement'
-      || type === 'agent_response'
-      || type === 'agent_error'
-    ) {
-      addAgentTurn(startTurn, evt, type, ts, data);
-      continue;
-    }
-    if (
-      type === 'mission_started' ||
-      type === 'mission_completed' ||
-      type === 'mission_failed' ||
-      type === 'mission_incomplete' ||
-      type === 'mission_needs_review' ||
-      type === 'mission_canceled' ||
-      type === 'mission_paused' ||
-      type === 'mission_resumed' ||
-      type === 'approval_requested' ||
-      type === 'approval_approved' ||
-      type === 'approval_rejected'
-    ) {
-      addMissionTurn(startTurn, evt, type, ts, data);
-      continue;
-    }
-    addFallbackTurn(startTurn, evt, type, ts, data);
-  }
+  for (const evt of orderedEvents) appendTranscriptEvent(startTurn, evt);
 
   return collapsePlannerProgress(turns.filter((turn) => !isResumeOnlyTurn(turn)));
 }

@@ -20,15 +20,23 @@ const INTERNAL_REASONING_PATTERNS: RegExp[] = [
   /\btask output is incomplete\b/i,
 ];
 
-export function isJsonPayload(value: string): boolean {
-  const trimmed = (value || '').trim();
-  if (!trimmed || !/^[[{]/.test(trimmed)) return false;
+function startsWithJsonBracket(trimmed: string): boolean {
+  return /^[[{]/.test(trimmed);
+}
+
+function parsesAsJson(trimmed: string): boolean {
   try {
     JSON.parse(trimmed);
     return true;
   } catch {
     return false;
   }
+}
+
+export function isJsonPayload(value: string): boolean {
+  const trimmed = (value || '').trim();
+  if (!trimmed || !startsWithJsonBracket(trimmed)) return false;
+  return parsesAsJson(trimmed);
 }
 
 /**

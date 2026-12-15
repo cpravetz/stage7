@@ -72,76 +72,101 @@ export function resolveOverride(value: unknown, max: number): number | undefined
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= max ? value : undefined;
 }
 
-export function createSettingsDocSource<T>(options: SettingsDocSourceOptions<T>): SettingsDocSource<T> {
-  const artifactsUrl = (options.artifactsUrl ?? process.env.ARTIFACTS_URL ?? 'http://artifacts:4200').replace(/\/$/, '');
-  const docId = options.docId ?? DEFAULT_SETTINGS_DOC_ID;
-  const ttlMs = options.ttlMs ?? 30_000;
-  const fetcher = options.fetcher ?? ((url) => httpRequest(url));
-  const now = options.now ?? Date.now;
-  const logger = options.logger ?? console;
-  const { parse, initialValue, logPrefix } = options;
+interface SettingsDocSourceState<T> {
+  artifactsUrl: string;
+  docId: string;
+  ttlMs: number;
+  fetcher: NonNullable<SettingsDocSourceOptions<T>['fetcher']>;
+  now: () => number;
+  logger: Pick<Console, 'warn'>;
+  parse: SettingsDocParser<T>;
+  logPrefix: string;
+  cached: SettingsDocSnapshot<T>;
+  fetchedAt: number;
+  inFlight: Promise<SettingsDocSnapshot<T>> | undefined;
+  pollTimer: NodeJS.Timeout | undefined;
+}
 
-  let cached: SettingsDocSnapshot<T> = { status: 'unfetched', value: initialValue(), fromCache: true };
-  let fetchedAt = -Infinity; // -Infinity forces the first refresh to fetch
-  let inFlight: Promise<SettingsDocSnapshot<T>> | undefined;
-  let pollTimer: NodeJS.Timeout | undefined;
+function createSettingsDocState<T>(options: SettingsDocSourceOptions<T>): SettingsDocSourceState<T> {
+  return {
+    artifactsUrl: (options.artifactsUrl ?? process.env.ARTIFACTS_URL ?? 'http://artifacts:4200').replace(/\/$/, ''),
+    docId: options.docId ?? DEFAULT_SETTINGS_DOC_ID,
+    ttlMs: options.ttlMs ?? 30_000,
+    fetcher: options.fetcher ?? ((url) => httpRequest(url)),
+    now: options.now ?? Date.now,
+    logger: options.logger ?? console,
+    parse: options.parse,
+    logPrefix: options.logPrefix,
+    cached: { status: 'unfetched', value: options.initialValue(), fromCache: true },
+    fetchedAt: -Infinity,
+    inFlight: undefined,
+    pollTimer: undefined,
+  };
+}
 
-  function keepLastKnownValue(status: Extract<SettingsDocStatus, 'missing' | 'unreachable'>, reason?: string): SettingsDocSnapshot<T> {
-    return { status, reason, value: { ...(cached.value as object) } as T, fromCache: true };
-  }
+function keepLastKnownValue<T>(
+  state: SettingsDocSourceState<T>,
+  status: Extract<SettingsDocStatus, 'missing' | 'unreachable'>,
+  reason?: string,
+): SettingsDocSnapshot<T> {
+  return { status, reason, value: { ...(state.cached.value as object) } as T, fromCache: true };
+}
 
-  async function fetchOnce(): Promise<SettingsDocSnapshot<T>> {
-    let snapshot: SettingsDocSnapshot<T>;
-    try {
-      const response = await fetcher(`${artifactsUrl}/api/artifacts/documents/${docId}`);
-      if (response.status === 404) {
-        // The document has never been written: an expected state until an
-        // operator saves settings, so no warning.
-        snapshot = keepLastKnownValue('missing');
-      } else if (!response.ok) {
-        const reason = response.statusText || String(response.status);
-        logger.warn(`[${logPrefix}] Settings document request failed with ${response.status}; falling back to the last known values`);
-        snapshot = keepLastKnownValue('unreachable', reason);
+async function fetchSettingsDocOnce<T>(state: SettingsDocSourceState<T>): Promise<SettingsDocSnapshot<T>> {
+  let snapshot: SettingsDocSnapshot<T>;
+  try {
+    const response = await state.fetcher(`${state.artifactsUrl}/api/artifacts/documents/${state.docId}`);
+    if (response.status === 404) {
+      // The document has never been written: an expected state until an
+      // operator saves settings, so no warning.
+      snapshot = keepLastKnownValue(state, 'missing');
+    } else if (!response.ok) {
+      const reason = response.statusText || String(response.status);
+      state.logger.warn(`[${state.logPrefix}] Settings document request failed with ${response.status}; falling back to the last known values`);
+      snapshot = keepLastKnownValue(state, 'unreachable', reason);
+    } else {
+      const parsed = state.parse(await response.json(), state.logger);
+      if (parsed.status === 'ok') {
+        snapshot = { status: 'ok', value: parsed.value, fromCache: false };
       } else {
-        const parsed = parse(await response.json(), logger);
-        if (parsed.status === 'ok') {
-          snapshot = { status: 'ok', value: parsed.value, fromCache: false };
-        } else {
-          // A 200 with an unusable body is treated like any other failure:
-          // keep the last known values rather than resetting them.
-          snapshot = keepLastKnownValue('unreachable', parsed.reason);
-        }
+        // A 200 with an unusable body is treated like any other failure:
+        // keep the last known values rather than resetting them.
+        snapshot = keepLastKnownValue(state, 'unreachable', parsed.reason);
       }
-    } catch (reason) {
-      logger.warn(`[${logPrefix}] Failed to read settings document (${reason instanceof Error ? reason.message : String(reason)}); falling back to the last known values`);
-      snapshot = keepLastKnownValue('unreachable', reason instanceof Error ? reason.message : String(reason));
     }
-    cached = snapshot;
-    if (snapshot.status === 'ok') fetchedAt = now();
-    return { ...cached };
+  } catch (reason) {
+    state.logger.warn(`[${state.logPrefix}] Failed to read settings document (${reason instanceof Error ? reason.message : String(reason)}); falling back to the last known values`);
+    snapshot = keepLastKnownValue(state, 'unreachable', reason instanceof Error ? reason.message : String(reason));
   }
+  state.cached = snapshot;
+  if (snapshot.status === 'ok') state.fetchedAt = state.now();
+  return { ...state.cached };
+}
 
-  function refresh(): Promise<SettingsDocSnapshot<T>> {
-    if (inFlight) return inFlight;
-    if (now() - fetchedAt < ttlMs) return Promise.resolve({ ...cached });
-    inFlight = fetchOnce().finally(() => {
-      inFlight = undefined;
-    });
-    return inFlight;
-  }
+function refreshSettingsDoc<T>(state: SettingsDocSourceState<T>): Promise<SettingsDocSnapshot<T>> {
+  if (state.inFlight) return state.inFlight;
+  if (state.now() - state.fetchedAt < state.ttlMs) return Promise.resolve({ ...state.cached });
+  state.inFlight = fetchSettingsDocOnce(state).finally(() => {
+    state.inFlight = undefined;
+  });
+  return state.inFlight;
+}
 
+export function createSettingsDocSource<T>(options: SettingsDocSourceOptions<T>): SettingsDocSource<T> {
+  const state = createSettingsDocState(options);
+  const refresh = (): Promise<SettingsDocSnapshot<T>> => refreshSettingsDoc(state);
   return {
     current() {
-      return { ...cached };
+      return { ...state.cached };
     },
     refresh,
-    startPolling(intervalMs = ttlMs) {
-      if (pollTimer) return;
+    startPolling(intervalMs = state.ttlMs) {
+      if (state.pollTimer) return;
       void refresh();
-      pollTimer = setInterval(() => {
+      state.pollTimer = setInterval(() => {
         void refresh();
       }, intervalMs);
-      pollTimer.unref?.();
+      state.pollTimer.unref?.();
     },
   };
 }

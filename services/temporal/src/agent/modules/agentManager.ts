@@ -276,18 +276,12 @@ export async function evaluatePlanLoad(
   }
 }
 
-export async function getOrCreateAgent(agentRole: string, systemPrompt: string, context: GetOrCreateAgentContext): Promise<string> {
-  const roleLabel = missionAgentRoleLabel(agentRole);
-  const cacheKey = missionAgentRoleKey(agentRole);
-  if (context.agentCache.has(cacheKey)) {
-    return context.agentCache.get(cacheKey)!;
-  }
-
-  const missionRetryCount = context.missionRetryCount ?? 0;
-  const retryScope = cacheKey === 'mission-evaluator' && missionRetryCount > 0
-    ? `-retry-${missionRetryCount}`
-    : '';
-  const agentId = `agent-${context.missionId}-${cacheKey}${retryScope}`;
+async function tryExistingAgentById(
+  context: GetOrCreateAgentContext,
+  agentId: string,
+  agentRole: string,
+  cacheKey: string,
+): Promise<string | undefined> {
   try {
     const existing = await context.agentApi.api<AgentDefinition>(
       context.agentApi.missionAgentPath(agentId)
@@ -303,7 +297,14 @@ export async function getOrCreateAgent(agentRole: string, systemPrompt: string, 
       throw error;
     }
   }
+  return undefined;
+}
 
+async function tryExistingAgentByAlias(
+  context: GetOrCreateAgentContext,
+  agentRole: string,
+  cacheKey: string,
+): Promise<string | undefined> {
   try {
     const agents = extractMissionAgents(await context.agentApi.api<unknown>(context.agentApi.missionAgentsPath()));
     const existingAlias = agents.find((agent) => {
@@ -325,9 +326,18 @@ export async function getOrCreateAgent(agentRole: string, systemPrompt: string, 
       throw error;
     }
   }
+  return undefined;
+}
 
+function missionAgentDefinition(
+  context: GetOrCreateAgentContext,
+  agentId: string,
+  agentRole: string,
+  systemPrompt: string,
+): AgentDefinition {
+  const roleLabel = missionAgentRoleLabel(agentRole);
   const toolAccess = resolveToolAccessFor(context, agentRole);
-  const definition: AgentDefinition = {
+  return {
     id: agentId,
     tenantId: context.tenantId,
     name: `${roleLabel} Agent`,
@@ -346,7 +356,23 @@ export async function getOrCreateAgent(agentRole: string, systemPrompt: string, 
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
+}
 
+export async function getOrCreateAgent(agentRole: string, systemPrompt: string, context: GetOrCreateAgentContext): Promise<string> {
+  const cacheKey = missionAgentRoleKey(agentRole);
+  if (context.agentCache.has(cacheKey)) {
+    return context.agentCache.get(cacheKey)!;
+  }
+  const missionRetryCount = context.missionRetryCount ?? 0;
+  const retryScope = cacheKey === 'mission-evaluator' && missionRetryCount > 0
+    ? `-retry-${missionRetryCount}`
+    : '';
+  const agentId = `agent-${context.missionId}-${cacheKey}${retryScope}`;
+  const byId = await tryExistingAgentById(context, agentId, agentRole, cacheKey);
+  if (byId) return byId;
+  const byAlias = await tryExistingAgentByAlias(context, agentRole, cacheKey);
+  if (byAlias) return byAlias;
+  const definition = missionAgentDefinition(context, agentId, agentRole, systemPrompt);
   await context.agentApi.api(context.agentApi.missionAgentsPath(), { method: 'POST', body: JSON.stringify(definition) });
   await context.agentApi.api(context.agentApi.missionAgentPath(agentId, 'start'), { method: 'POST' });
   context.agentCache.set(cacheKey, agentId);

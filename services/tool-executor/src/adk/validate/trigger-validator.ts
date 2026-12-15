@@ -18,64 +18,89 @@ type ScheduleTrigger = Extract<SkillTrigger, { kind: 'schedule' }>;
 
 function validateEventTrigger(trigger: EventTrigger, ctx: TriggerValidationContext): void {
   const { skill, assistantId, sourceFile } = ctx;
-  // The matcher compares ids exactly, so a prose-only subscription reads as a
-  // working edge in the Overview and never fires. A warning rather than an
-  // error: the prose records an intent worth keeping, and the id it should name
-  // is named here.
   const eventId = typeof trigger.eventId === 'string' ? trigger.eventId.trim() : '';
+
   if (eventId === '') {
-    ctx.add(
-      'matchable-event-trigger',
-      'warning',
-      `${sourceFile}.triggers`,
-      `declares an event trigger on "${String(trigger.on ?? trigger.eventSource ?? 'an unnamed event')}" with no eventId, ` +
-        'so nothing will ever fire it: the runtime matches event ids exactly and cannot read prose. ' +
-        'Give this trigger the eventId of the Skill that produces that domain event — a Skill announces its own ' +
-        'completion as "<assistantId>.<its-own-skillId>.completed", or as its declared emitEvent.',
-    );
-  } else if (
+    reportMissingEventId(trigger, sourceFile, ctx.add);
+    return;
+  }
+
+  if (hasRedundantDelegation(eventId, skill, ctx)) {
+    reportRedundantDelegation(eventId, sourceFile, ctx.add);
+    return;
+  }
+
+  if (isSelfSubscribing(eventId, skill, assistantId)) {
+    reportSelfSubscription(eventId, sourceFile, ctx.add);
+    return;
+  }
+
+  if (isUnresolvableEventId(eventId, ctx)) {
+    reportUnresolvableEventId(eventId, sourceFile, ctx.add);
+  }
+}
+
+function reportMissingEventId(trigger: EventTrigger, sourceFile: string, add: AddValidationFinding): void {
+  add(
+    'matchable-event-trigger',
+    'warning',
+    `${sourceFile}.triggers`,
+    `declares an event trigger on "${String(trigger.on ?? trigger.eventSource ?? 'an unnamed event')}" with no eventId, ` +
+      'so nothing will ever fire it: the runtime matches event ids exactly and cannot read prose. ' +
+      'Give this trigger the eventId of the Skill that produces that domain event — a Skill announces its own ' +
+      'completion as "<assistantId>.<its-own-skillId>.completed", or as its declared emitEvent.',
+  );
+}
+
+function hasRedundantDelegation(eventId: string, skill: Tool, ctx: TriggerValidationContext): boolean {
+  return (
     ctx.producibleEventIds?.has(eventId) &&
     ctx.eventProducers?.get(eventId)?.some(
       (producer) =>
         delegatedTools(producer).includes(skill.id) || delegatedTools(skill).includes(producer.id),
     )
-  ) {
-    // The delegation already runs this Skill, and so does the subscription.
-    // A `represent` Skill reached by both performs its action twice for one
-    // upstream run: allocating resources, sending a message, filing a ticket.
-    ctx.add(
-      'redundant-delegation-subscription',
-      'warning',
-      `${sourceFile}.triggers`,
-      `subscribes to "${eventId}", but the Skill that announces it already delegates to this one ` +
-        '(or is delegated to by it), so each run arrives twice over. Keep one path: either the ' +
-        'orchestrator delegates and this Skill does not subscribe, or the reverse.',
-    );
-  } else if (emittedEventIds(skill, assistantId).includes(eventId)) {
-    // A subscription is also a dispatch edge. Naming your own event makes
-    // the runtime re-run you once per emission, which for a `represent`
-    // Skill means performing the action twice.
-    ctx.add(
-      'self-subscribing-event-trigger',
-      'error',
-      `${sourceFile}.triggers`,
-      `subscribes to "${eventId}", which is the event this Skill itself announces, so each run would ` +
-        'trigger another run of the same Skill. Subscribe to the id a different Skill declares.',
-    );
-  } else if (ctx.producibleEventIds && !ctx.producibleEventIds.has(eventId)) {
-    // Machine-matchable but unreachable: the id looks right, so this is
-    // worse than prose, because it reads as a working integration. Either a
-    // producer has not been given this id yet, or the id is wrong.
-    ctx.add(
-      'unresolvable-event-id',
-      'warning',
-      `${sourceFile}.triggers`,
-      `subscribes to "${eventId}" but no Skill announces that id, and the trigger does not declare ` +
-        'externalEvent, so nothing will ever fire it. Point it at the eventId a producer declares ' +
-        '(or at "<assistantId>.<its-own-skillId>.completed"), or set externalEvent: true if a producer ' +
-        'outside stage7 publishes that id.',
-    );
-  }
+  );
+}
+
+function reportRedundantDelegation(eventId: string, sourceFile: string, add: AddValidationFinding): void {
+  add(
+    'redundant-delegation-subscription',
+    'warning',
+    `${sourceFile}.triggers`,
+    `subscribes to "${eventId}", but the Skill that announces it already delegates to this one ` +
+      '(or is delegated to by it), so each run arrives twice over. Keep one path: either the ' +
+      'orchestrator delegates and this Skill does not subscribe, or the reverse.',
+  );
+}
+
+function isSelfSubscribing(eventId: string, skill: Tool, assistantId: string): boolean {
+  return emittedEventIds(skill, assistantId).includes(eventId);
+}
+
+function reportSelfSubscription(eventId: string, sourceFile: string, add: AddValidationFinding): void {
+  add(
+    'self-subscribing-event-trigger',
+    'error',
+    `${sourceFile}.triggers`,
+    `subscribes to "${eventId}", which is the event this Skill itself announces, so each run would ` +
+      'trigger another run of the same Skill. Subscribe to the id a different Skill declares.',
+  );
+}
+
+function isUnresolvableEventId(eventId: string, ctx: TriggerValidationContext): boolean {
+  return Boolean(ctx.producibleEventIds && !ctx.producibleEventIds.has(eventId));
+}
+
+function reportUnresolvableEventId(eventId: string, sourceFile: string, add: AddValidationFinding): void {
+  add(
+    'unresolvable-event-id',
+    'warning',
+    `${sourceFile}.triggers`,
+    `subscribes to "${eventId}" but no Skill announces that id, and the trigger does not declare ` +
+      'externalEvent, so nothing will ever fire it. Point it at the eventId a producer declares ' +
+      '(or at "<assistantId>.<its-own-skillId>.completed"), or set externalEvent: true if a producer ' +
+      'outside stage7 publishes that id.',
+  );
 }
 
 function validateScheduleTrigger(trigger: ScheduleTrigger, ctx: TriggerValidationContext): void {

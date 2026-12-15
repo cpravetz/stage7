@@ -181,25 +181,8 @@ export async function handleReplyWithoutAction(rc: RunContext, reply: BrainReply
   return checkFinalAnswer(rc, reply)
 }
 
-async function handleAskUserReply(rc: RunContext, { content, reasoning }: BrainReply): Promise<TurnEnd> {
+async function askPolicyTurnEnd(rc: RunContext, question: string): Promise<TurnEnd | undefined> {
   const { state, spec, deps, definition, context } = rc
-  const relevant = extractAskUserQuestion(content)
-  if (!relevant) {
-    return tellAndNextTurn(
-      state,
-      `Your response contained no usable question. If you are blocked, reply with exactly one line: ${ASK_USER_MARKER} <your question about one specific missing value>. Otherwise continue the task with a single JSON action. Do not repeat instructions or write your own receipts.`,
-    )
-  }
-  const { question, askKind } = parseAskUserQuestion(relevant)
-
-  if (spec.taskContext.missionOwned === true
-    && (!['literal_fact', 'authorization'].includes(askKind || ''))) {
-    return tellAndNextTurn(
-      state,
-      'Mission ownership policy: do not pause for an unspecified or mission-owned choice. Choose a defensible default and continue. For a genuinely indispensable external fact or authorization, resume with a structured ask containing kind "literal_fact" or "authorization" and one specific question.',
-    )
-  }
-
   const policy = await classifyAskPolicy(
     deps.brain,
     definition,
@@ -214,28 +197,55 @@ async function handleAskUserReply(rc: RunContext, { content, reasoning }: BrainR
       `Ask-policy rejected this interruption. ${policy?.reason || 'The policy judge could not verify a genuinely indispensable external fact or authorization.'} Choose a defensible mission-owned default or return a specific internal blocker. Do not ask again for this decision.`,
     )
   }
+  return undefined
+}
+
+function repeatedQuestionTurnEnd(rc: RunContext, question: string): Promise<TurnEnd> | undefined {
+  const { state, spec } = rc
+  if (!asksUserToRepeatQuestion(question, spec.taskContext.priorUserQuestion)) return undefined
+  const priorResponse = spec.taskContext.priorUserResponse
+  if (typeof priorResponse === 'string' && priorResponse) {
+    // The user already answered this question. Do not loop by returning NEXT_TURN
+    // (which hands the Brain another turn to ask again). Stop the loop with a
+    // clear finalOutput so the orchestrator can proceed without re-asking.
+    return stopWithFinalOutput(
+      state,
+      `The user already answered this question: "${priorResponse}". Do not ask again; proceed with the authorized action or report the blocker.`,
+    )
+  }
+  return tellAndNextTurn(
+    state,
+    `${REPEATED_QUESTION_GUIDANCE}\nThe question already asked was: ${spec.taskContext.priorUserQuestion}`,
+  )
+}
+
+async function handleAskUserReply(rc: RunContext, { content, reasoning }: BrainReply): Promise<TurnEnd> {
+  const { state, spec } = rc
+  const relevant = extractAskUserQuestion(content)
+  if (!relevant) {
+    return tellAndNextTurn(
+      state,
+      `Your response contained no usable question. If you are blocked, reply with exactly one line: ${ASK_USER_MARKER} <your question about one specific missing value>. Otherwise continue the task with a single JSON action. Do not repeat instructions or write your own receipts.`,
+    )
+  }
+  const { question, askKind } = parseAskUserQuestion(relevant)
+  if (spec.taskContext.missionOwned === true
+    && (!['literal_fact', 'authorization'].includes(askKind || ''))) {
+    return tellAndNextTurn(
+      state,
+      'Mission ownership policy: do not pause for an unspecified or mission-owned choice. Choose a defensible default and continue. For a genuinely indispensable external fact or authorization, resume with a structured ask containing kind "literal_fact" or "authorization" and one specific question.',
+    )
+  }
+  const policyEnd = await askPolicyTurnEnd(rc, question)
+  if (policyEnd) return policyEnd
   if (isVagueQuestion(question)) {
     return tellAndNextTurn(
       state,
       `Your question is too vague. You must name the exact missing factual value or authorization and why it is required. Bad: "Please provide the missing value." Good: "Please provide the recipient's email address so I can send the report."`,
     )
   }
-  if (asksUserToRepeatQuestion(question, spec.taskContext.priorUserQuestion)) {
-    const priorResponse = spec.taskContext.priorUserResponse
-    if (typeof priorResponse === 'string' && priorResponse) {
-      // The user already answered this question. Do not loop by returning NEXT_TURN
-      // (which hands the Brain another turn to ask again). Stop the loop with a
-      // clear finalOutput so the orchestrator can proceed without re-asking.
-      return stopWithFinalOutput(
-        state,
-        `The user already answered this question: "${priorResponse}". Do not ask again; proceed with the authorized action or report the blocker.`,
-      )
-    }
-    return tellAndNextTurn(
-      state,
-      `${REPEATED_QUESTION_GUIDANCE}\nThe question already asked was: ${spec.taskContext.priorUserQuestion}`,
-    )
-  }
+  const repeatedEnd = repeatedQuestionTurnEnd(rc, question)
+  if (repeatedEnd) return repeatedEnd
   if (credentialsAlreadySupplied(question, spec.taskContext.priorUserResponse)) {
     return stopWithFinalOutput(
       state,
@@ -246,24 +256,28 @@ async function handleAskUserReply(rc: RunContext, { content, reasoning }: BrainR
   return returnWith(state.result(relevant, { reasoning }))
 }
 
+function parseStructuredAskQuestion(question: string): { question: string; askKind: string | undefined } | undefined {
+  try {
+    const payload: unknown = JSON.parse(question)
+    if (payload && typeof payload === 'object' && 'question' in payload && typeof payload.question === 'string') {
+      return {
+        question: payload.question,
+        askKind: typeof (payload as Record<string, unknown>).kind === 'string'
+          ? (payload as Record<string, unknown>).kind as string
+          : undefined,
+      }
+    }
+  } catch {
+    // The interruption parser reports malformed structured requests.
+  }
+  return undefined
+}
+
 /** Parses an `__ASK_USER__` marker line into its question text and optional kind. */
 function parseAskUserQuestion(relevant: string): { question: string; askKind: string | undefined } {
-  let question = relevant.slice(ASK_USER_MARKER.length)
-  let askKind: string | undefined
-  if (question.startsWith('{')) {
-    try {
-      const payload: unknown = JSON.parse(question)
-      if (payload && typeof payload === 'object' && 'question' in payload && typeof payload.question === 'string') {
-        question = payload.question
-        askKind = typeof (payload as Record<string, unknown>).kind === 'string'
-          ? (payload as Record<string, unknown>).kind as string
-          : undefined
-      }
-    } catch {
-      // The interruption parser reports malformed structured requests.
-    }
-  }
-  return { question, askKind }
+  const question = relevant.slice(ASK_USER_MARKER.length)
+  if (!question.startsWith('{')) return { question, askKind: undefined }
+  return parseStructuredAskQuestion(question) ?? { question, askKind: undefined }
 }
 
 /** Tells the Brain why the turn was rejected, saves, and requests another turn. */

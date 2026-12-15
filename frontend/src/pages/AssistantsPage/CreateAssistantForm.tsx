@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { postJSON } from "../../utils/api";
 import type { Assistant, KnowledgeEntry } from "./types";
+import {
+  KnowledgeSection,
+  BehaviorRulesSection,
+  BaseFormFields,
+  useKnowledgeState,
+  useTransactionGuidanceState,
+} from "./AssistantFormFields";
 
 interface CreateAssistantFormProps {
   onCreated: (assistant: Assistant) => void;
@@ -8,7 +15,6 @@ interface CreateAssistantFormProps {
   onClose: () => void;
 }
 
-/** Form for registering a new assistant (name, instructions, knowledge, behavior rules). */
 export function CreateAssistantForm({
   onCreated,
   onError,
@@ -17,43 +23,29 @@ export function CreateAssistantForm({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
-  const [knowledge, setKnowledge] = useState<KnowledgeEntry[]>([]);
-  const [knowledgeTitle, setKnowledgeTitle] = useState("");
-  const [knowledgeContent, setKnowledgeContent] = useState("");
-  const [knowledgeSource, setKnowledgeSource] = useState("");
-  const [transactionGuidance, setTransactionGuidance] = useState<string[]>([]);
-  const [transactionInput, setTransactionInput] = useState("");
   const [registering, setRegistering] = useState(false);
 
-  const addKnowledge = () => {
-    if (!knowledgeTitle.trim() || !knowledgeContent.trim()) return;
-    setKnowledge([
-      ...knowledge,
-      {
-        id: `knowledge-${Date.now()}`,
-        title: knowledgeTitle.trim(),
-        content: knowledgeContent.trim(),
-        source: knowledgeSource.trim() || undefined,
-      },
-    ]);
-    setKnowledgeTitle("");
-    setKnowledgeContent("");
-    setKnowledgeSource("");
-  };
+  const {
+    knowledge,
+    setKnowledge,
+    knowledgeTitle,
+    setKnowledgeTitle,
+    knowledgeContent,
+    setKnowledgeContent,
+    knowledgeSource,
+    setKnowledgeSource,
+    addKnowledge,
+    removeKnowledge,
+  } = useKnowledgeState();
 
-  const removeKnowledge = (idx: number) => {
-    setKnowledge(knowledge.filter((_, i) => i !== idx));
-  };
-
-  const addTransactionGuidance = () => {
-    if (!transactionInput.trim()) return;
-    setTransactionGuidance([...transactionGuidance, transactionInput.trim()]);
-    setTransactionInput("");
-  };
-
-  const removeTransactionGuidance = (idx: number) => {
-    setTransactionGuidance(transactionGuidance.filter((_, i) => i !== idx));
-  };
+  const {
+    transactionGuidance,
+    setTransactionGuidance,
+    transactionInput,
+    setTransactionInput,
+    addTransactionGuidance,
+    removeTransactionGuidance,
+  } = useTransactionGuidanceState();
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,15 +62,15 @@ export function CreateAssistantForm({
         transactionGuidance,
         metadata: {},
       });
-      setName('');
-      setDescription('');
-      setSystemPrompt('');
+      setName("");
+      setDescription("");
+      setSystemPrompt("");
       setKnowledge([]);
-      setKnowledgeTitle('');
-      setKnowledgeContent('');
-      setKnowledgeSource('');
+      setKnowledgeTitle("");
+      setKnowledgeContent("");
+      setKnowledgeSource("");
       setTransactionGuidance([]);
-      setTransactionInput('');
+      setTransactionInput("");
       onCreated(data);
     } catch (err) {
       onError(
@@ -109,111 +101,34 @@ export function CreateAssistantForm({
         </button>
       </div>
       <form onSubmit={handleRegister} className="form">
-        <input
-          type="text"
-          placeholder="Name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          required
+        <BaseFormFields
+          name={name}
+          setName={setName}
+          description={description}
+          setDescription={setDescription}
+          systemPrompt={systemPrompt}
+          setSystemPrompt={setSystemPrompt}
         />
-        <textarea
-          placeholder="Description"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          required
-          rows={3}
+        <KnowledgeSection
+          knowledge={knowledge}
+          onChange={setKnowledge}
+          knowledgeTitle={knowledgeTitle}
+          setKnowledgeTitle={setKnowledgeTitle}
+          knowledgeContent={knowledgeContent}
+          setKnowledgeContent={setKnowledgeContent}
+          knowledgeSource={knowledgeSource}
+          setKnowledgeSource={setKnowledgeSource}
+          onAdd={addKnowledge}
+          onRemove={removeKnowledge}
         />
-        <p className="hint">
-          The model is auto-selected at runtime; no model assignment needed at
-          creation.
-        </p>
-        <textarea
-          placeholder="Instructions"
-          value={systemPrompt}
-          onChange={(e) => setSystemPrompt(e.target.value)}
-          rows={6}
+        <BehaviorRulesSection
+          transactionGuidance={transactionGuidance}
+          onChange={setTransactionGuidance}
+          transactionInput={transactionInput}
+          setTransactionInput={setTransactionInput}
+          onAdd={addTransactionGuidance}
+          onRemove={removeTransactionGuidance}
         />
-
-        <div className="tool-binding-section">
-          <h4>Knowledge</h4>
-          <div className="input-row">
-            <input
-              type="text"
-              placeholder="Title"
-              value={knowledgeTitle}
-              onChange={(e) => setKnowledgeTitle(e.target.value)}
-              className="flex-grow"
-            />
-            <input
-              type="text"
-              placeholder="Source (optional)"
-              value={knowledgeSource}
-              onChange={(e) => setKnowledgeSource(e.target.value)}
-              className="flex-grow"
-            />
-          </div>
-          <textarea
-            placeholder="Enter the knowledge text…"
-            value={knowledgeContent}
-            onChange={(e) => setKnowledgeContent(e.target.value)}
-            rows={4}
-          />
-          <button type="button" onClick={addKnowledge} className="secondary">
-            Add Knowledge
-          </button>
-          {knowledge.length > 0 && (
-            <ul className="tool-list">
-              {knowledge.map((k, idx) => (
-                <li key={k.id || idx}>
-                  <strong>{k.title}</strong>: {k.content.slice(0, 100)}
-                  {k.content.length > 100 ? "..." : ""}
-                  <button
-                    type="button"
-                    onClick={() => removeKnowledge(idx)}
-                    className="remove-btn"
-                    aria-label="Remove knowledge entry"
-                  >
-                    &times;
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div className="tool-binding-section">
-          <h4>Behavior Rules</h4>
-          <div className="input-row">
-            <input
-              type="text"
-              placeholder="Behavior rule (e.g. Always confirm before booking)"
-              value={transactionInput}
-              onChange={(e) => setTransactionInput(e.target.value)}
-              className="flex-grow"
-            />
-            <button type="button" onClick={addTransactionGuidance}>
-              Add
-            </button>
-          </div>
-          {transactionGuidance.length > 0 && (
-            <ul className="tool-list">
-              {transactionGuidance.map((g, idx) => (
-                <li key={idx}>
-                  {g}
-                  <button
-                    type="button"
-                    onClick={() => removeTransactionGuidance(idx)}
-                    className="remove-btn"
-                    aria-label="Remove behavior rule"
-                  >
-                    &times;
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
         <button type="submit" disabled={registering}>
           {registering ? "Creating…" : "Create Assistant"}
         </button>

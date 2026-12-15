@@ -242,20 +242,14 @@ function buildRetryGuidance(failureCode: string | undefined, firstError: string)
   return `The previous attempt failed: ${firstError}. Continue from recorded state.outputs, do not repeat successful or uncertain side effects, and use another authorized approach.`
 }
 
-/** Persists, broadcasts, and throws when a recovery task pauses on user input or permission. */
-async function handleRecoveryInterruption(args: {
-  options: ExecuteRecoveryTaskOptions
+function buildRecoveryPendingInteraction(args: {
   result: TaskExecutionResult
   recoveryTask: Task
   recoveryPhase: Phase
-  phaseOutput: MissionPhaseOutput
-  plan: Plan
-  state: MissionRunState
-}): Promise<never> {
-  const { options, result, recoveryTask, recoveryPhase, phaseOutput, plan, state } = args
-  const { self, ctx } = options
+}) {
+  const { result, recoveryTask, recoveryPhase } = args
   const interruption = result.interruption!
-  state.pendingInteraction = {
+  return {
     kind: interruption.kind,
     phaseId: recoveryPhase.id,
     taskId: recoveryTask.id,
@@ -268,6 +262,21 @@ async function handleRecoveryInterruption(args: {
     actionReceipts: result.actionReceipts || [],
     resumeCount: 0,
   }
+}
+
+async function persistRecoveryInterruption(args: {
+  options: ExecuteRecoveryTaskOptions
+  result: TaskExecutionResult
+  recoveryTask: Task
+  recoveryPhase: Phase
+  phaseOutput: MissionPhaseOutput
+  plan: Plan
+  state: MissionRunState
+}): Promise<void> {
+  const { options, result, recoveryTask, recoveryPhase, phaseOutput, plan, state } = args
+  const { self, ctx } = options
+  const interruption = result.interruption!
+  state.pendingInteraction = buildRecoveryPendingInteraction({ result, recoveryTask, recoveryPhase })
   recoveryTask.status = 'pending'
   recoveryTask.output = interruption.question || interruption.permission?.explanation || 'Mission is waiting for your response.'
   await self.persistence.updateTask(ctx, recoveryPhase.id, recoveryTask.id, {
@@ -285,6 +294,22 @@ async function handleRecoveryInterruption(args: {
   // so the frontend can immediately fetch the interaction details.
   const missionStartedAt = recoveryTask.startedAt || Date.now()
   await self.persistence.persistMissionStateOnInterruption(ctx, plan, state.outputs, state.pendingInteraction, missionStartedAt)
+}
+
+/** Persists, broadcasts, and throws when a recovery task pauses on user input or permission. */
+async function handleRecoveryInterruption(args: {
+  options: ExecuteRecoveryTaskOptions
+  result: TaskExecutionResult
+  recoveryTask: Task
+  recoveryPhase: Phase
+  phaseOutput: MissionPhaseOutput
+  plan: Plan
+  state: MissionRunState
+}): Promise<never> {
+  const { options, result, recoveryTask, recoveryPhase, plan, state } = args
+  const { self, ctx } = options
+  const interruption = result.interruption!
+  await persistRecoveryInterruption(args)
   await self.broadcast({
     type: interruption.kind === 'user_input' ? 'question_asked' : 'permission_required',
     missionId: ctx.missionId,
@@ -312,7 +337,7 @@ async function handleRecoveryInterruption(args: {
 }
 
 /** Records the recovery task's terminal outcome, persists it, and broadcasts the event. */
-async function recordRecoveryOutcome(args: {
+type RecordRecoveryOutcomeArgs = {
   self: MissionRecovery
   ctx: MissionContext
   state: MissionRunState
@@ -328,37 +353,25 @@ async function recordRecoveryOutcome(args: {
   failure: string
   pendingArtifactNames: string[]
   lastRecoveryIssue: string
-}): Promise<{ pendingArtifactNames: string[]; lastRecoveryIssue: string }> {
-  const {
-    self, ctx, state, gaps, recoveryPhase, phaseOutput, recoveryTask, targetTaskIds,
-    expectedArtifacts, artifactAttempts, result, failure,
-  } = args
-  let { pendingArtifactNames, lastRecoveryIssue } = args
-  const agentRuntime = self.agentRuntime
-  const completedAt = Date.now()
+}
+
+function applyRecoveryOutcome(args: RecordRecoveryOutcomeArgs, completedAt: number): { pendingArtifactNames: string[]; lastRecoveryIssue: string } {
+  const { recoveryTask, expectedArtifacts, artifactAttempts, result, failure } = args
   recoveryTask.status = result ? (result.incompleteReason ? 'incomplete' : 'completed') : 'failed'
   recoveryTask.completedAt = completedAt
   recoveryTask.output = result?.output || failure
-  lastRecoveryIssue = failure || result?.incompleteReason || ''
+  const lastRecoveryIssue = failure || result?.incompleteReason || ''
   recoveryTask.artifacts = result?.artifacts || []
   // Track which artifacts the attempt actually produced so the next round is
   // incremental: resolved artifacts drop out, the rest escalate their method.
   const stillMissing = new Set(missingExpectedArtifacts(recoveryTask.artifacts, expectedArtifacts))
-  pendingArtifactNames = pendingArtifactNames.filter((name) => stillMissing.has(name))
+  const pendingArtifactNames = args.pendingArtifactNames.filter((name) => stillMissing.has(name))
   if (stillMissing.size === 0) artifactAttempts.clear()
-  await self.persistence.updateTask(ctx, recoveryPhase.id, recoveryTask.id, {
-    status: recoveryTask.status,
-    completedAt,
-    output: recoveryTask.output,
-    artifacts: recoveryTask.artifacts,
-  })
-  const taskEvidence = {
-    taskId: recoveryTask.id,
-    status: recoveryTask.status,
-    artifacts: recoveryTask.artifacts,
-    output: recoveryTask.output,
-  }
-  phaseOutput.tasks.push(taskEvidence)
+  return { pendingArtifactNames, lastRecoveryIssue }
+}
+
+function applyRecoveryPhaseOutcome(args: RecordRecoveryOutcomeArgs): void {
+  const { state, gaps, recoveryPhase, phaseOutput, recoveryTask, targetTaskIds } = args
   if (recoveryTask.status === 'completed') {
     recoveryPhase.status = 'completed'
     phaseOutput.status = 'completed'
@@ -384,8 +397,10 @@ async function recordRecoveryOutcome(args: {
     phaseOutput.status = 'incomplete'
     state.completedTasks.delete(JSON.stringify([recoveryPhase.id, recoveryTask.id]))
   }
-  self.persistence.checkpoint(ctx, state)
-  await self.persistence.updatePhase(ctx, recoveryPhase.id, { status: 'completed' })
+}
+
+async function broadcastRecoveryOutcome(args: RecordRecoveryOutcomeArgs, completedAt: number): Promise<void> {
+  const { self, ctx, recoveryPhase, recoveryTask, result, failure } = args
   await self.broadcast({
     type: recoveryTask.status === 'completed' ? 'task_completed' : recoveryTask.status === 'incomplete' ? 'task_incomplete' : 'task_failed',
     missionId: ctx.missionId,
@@ -394,7 +409,7 @@ async function recordRecoveryOutcome(args: {
       phaseId: recoveryPhase.id,
       taskId: recoveryTask.id,
       taskTitle: recoveryTask.title,
-      ...agentIdentityForRole(agentRuntime, recoveryTask.agentRole),
+      ...agentIdentityForRole(self.agentRuntime, recoveryTask.agentRole),
       ...(result
         ? {
           artifacts: result.artifacts,
@@ -407,6 +422,28 @@ async function recordRecoveryOutcome(args: {
         : { error: sanitizeAgentMessage(failure, 'The Agent did not produce a readable result.').text }),
     },
   })
+}
+
+async function recordRecoveryOutcome(args: RecordRecoveryOutcomeArgs): Promise<{ pendingArtifactNames: string[]; lastRecoveryIssue: string }> {
+  const { self, ctx, state, recoveryPhase, phaseOutput, recoveryTask } = args
+  const completedAt = Date.now()
+  const outcome = applyRecoveryOutcome(args, completedAt)
+  await self.persistence.updateTask(ctx, recoveryPhase.id, recoveryTask.id, {
+    status: recoveryTask.status,
+    completedAt,
+    output: recoveryTask.output,
+    artifacts: recoveryTask.artifacts,
+  })
+  phaseOutput.tasks.push({
+    taskId: recoveryTask.id,
+    status: recoveryTask.status,
+    artifacts: recoveryTask.artifacts,
+    output: recoveryTask.output,
+  })
+  applyRecoveryPhaseOutcome(args)
+  self.persistence.checkpoint(ctx, state)
+  await self.persistence.updatePhase(ctx, recoveryPhase.id, { status: 'completed' })
+  await broadcastRecoveryOutcome(args, completedAt)
   await self.controlCheckpoint?.()
-  return { pendingArtifactNames, lastRecoveryIssue }
+  return outcome
 }

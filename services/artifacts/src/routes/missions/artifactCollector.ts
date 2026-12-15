@@ -32,95 +32,118 @@ export interface ArtifactCollector {
   addArtifactValue: (value: unknown, context?: ArtifactContext) => void;
 }
 
+function artifactNameOf(artifact: Record<string, unknown>): string {
+  return typeof artifact.name === 'string'
+    ? artifact.name
+    : typeof artifact.id === 'string' ? artifact.id : 'artifact';
+}
+
+function isBlockerArtifact(artifact: Record<string, unknown>): boolean {
+  return typeof artifact.content === 'string'
+    && (
+      /^\s*(?:\*\*)?Blocker(?:\*\*)?\s*:/i.test(artifact.content)
+      || /^\s*(?:Execution outcome|Artifact status)\b.{0,120}\b(?:blocked|failed|not created)\b/i.test(artifact.content)
+    );
+}
+
+function expectedStatus(phaseStatus: string | undefined): string {
+  return phaseStatus === 'approved'
+    ? 'approved'
+    : phaseStatus === 'completed'
+      ? 'completed'
+      : phaseStatus === 'awaiting_approval' || phaseStatus === 'awaiting_review'
+        ? 'in_review'
+        : 'draft';
+}
+
+function enrichArtifact(
+  artifact: Record<string, unknown>,
+  context: ArtifactContext,
+  missionId: string,
+  name: string,
+  expected: boolean,
+  isBlocker: boolean,
+): Record<string, unknown> {
+  const artifactLineageId = !isBlocker
+    ? `mission:${encodeURIComponent(missionId)}:deliverable:${encodeURIComponent(name.trim().toLocaleLowerCase())}`
+    : undefined;
+  const legacyLineageId = `mission:${encodeURIComponent(missionId)}:${encodeURIComponent(name.trim().toLocaleLowerCase())}`;
+  const needsCanonicalLineage = artifactLineageId
+    && (artifact.artifactId === undefined || artifact.artifactId === legacyLineageId);
+  return {
+    ...artifact,
+    ...context.phaseId && typeof artifact.phaseId !== 'string' ? { phaseId: context.phaseId } : {},
+    ...context.phaseName && typeof artifact.phaseName !== 'string' ? { phaseName: context.phaseName } : {},
+    ...context.taskId && typeof artifact.taskId !== 'string' ? { taskId: context.taskId } : {},
+    ...context.taskTitle && typeof artifact.taskTitle !== 'string' ? { taskTitle: context.taskTitle } : {},
+    ...context.taskStatus && typeof artifact.taskStatus !== 'string' ? { taskStatus: context.taskStatus } : {},
+    ...context.createdAt && typeof artifact.createdAt !== 'string' ? { createdAt: context.createdAt } : {},
+    ...isBlocker
+      ? { purpose: 'execution-outcome' }
+      : artifact.purpose === undefined
+      ? {
+          purpose: artifact.isDeliverable === true || expected ? 'deliverable' : 'workproduct',
+        }
+      : {},
+    ...needsCanonicalLineage
+      ? { artifactId: artifactLineageId }
+      : {},
+    ...isBlocker || artifact.purpose === 'execution-outcome'
+      ? {
+          isDeliverable: false,
+          ...isBlocker ? { status: 'blocked' } : {},
+        }
+      : {
+          ...artifact.isDeliverable === undefined && expected && artifact.purpose !== 'workproduct'
+            ? { isDeliverable: true }
+            : {},
+          ...artifact.status === undefined && expected
+            ? { status: expectedStatus(context.phaseStatus) }
+            : {},
+        },
+  };
+}
+
+function artifactDedupKey(enriched: Record<string, unknown>, name: string): string {
+  return typeof enriched.artifactId === 'string' && enriched.artifactId
+    ? JSON.stringify([
+        'artifact',
+        enriched.artifactId,
+        enriched.phaseId || '',
+        enriched.taskId || '',
+        enriched.version ?? '',
+        enriched.version === undefined ? enriched.url ?? '' : '',
+      ])
+    : typeof enriched.id === 'string' && enriched.id
+    ? JSON.stringify(['id', enriched.id, enriched.version ?? ''])
+    : JSON.stringify([
+        enriched.phaseId || '',
+        enriched.taskId || '',
+        name.toLocaleLowerCase(),
+        enriched.version ?? '',
+        enriched.versionOf ?? '',
+        enriched.url ?? '',
+      ]);
+}
+
 export function createArtifactCollector(missionId: string): ArtifactCollector {
   const artifacts: Array<Record<string, unknown>> = [];
   const seen = new Map<string, number>();
-
   const addArtifact = (
     artifact: Record<string, unknown>,
     context: ArtifactContext = {},
   ) => {
-    const name = typeof artifact.name === 'string'
-      ? artifact.name
-      : typeof artifact.id === 'string' ? artifact.id : 'artifact';
+    const name = artifactNameOf(artifact);
     const expected = context.expectedArtifacts?.some(
       (expectedName) => expectedName.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase(),
     ) || false;
-    const isBlocker = typeof artifact.content === 'string'
-      && (
-        /^\s*(?:\*\*)?Blocker(?:\*\*)?\s*:/i.test(artifact.content)
-        || /^\s*(?:Execution outcome|Artifact status)\b.{0,120}\b(?:blocked|failed|not created)\b/i.test(artifact.content)
-      );
-    const phaseId = typeof artifact.phaseId === 'string' ? artifact.phaseId : context.phaseId;
-    const artifactLineageId = !isBlocker
-      ? `mission:${encodeURIComponent(missionId)}:deliverable:${encodeURIComponent(name.trim().toLocaleLowerCase())}`
-      : undefined;
-    const legacyLineageId = `mission:${encodeURIComponent(missionId)}:${encodeURIComponent(name.trim().toLocaleLowerCase())}`;
-    const needsCanonicalLineage = artifactLineageId
-      && (artifact.artifactId === undefined || artifact.artifactId === legacyLineageId);
-    const enriched: Record<string, unknown> = {
-      ...artifact,
-      ...context.phaseId && typeof artifact.phaseId !== 'string' ? { phaseId: context.phaseId } : {},
-      ...context.phaseName && typeof artifact.phaseName !== 'string' ? { phaseName: context.phaseName } : {},
-      ...context.taskId && typeof artifact.taskId !== 'string' ? { taskId: context.taskId } : {},
-      ...context.taskTitle && typeof artifact.taskTitle !== 'string' ? { taskTitle: context.taskTitle } : {},
-      ...context.taskStatus && typeof artifact.taskStatus !== 'string' ? { taskStatus: context.taskStatus } : {},
-      ...context.createdAt && typeof artifact.createdAt !== 'string' ? { createdAt: context.createdAt } : {},
-      ...isBlocker
-        ? { purpose: 'execution-outcome' }
-        : artifact.purpose === undefined
-        ? {
-            purpose: artifact.isDeliverable === true || expected ? 'deliverable' : 'workproduct',
-          }
-        : {},
-      ...needsCanonicalLineage
-        ? { artifactId: artifactLineageId }
-        : {},
-      ...isBlocker || artifact.purpose === 'execution-outcome'
-        ? {
-            isDeliverable: false,
-            ...isBlocker ? { status: 'blocked' } : {},
-          }
-        : {
-            ...artifact.isDeliverable === undefined && expected && artifact.purpose !== 'workproduct'
-              ? { isDeliverable: true }
-              : {},
-            ...artifact.status === undefined && expected
-              ? {
-                  status: context.phaseStatus === 'approved'
-                    ? 'approved'
-                    : context.phaseStatus === 'completed'
-                      ? 'completed'
-                    : context.phaseStatus === 'awaiting_approval' || context.phaseStatus === 'awaiting_review'
-                      ? 'in_review'
-                      : 'draft',
-                }
-              : {},
-          },
-    };
+    const isBlocker = isBlockerArtifact(artifact);
+    const enriched = enrichArtifact(artifact, context, missionId, name, expected, isBlocker);
     if (
       enriched.visibility === 'internal'
       || name.toLocaleLowerCase() === 'system-action-receipts.json'
     ) return;
-    const key = typeof enriched.artifactId === 'string' && enriched.artifactId
-      ? JSON.stringify([
-          'artifact',
-          enriched.artifactId,
-          enriched.phaseId || '',
-          enriched.taskId || '',
-          enriched.version ?? '',
-          enriched.version === undefined ? enriched.url ?? '' : '',
-        ])
-      : typeof enriched.id === 'string' && enriched.id
-      ? JSON.stringify(['id', enriched.id, enriched.version ?? ''])
-      : JSON.stringify([
-          enriched.phaseId || '',
-          enriched.taskId || '',
-          name.toLocaleLowerCase(),
-          enriched.version ?? '',
-          enriched.versionOf ?? '',
-          enriched.url ?? '',
-        ]);
+    const key = artifactDedupKey(enriched, name);
     const previousIndex = seen.get(key);
     if (previousIndex === undefined) {
       seen.set(key, artifacts.push(enriched) - 1);
@@ -128,7 +151,6 @@ export function createArtifactCollector(missionId: string): ArtifactCollector {
     }
     artifacts[previousIndex] = { ...artifacts[previousIndex], ...enriched };
   };
-
   const addArtifactValue = (value: unknown, context: ArtifactContext = {}) => {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       addArtifact(value as Record<string, unknown>, context);
@@ -136,7 +158,6 @@ export function createArtifactCollector(missionId: string): ArtifactCollector {
       addArtifact({ id: value, name: value }, context);
     }
   };
-
   return { artifacts, addArtifactValue };
 }
 

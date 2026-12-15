@@ -33,24 +33,13 @@ export interface ResumeCoreDeps {
   loadPersistedCheckpoint?: (missionId: string, pendingInteraction?: MissionPendingInteraction) => Promise<MissionActivityCheckpoint | undefined>;
 }
 
-export function createResumeCore(deps: ResumeCoreDeps) {
-  const {
-    missionPersistence,
-    recoveryLeaseManager,
-    missionStarter,
-    eventBroadcaster,
-    httpRequest,
-    interServiceTimeoutMs,
-    parseCredentialResponse,
-    sanitizeActionReceipts,
-    failedToolOutput,
-    configuredCredentialReferences,
-    hasDirectMissionRun,
-    clearDirectMissionRun,
-    getActiveOrchestrator,
-    loadPersistedCheckpoint,
-  } = deps;
+type ResumeHandlers = ReturnType<typeof createResumeHandlers>;
 
+function createResumeHandlers(deps: ResumeCoreDeps) {
+  const { missionPersistence, recoveryLeaseManager, missionStarter, eventBroadcaster } = deps;
+  const { httpRequest, interServiceTimeoutMs, parseCredentialResponse, sanitizeActionReceipts } = deps;
+  const { failedToolOutput, configuredCredentialReferences, hasDirectMissionRun } = deps;
+  const { clearDirectMissionRun, getActiveOrchestrator, loadPersistedCheckpoint } = deps;
   const directRun = createDirectRunHandler({
     missionPersistence,
     missionStarter,
@@ -79,6 +68,13 @@ export function createResumeCore(deps: ResumeCoreDeps) {
     eventBroadcaster,
     loadPersistedCheckpoint,
   });
+  return { directRun, resumeState, resumeInteraction, resumeLaunch };
+}
+
+export function createResumeCore(deps: ResumeCoreDeps) {
+  const { missionPersistence } = deps;
+  const handlers: ResumeHandlers = createResumeHandlers(deps);
+  const { directRun, resumeState, resumeInteraction, resumeLaunch } = handlers;
 
   async function resumeMission(
     workflowId: string,
@@ -96,14 +92,11 @@ export function createResumeCore(deps: ResumeCoreDeps) {
     }
     const hasUserMessage = Boolean(continuation.interactionResponse?.trim());
     const canResumeFromTerminal = resumeState.assertResumableState(record, pendingInteraction, hasUserMessage, missionId);
-
     const directRunResult = await directRun.checkDirectRun(missionId, pendingInteraction);
     if (directRunResult) return directRunResult;
-
     const input = resumeState.validatePersistedInput(record.input, missionId);
     const prepared = await resumeInteraction.prepareInteractionResponse({ pendingInteraction, continuation, record });
     pendingInteraction = prepared.pendingInteraction;
-
     return resumeLaunch.launchResume({
       missionId,
       record,

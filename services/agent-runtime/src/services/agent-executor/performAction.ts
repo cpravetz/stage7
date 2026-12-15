@@ -29,37 +29,120 @@ function failureCodeFor(verdict: { category?: string; retryable?: boolean; codeH
 import type { ToolResult } from './types'
 import { boundedActionResult } from './util'
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+function jsonErrorCandidate(record: Record<string, unknown>): string | undefined {
+  const candidates = [
+    asRecord(asRecord(record.output)?.output)?.error,
+    asRecord(record.output)?.error,
+    record.error,
+    record.message,
+    record.reason,
+    asRecord(record.output)?.message,
+  ]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim() && !/^\s*[\[{]/.test(candidate)) {
+      return candidate.trim()
+    }
+  }
+  return undefined
+}
+
 function summarizeToolContent(content: string): string {
   const raw = (content || '').trim()
   if (!raw) return ''
   try {
-    const parsed = JSON.parse(raw) as unknown
-    const record = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : undefined
+    const record = asRecord(JSON.parse(raw) as unknown)
     if (!record) return ''
-    const nested = (value: unknown): Record<string, unknown> | undefined =>
-      value && typeof value === 'object' && !Array.isArray(value)
-        ? value as Record<string, unknown>
-        : undefined
-    const candidates = [
-      nested(nested(record.output)?.output)?.error,
-      nested(record.output)?.error,
-      record.error,
-      record.message,
-      record.reason,
-      nested(record.output)?.message,
-    ]
-    for (const candidate of candidates) {
-      if (typeof candidate === 'string' && candidate.trim() && !/^\s*[\[{]/.test(candidate)) {
-        return candidate.trim()
-      }
-    }
+    const candidate = jsonErrorCandidate(record)
+    if (candidate !== undefined) return candidate
   } catch {
     // Fall through to bounded plain-text content.
   }
   if (/^\s*[\[{]/.test(raw)) return ''
   return boundedActionResult(raw)
+}
+
+function failureContextFor(result: ToolResult): string {
+  const executorVerdict = result.classified
+  const classified = result.isError
+    ? executorVerdict
+      ? {
+        code: failureCodeFor(executorVerdict),
+        retryable: executorVerdict.retryable === true,
+        remediation: executorVerdict.remediation,
+        owner: executorVerdict.owner,
+      } as { code: FailureCode; retryable: boolean; remediation?: string; owner?: string; adaptation?: ClassifiedFailure['adaptation'] }
+      : (classifyFailure(result.content) as { code: FailureCode; retryable: boolean; remediation?: string; owner?: string; adaptation?: ClassifiedFailure['adaptation'] })
+    : null
+  const remediation = executorVerdict?.remediation
+    ? `; do: ${executorVerdict.remediation}`
+    : ''
+  return classified
+    ? `\n[Failure code: ${classified.code}; retryable: ${classified.retryable}${classified.adaptation ? `; adaptation: ${classified.adaptation}` : ''}${remediation}]`
+    : ''
+}
+
+function recordActionReceipt(
+  rc: RunContext,
+  turn: ActionTurn,
+  result: ToolResult,
+  executionId: string,
+): void {
+  const { state } = rc
+  const { action, fingerprint } = turn
+  if (result.outcomeKnown === false) {
+    state.settleEffect(fingerprint.actionKey, 'uncertain', false)
+    state.markTainted(`Uncertain tool outcome for '${action.tool}'`)
+  } else if (isHandoffToUser(result)) {
+    state.settleEffect(fingerprint.actionKey, 'approval_pending')
+  } else {
+    state.settleEffect(fingerprint.actionKey, 'completed', result.outcomeKnown)
+  }
+  state.actionReceipts.push(receiptFromResult(action.tool, result, fingerprint.actionKey, {
+    effectId: fingerprint.actionKey,
+    executionId: result.executionId || executionId,
+    effectStatus: result.outcomeKnown === false
+      ? 'uncertain'
+      : isHandoffToUser(result)
+        ? 'approval_pending'
+        : 'completed',
+    canonicalArgs: action.args,
+    ...(state.fallbackToolIds.has(action.tool) ? { fallbackForToolId: state.fallbackToolIds.get(action.tool) } : {}),
+  }))
+  if (action.tool !== DELEGATE_ACTION && action.tool !== '__list_tools') {
+    state.markTainted(`External or tool-produced content from '${action.tool}'`)
+  }
+}
+
+async function handoffTurnEnd(
+  rc: RunContext,
+  turn: ActionTurn,
+  result: ToolResult,
+): Promise<TurnEnd | undefined> {
+  const { state } = rc
+  if (!isHandoffToUser(result)) return undefined
+  if (result.outcome === 'permission_required') {
+    state.pendingActionRequest = {
+      tool: turn.action.tool,
+      args: turn.action.args,
+      effectId: turn.fingerprint.actionKey,
+    }
+  }
+  state.runMetrics.pauses++
+  await state.save()
+  return returnWith(state.result(result.content, { reasoning: turn.reply.reasoning }))
+}
+
+function noteConfigurationFailure(rc: RunContext, turn: ActionTurn, result: ToolResult): void {
+  if (result.isError && result.outcomeKnown !== false && result.outcome === 'failure'
+    && classifyFailure(result.content).code !== FAILURE_CODES.OUTCOME_UNKNOWN && isConfigurationFailure(result.content)) {
+    rc.state.configurationFailures.set(turn.action.tool, result.content)
+  }
 }
 
 const isHandoffToUser = (result: ToolResult): boolean =>
@@ -95,77 +178,14 @@ export async function performAction(rc: RunContext, turn: ActionTurn): Promise<T
       content: `Tool '${action.tool}' was already blocked by missing configuration: ${previousConfigurationFailure}. Do not retry it or invent credentials; use another capability or report the blocker.`,
     }
     : await deps.actions.execute(effectAction, tools, definition, context, toolPolicy, reply.completion.requestId)
-  if (result.outcomeKnown === false) {
-    state.settleEffect(fingerprint.actionKey, 'uncertain', false)
-    state.markTainted(`Uncertain tool outcome for '${action.tool}'`)
-  } else if (isHandoffToUser(result)) {
-    state.settleEffect(fingerprint.actionKey, 'approval_pending')
-  } else {
-    state.settleEffect(fingerprint.actionKey, 'completed', result.outcomeKnown)
-  }
-  state.actionReceipts.push(receiptFromResult(action.tool, result, fingerprint.actionKey, {
-    effectId: fingerprint.actionKey,
-    executionId: result.executionId || executionId,
-    effectStatus: result.outcomeKnown === false
-      ? 'uncertain'
-      : isHandoffToUser(result)
-        ? 'approval_pending'
-        : 'completed',
-    canonicalArgs: action.args,
-    ...(state.fallbackToolIds.has(action.tool) ? { fallbackForToolId: state.fallbackToolIds.get(action.tool) } : {}),
-  }))
-  if (action.tool !== DELEGATE_ACTION && action.tool !== '__list_tools') {
-    state.markTainted(`External or tool-produced content from '${action.tool}'`)
-  }
-
-  if (isHandoffToUser(result)) {
-    if (result.outcome === 'permission_required') {
-      state.pendingActionRequest = {
-        tool: action.tool,
-        args: action.args,
-        effectId: fingerprint.actionKey,
-      }
-    }
-    state.runMetrics.pauses++
-    await state.save()
-    return returnWith(state.result(result.content, { reasoning: reply.reasoning }))
-  }
-  if (result.isError && result.outcomeKnown !== false && result.outcome === 'failure'
-    && classifyFailure(result.content).code !== FAILURE_CODES.OUTCOME_UNKNOWN && isConfigurationFailure(result.content)) {
-    state.configurationFailures.set(action.tool, result.content)
-  }
+  recordActionReceipt(rc, turn, result, executionId)
+  const handoff = await handoffTurnEnd(rc, turn, result)
+  if (handoff) return handoff
+  noteConfigurationFailure(rc, turn, result)
   const ignoredNarration = shape === 'exact'
     ? ''
     : 'Only the leading action object was considered; all trailing response text was ignored.\n'
-
-  // Propagate structured failure classification for downstream recovery paths.
-  // Never repeat the identical failing call without changed conditions.
-  //
-  // The tool-executor saw the provider's response, so its classification (when
-  // present) is authoritative. Falling back to classifying the text here is what
-  // turned "Internal server error" into an unclassifiable failure and a provider
-  // resource-path error into "TOOL_MISSING" — advice that would send the agent
-  // looking for another tool instead of correcting the plugin.
-  const executorVerdict = result.classified
-  const classified = result.isError
-    ? executorVerdict
-      ? {
-        code: failureCodeFor(executorVerdict),
-        retryable: executorVerdict.retryable === true,
-        remediation: executorVerdict.remediation,
-        owner: executorVerdict.owner,
-      } as { code: FailureCode; retryable: boolean; remediation?: string; owner?: string; adaptation?: ClassifiedFailure['adaptation'] }
-      : (classifyFailure(result.content) as { code: FailureCode; retryable: boolean; remediation?: string; owner?: string; adaptation?: ClassifiedFailure['adaptation'] })
-    : null
-  // The executor's own next step is more specific than a generic adaptation code,
-  // so surface it verbatim when it exists.
-  const remediation = executorVerdict?.remediation
-    ? `; do: ${executorVerdict.remediation}`
-    : ''
-  const failureContext = classified
-    ? `\n[Failure code: ${classified.code}; retryable: ${classified.retryable}${classified.adaptation ? `; adaptation: ${classified.adaptation}` : ''}${remediation}]`
-    : ''
-
+  const failureContext = failureContextFor(result)
   state.tell(result.isError
     ? `${ignoredNarration}Action failed: ${boundedActionResult(result.content)}${failureContext}\nDo not repeat the failed call. Re-read the mission for provided values, then check existing configuration, the tool catalog and capability resolution. A missing runtime module is not a credential and must not be installed. Only as a last resort, reply with one line: ${ASK_USER_MARKER} <question naming the exact value, the tool needing it, and why>.`
     : `${ignoredNarration}Action result: ${boundedActionResult(result.content)}\nContinue toward the task goal. If complete, return the final answer as plain text.`)

@@ -68,9 +68,102 @@ const BLOCKER_SUFFIX = 'The phase reviewer should use this blocker to regroup th
  * The same action was proposed three times in a row. If an earlier attempt failed,
  * try to resolve a replacement capability once; otherwise give up with a blocker.
  */
+function shouldAttemptRepeatedResolution(
+  rc: RunContext,
+  previousFailure: AgentActionReceipt | undefined,
+  capabilityResolutionAttempted: boolean,
+): boolean {
+  const { state, toolPolicy, policy } = rc
+  return Boolean(previousFailure
+    && previousFailure.outcomeKnown !== false
+    && classifyFailure(previousFailure.content).code !== FAILURE_CODES.OUTCOME_UNKNOWN
+    && !capabilityResolutionAttempted
+    && toolPolicy.mode !== 'allowlist'
+    && state.toolCalls < policy.maxActions)
+}
+
+async function attemptRepeatedResolution(
+  rc: RunContext,
+  turn: ActionTurn,
+  reason: string,
+  failedTool: ToolDescriptor | undefined,
+  failedToolId: string,
+  previousFailure: AgentActionReceipt,
+): Promise<TurnEnd> {
+  const { state, deps, context } = rc
+  const { action, reply } = turn
+  const taskGoal = taskGoalOf(rc)
+  const capability = taskGoal || (failedTool
+    ? `${failedTool.name} ${failedTool.description}`
+    : action.tool.replace(/[_-]+/g, ' '))
+  const { resolution } = await attemptResolution(rc, turn, {
+    capability,
+    description: [
+      `Resolve the capability required by this task: "${capability}".`,
+      `The selected tool "${failedTool?.name || action.tool}" failed: ${previousFailure.content.slice(0, 500)}`,
+      'Choose a tool that performs the exact requested operation and produces evidence of its result; a similarly named draft, queue, or storage tool is not a substitute for an external action.',
+      'Check registered and approved integrations first; create a compatible implementation only if none is suitable.',
+      'Do not install unavailable runtime packages or claim success without verified execution.',
+    ].join(' '),
+    requirements: [],
+    excludeToolIds: [failedToolId],
+  }, failedToolId)
+  if (isHandoffToUser(resolution)) {
+    await state.save()
+    return returnWith(state.result(resolution.content, { reasoning: reply.reasoning }))
+  }
+  if (resolution.isError && resolution.outcomeKnown === false) {
+    state.incompleteReason = `Tool resolution outcome is uncertain; reconcile it before retrying. ${resolution.content}`
+    state.finalOutput = state.incompleteReason
+    await state.save()
+    return returnWith(state.result(state.finalOutput, { incompleteReason: state.incompleteReason, reasoning: reply.reasoning }))
+  }
+  if (!resolution.isError && resolution.resolvedToolId) {
+    state.fallbackToolIds.set(resolution.resolvedToolId, failedToolId)
+    state.tell(`Capability resolution registered "${resolution.resolvedToolId}". Use that tool to satisfy the task instead of repeating "${action.tool}".`)
+    state.lastAction = ''
+    state.repeatedActionCount = 0
+    await state.save()
+    return NEXT_TURN
+  }
+  const resolutionFailure = resolution.isError
+    ? ` Automatic capability resolution failed: ${resolution.content}`
+    : ' Automatic capability resolution did not register a usable tool.'
+  await deps.brain.reportComplaint(reply.completion.requestId, `${reason}.${resolutionFailure}`, context.missionId)
+  state.finalOutput = `${reason}.${resolutionFailure} ${BLOCKER_SUFFIX}`
+  return STOP_LOOP
+}
+
+async function stopRepeatedAction(
+  rc: RunContext,
+  turn: ActionTurn,
+  reason: string,
+  previousFailure: AgentActionReceipt | undefined,
+  capabilityResolutionAttempted: boolean,
+  resolutionReceipt: AgentActionReceipt | undefined,
+): Promise<TurnEnd> {
+  const { state, deps, context, toolPolicy, policy } = rc
+  const failureDetail = previousFailure
+    ? ` Previous tool result: ${previousFailure.content.slice(0, 500)}.`
+    : ''
+  const resolutionDetail = capabilityResolutionAttempted && resolutionReceipt?.isError
+    ? ` Capability resolution also failed: ${resolutionReceipt.content.slice(0, 500)}.`
+    : ''
+  const blockedResolutionDetail = previousFailure
+    && !capabilityResolutionAttempted
+    && toolPolicy.mode !== 'allowlist'
+    && state.toolCalls >= policy.maxActions
+    ? ` Automatic capability resolution was not attempted because the action budget was exhausted (${state.toolCalls}/${policy.maxActions}).`
+    : ''
+  const detailedReason = `${reason}.${failureDetail}${resolutionDetail}${blockedResolutionDetail}`
+  await deps.brain.reportComplaint(turn.reply.completion.requestId, detailedReason, context.missionId)
+  state.finalOutput = `${detailedReason} ${BLOCKER_SUFFIX}`
+  return STOP_LOOP
+}
+
 export async function recoverFromRepeatedAction(rc: RunContext, turn: ActionTurn): Promise<TurnEnd> {
-  const { state, deps, definition, context, toolPolicy, policy } = rc
-  const { action, tools, reply, fingerprint } = turn
+  const { state, definition } = rc
+  const { action, tools, fingerprint } = turn
   const reason = `Agent ${definition.id} repeated the same action without progress: ${action.tool}`
   const previousFailure = lastReceipt(
     state.actionReceipts,
@@ -85,73 +178,10 @@ export async function recoverFromRepeatedAction(rc: RunContext, turn: ActionTurn
   const capabilityResolutionAttempted = state.actionReceipts.some(
     (receipt) => receipt.toolId === CREATE_TOOL_ACTION && receipt.fallbackForToolId === failedToolId,
   )
-
-  if (
-    previousFailure
-    && previousFailure.outcomeKnown !== false
-    && classifyFailure(previousFailure.content).code !== FAILURE_CODES.OUTCOME_UNKNOWN
-    && !capabilityResolutionAttempted
-    && toolPolicy.mode !== 'allowlist'
-    && state.toolCalls < policy.maxActions
-  ) {
-    const taskGoal = taskGoalOf(rc)
-    const capability = taskGoal || (failedTool
-      ? `${failedTool.name} ${failedTool.description}`
-      : action.tool.replace(/[_-]+/g, ' '))
-    const { resolution } = await attemptResolution(rc, turn, {
-      capability,
-      description: [
-        `Resolve the capability required by this task: "${capability}".`,
-        `The selected tool "${failedTool?.name || action.tool}" failed: ${previousFailure.content.slice(0, 500)}`,
-        'Choose a tool that performs the exact requested operation and produces evidence of its result; a similarly named draft, queue, or storage tool is not a substitute for an external action.',
-        'Check registered and approved integrations first; create a compatible implementation only if none is suitable.',
-        'Do not install unavailable runtime packages or claim success without verified execution.',
-      ].join(' '),
-      requirements: [],
-      excludeToolIds: [failedToolId],
-    }, failedToolId)
-    if (isHandoffToUser(resolution)) {
-      await state.save()
-      return returnWith(state.result(resolution.content, { reasoning: reply.reasoning }))
-    }
-    if (resolution.isError && resolution.outcomeKnown === false) {
-      state.incompleteReason = `Tool resolution outcome is uncertain; reconcile it before retrying. ${resolution.content}`
-      state.finalOutput = state.incompleteReason
-      await state.save()
-      return returnWith(state.result(state.finalOutput, { incompleteReason: state.incompleteReason, reasoning: reply.reasoning }))
-    }
-    if (!resolution.isError && resolution.resolvedToolId) {
-      state.fallbackToolIds.set(resolution.resolvedToolId, failedToolId)
-      state.tell(`Capability resolution registered "${resolution.resolvedToolId}". Use that tool to satisfy the task instead of repeating "${action.tool}".`)
-      state.lastAction = ''
-      state.repeatedActionCount = 0
-      await state.save()
-      return NEXT_TURN
-    }
-    const resolutionFailure = resolution.isError
-      ? ` Automatic capability resolution failed: ${resolution.content}`
-      : ' Automatic capability resolution did not register a usable tool.'
-    await deps.brain.reportComplaint(reply.completion.requestId, `${reason}.${resolutionFailure}`, context.missionId)
-    state.finalOutput = `${reason}.${resolutionFailure} ${BLOCKER_SUFFIX}`
-    return STOP_LOOP
+  if (shouldAttemptRepeatedResolution(rc, previousFailure, capabilityResolutionAttempted)) {
+    return attemptRepeatedResolution(rc, turn, reason, failedTool, failedToolId, previousFailure!)
   }
-
-  const failureDetail = previousFailure
-    ? ` Previous tool result: ${previousFailure.content.slice(0, 500)}.`
-    : ''
-  const resolutionDetail = capabilityResolutionAttempted && resolutionReceipt?.isError
-    ? ` Capability resolution also failed: ${resolutionReceipt.content.slice(0, 500)}.`
-    : ''
-  const blockedResolutionDetail = previousFailure
-    && !capabilityResolutionAttempted
-    && toolPolicy.mode !== 'allowlist'
-    && state.toolCalls >= policy.maxActions
-    ? ` Automatic capability resolution was not attempted because the action budget was exhausted (${state.toolCalls}/${policy.maxActions}).`
-    : ''
-  const detailedReason = `${reason}.${failureDetail}${resolutionDetail}${blockedResolutionDetail}`
-  await deps.brain.reportComplaint(reply.completion.requestId, detailedReason, context.missionId)
-  state.finalOutput = `${detailedReason} ${BLOCKER_SUFFIX}`
-  return STOP_LOOP
+  return stopRepeatedAction(rc, turn, reason, previousFailure, capabilityResolutionAttempted, resolutionReceipt)
 }
 
 // ---------------------------------------------------------------------------

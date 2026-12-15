@@ -89,12 +89,20 @@ function containsToolActionShape(value: unknown): boolean {
   return Object.values(record).some(containsToolActionShape)
 }
 
+function isToolActionSlice(content: string, start: number, end: number): boolean {
+  try {
+    return containsToolActionShape(JSON.parse(content.slice(start, end + 1)))
+  } catch {
+    // Ignore malformed JSON objects; the caller will request a corrected response.
+    return false
+  }
+}
+
 /** True when the text embeds a tool-action-shaped JSON object anywhere (even with surrounding prose). */
 export function containsToolAction(content: string): boolean {
   const objectStarts: number[] = []
   let inString = false
   let escaped = false
-
   for (let index = 0; index < content.length; index++) {
     const character = content[index]
     if (objectStarts.length === 0) {
@@ -105,33 +113,24 @@ export function containsToolAction(content: string): boolean {
       }
       continue
     }
-
     if (inString) {
       if (escaped) escaped = false
       else if (character === '\\') escaped = true
       else if (character === '"') inString = false
       continue
     }
-
-    if (character === '"') {
-      inString = true
-    } else if (character === '{') {
-      objectStarts.push(index)
-    } else if (character === '}') {
+    if (character === '"') inString = true
+    else if (character === '{') objectStarts.push(index)
+    else if (character === '}') {
       const start = objectStarts.pop()
       if (start === undefined) continue
       if (objectStarts.length === 0) {
-        try {
-          if (containsToolActionShape(JSON.parse(content.slice(start, index + 1)))) return true
-        } catch {
-          // Ignore malformed JSON objects; the caller will request a corrected response.
-        }
+        if (isToolActionSlice(content, start, index)) return true
         inString = false
         escaped = false
       }
     }
   }
-
   return false
 }
 

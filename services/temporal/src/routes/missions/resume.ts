@@ -46,59 +46,56 @@ export async function handleResumeMission(
   }
 }
 
-function parseResumeBody(body: ResumeBody, req: Request): ResumeContinuation {
-  const {
-    clarificationAnswers,
-    interactionResponse,
-    useConfiguredCredentials,
-    permissionDecision,
-    permissionScope,
-  } = body;
+function assertClarificationAnswers(value: unknown): void {
+  if (
+    value !== undefined &&
+    (!Array.isArray(value) ||
+      value.length === 0 ||
+      value.some((answer: unknown) => typeof answer !== "string" || !answer.trim()))
+  ) {
+    throw Stage7Error.badRequest("clarificationAnswers must be a non-empty array of strings");
+  }
+}
 
-  if (
-    clarificationAnswers !== undefined &&
-    (!Array.isArray(clarificationAnswers) ||
-      clarificationAnswers.length === 0 ||
-      clarificationAnswers.some(
-        (answer: unknown) => typeof answer !== "string" || !answer.trim(),
-      ))
-  ) {
-    throw Stage7Error.badRequest(
-      "clarificationAnswers must be a non-empty array of strings",
-    );
+function assertInteractionResponse(value: unknown): void {
+  if (value !== undefined && (typeof value !== "string" || !value.trim())) {
+    throw Stage7Error.badRequest("interactionResponse must be a non-empty string");
   }
-  if (
-    interactionResponse !== undefined &&
-    (typeof interactionResponse !== "string" || !interactionResponse.trim())
-  ) {
-    throw Stage7Error.badRequest(
-      "interactionResponse must be a non-empty string",
-    );
-  }
-  if (
-    useConfiguredCredentials !== undefined &&
-    typeof useConfiguredCredentials !== "boolean"
-  ) {
+}
+
+function assertUseConfiguredCredentials(value: unknown): void {
+  if (value !== undefined && typeof value !== "boolean") {
     throw Stage7Error.badRequest("useConfiguredCredentials must be a boolean");
   }
-  if (
-    permissionDecision !== undefined &&
-    permissionDecision !== "granted" &&
-    permissionDecision !== "denied"
-  ) {
-    throw Stage7Error.badRequest(
-      "permissionDecision must be granted or denied",
-    );
-  }
-  if (
-    permissionScope !== undefined &&
-    !["task", "assistant", "all_agents"].includes(permissionScope as string)
-  ) {
-    throw Stage7Error.badRequest(
-      "permissionScope must be task, assistant, or all_agents",
-    );
-  }
+}
 
+function assertPermissionDecision(value: unknown): void {
+  if (value !== undefined && value !== "granted" && value !== "denied") {
+    throw Stage7Error.badRequest("permissionDecision must be granted or denied");
+  }
+}
+
+function assertPermissionScope(value: unknown): void {
+  if (
+    value !== undefined &&
+    !["task", "assistant", "all_agents"].includes(value as string)
+  ) {
+    throw Stage7Error.badRequest("permissionScope must be task, assistant, or all_agents");
+  }
+}
+
+function validateResumeBody(body: ResumeBody): void {
+  assertClarificationAnswers(body.clarificationAnswers);
+  assertInteractionResponse(body.interactionResponse);
+  assertUseConfiguredCredentials(body.useConfiguredCredentials);
+  assertPermissionDecision(body.permissionDecision);
+  assertPermissionScope(body.permissionScope);
+}
+
+function parseResumeBody(body: ResumeBody, req: Request): ResumeContinuation {
+  validateResumeBody(body);
+  const { clarificationAnswers, interactionResponse, useConfiguredCredentials } = body;
+  const { permissionDecision, permissionScope } = body;
   return {
     ...(clarificationAnswers
       ? { clarificationAnswers: clarificationAnswers as string[] }

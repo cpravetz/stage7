@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { postJSON } from "../../../utils/api";
 import { ToolBinding } from "../../../types/workspace";
 import type { MissionRecurrence } from "../../../components/MissionRecurrenceOptions";
+import { useClearOnEntityChange } from "./useWorkspaceMissionRunnerHelpers";
 
 interface MissionRecord {
   missionId: string;
@@ -39,11 +40,6 @@ export interface WorkspaceMissionRunnerArgs {
   setError: (message: string | null) => void;
 }
 
-/**
- * Owns the workspace's mission lifecycle: starting a mission, tracking the
- * optimistic entries created before the global list catches up, merging the
- * history from the global missions store, and stopping a recurring schedule.
- */
 export function useWorkspaceMissionRunner(args: WorkspaceMissionRunnerArgs) {
   const {
     entity,
@@ -66,7 +62,6 @@ export function useWorkspaceMissionRunner(args: WorkspaceMissionRunnerArgs) {
     [],
   );
 
-  // Clear locally-tracked missions when navigating to a different assistant.
   useClearOnEntityChange(entityId, () => setOptimisticMissions([]));
 
   const missionHistory = useMemo(() => {
@@ -153,16 +148,4 @@ export function useWorkspaceMissionRunner(args: WorkspaceMissionRunnerArgs) {
     stopRecurringMission,
     missionHistory,
   };
-}
-
-/** Runs `reset` whenever the entity id changes. */
-function useClearOnEntityChange(
-  entityId: string | undefined,
-  reset: () => void,
-) {
-  const resetRef = useRef(reset);
-  resetRef.current = reset;
-  useEffect(() => {
-    resetRef.current();
-  }, [entityId]);
 }

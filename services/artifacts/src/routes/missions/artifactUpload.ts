@@ -77,77 +77,96 @@ function buildStorageKey(
   ].join('/');
 }
 
+interface UploadedFileFields {
+  id?: string;
+  purpose?: unknown;
+  isDeliverable?: unknown;
+  artifactId?: unknown;
+  version?: unknown;
+  versionOf?: unknown;
+  status?: unknown;
+  taskId?: string;
+  phaseId?: string;
+}
+
+async function sendUploadedFileArtifact(args: {
+  file: Express.Multer.File;
+  fields: UploadedFileFields;
+  missionId: string;
+  tenantId: string | undefined;
+  owner: string | undefined;
+  mimeType: string | undefined;
+  filename: string | undefined;
+  res: any;
+}): Promise<boolean> {
+  const { file, fields, missionId, tenantId, owner, mimeType, filename, res } = args;
+  const key = buildStorageKey(tenantId, owner, missionId, filename || 'artifact');
+  const uploadResult = await Storage.uploadBufferToStorage(key, file.buffer, file.mimetype);
+  if (!uploadResult.url) return false;
+  const artifactRef = {
+    id: fields.id || `artifact-${randomUUID()}`,
+    name: filename || 'artifact',
+    type: mimeType,
+    mediaType: mimeType,
+    purpose: fields.purpose,
+    isDeliverable: fields.isDeliverable === true || fields.isDeliverable === 'true',
+    artifactId: fields.artifactId,
+    version: fields.version,
+    versionOf: fields.versionOf,
+    status: fields.status,
+    url: uploadResult.url,
+  };
+  const result = await attachArtifact(missionId, artifactRef, fields.taskId, fields.phaseId);
+  sendAttached(res, artifactRef, result);
+  return true;
+}
+
+async function handleArtifactUpload(req: any, res: any): Promise<void> {
+  const missionId = req.params.missionId as string;
+  const { tenantId, owner } = missionScope(req);
+  const body = MissionArtifactUploadSchema.parse(req.body);
+  const { id, name, content, type, mediaType, contentEncoding, phaseId, taskId } = body;
+  const { purpose, isDeliverable, artifactId, version, versionOf, status } = body;
+  let artifactContent: unknown = content;
+  let mimeType: string | undefined = mediaType || type;
+  let encoding: string | undefined = contentEncoding;
+  let filename: string | undefined = name;
+  if ((req as any).file) {
+    const file = (req as any).file as Express.Multer.File;
+    artifactContent = file.buffer.toString('base64');
+    encoding = 'base64';
+    mimeType = file.mimetype || mimeType;
+    filename = file.originalname || filename;
+    const handled = await sendUploadedFileArtifact({
+      file,
+      fields: { id, purpose, isDeliverable, artifactId, version, versionOf, status, taskId, phaseId },
+      missionId,
+      tenantId,
+      owner,
+      mimeType,
+      filename,
+      res,
+    });
+    if (handled) return;
+  }
+  const artifact = {
+    id: id || `artifact-${randomUUID()}`,
+    name: filename || 'artifact',
+    type: mimeType,
+    mediaType: mimeType,
+    content: artifactContent,
+    contentEncoding: encoding,
+    purpose,
+    isDeliverable: isDeliverable === true || isDeliverable === 'true',
+    artifactId,
+    version,
+    versionOf,
+    status,
+  } as any;
+  const result = await attachArtifact(missionId, artifact, taskId, phaseId);
+  sendAttached(res, artifact, result);
+}
+
 export function registerMissionArtifactUploadRoutes(router: Router): void {
-  // Attach an artifact to a mission (phase-level or task-level)
-  router.post('/:missionId/artifacts', requireMissionInScope(), upload.single('file'), asyncHandler(async (req, res) => {
-    const missionId = req.params.missionId as string;
-    const { tenantId, owner } = missionScope(req);
-    const {
-      id,
-      name,
-      content,
-      type,
-      mediaType,
-      contentEncoding,
-      phaseId,
-      taskId,
-      purpose,
-      isDeliverable,
-      artifactId,
-      version,
-      versionOf,
-      status,
-    } = MissionArtifactUploadSchema.parse(req.body);
-
-    let artifactContent: unknown = content;
-    let mimeType: string | undefined = mediaType || type;
-    let encoding: string | undefined = contentEncoding;
-    let filename: string | undefined = name;
-
-    if ((req as any).file) {
-      const file = (req as any).file as Express.Multer.File;
-      artifactContent = file.buffer.toString('base64');
-      encoding = 'base64';
-      mimeType = file.mimetype || mimeType;
-      filename = file.originalname || filename;
-      const key = buildStorageKey(tenantId, owner, missionId, filename || 'artifact');
-      const uploadResult = await Storage.uploadBufferToStorage(key, file.buffer, file.mimetype);
-      if (uploadResult.url) {
-        const artifactRef = {
-          id: id || `artifact-${randomUUID()}`,
-          name: filename || 'artifact',
-          type: mimeType,
-          mediaType: mimeType,
-          purpose,
-          isDeliverable: isDeliverable === true || isDeliverable === 'true',
-          artifactId,
-          version,
-          versionOf,
-          status,
-          url: uploadResult.url,
-        };
-        const result = await attachArtifact(missionId, artifactRef, taskId, phaseId);
-        sendAttached(res, artifactRef, result);
-        return;
-      }
-    }
-
-    const artifact = {
-      id: id || `artifact-${randomUUID()}`,
-      name: filename || 'artifact',
-      type: mimeType,
-      mediaType: mimeType,
-      content: artifactContent,
-      contentEncoding: encoding,
-      purpose,
-      isDeliverable: isDeliverable === true || isDeliverable === 'true',
-      artifactId,
-      version,
-      versionOf,
-      status,
-    } as any;
-
-    const result = await attachArtifact(missionId, artifact, taskId, phaseId);
-    sendAttached(res, artifact, result);
-  }));
+  router.post('/:missionId/artifacts', requireMissionInScope(), upload.single('file'), asyncHandler(handleArtifactUpload));
 }

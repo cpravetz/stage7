@@ -5,85 +5,94 @@
  * can be reasoned about and tested on their own.
  */
 
-/** Pulls a human message out of a structured JSON error payload, if it has one. */
-function extractJsonErrorMessage(trimmed: string): string | null {
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null;
+const GENERIC_ERROR_PATTERN = /^(error|something went wrong|failed)$/i;
+const MODEL_SELECTION_PATTERN =
+  /MODEL_SELECTION_EXHAUSTED|No models are eligible|No model available|none completed the request/i;
+const BRAIN_ROUTING_PATTERN = /Brain model routing made no progress/i;
+const RUNTIME_FAILURE_PATTERN = /^Agent Runtime API \S+ failed \((\d{3})\):\s*(.+)$/i;
+const RUNTIME_TIMEOUT_PATTERN = /timed out after (\d+)ms/i;
+
+function trimmedStringField(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function messageFromInnerJson(inner: string): string | null {
+  if (!inner.startsWith("{")) return null;
   try {
-    const parsed = JSON.parse(trimmed);
-    if (!parsed || typeof parsed !== "object") return null;
-    if (typeof parsed.error === "string" && parsed.error.trim()) {
-      const inner = parsed.error.trim();
-      if (typeof parsed.message === "string" && parsed.message.trim()) {
-        const msg = parsed.message.trim();
-        // If error is very generic and message is more specific, use message
-        if (
-          /^(error|something went wrong|failed)$/i.test(inner) &&
-          msg.length > inner.length
-        ) {
-          return msg;
-        }
-      }
-      if (inner.startsWith("{")) {
-        try {
-          const innerParsed = JSON.parse(inner);
-          if (
-            innerParsed &&
-            typeof innerParsed === "object" &&
-            typeof innerParsed.message === "string"
-          ) {
-            return innerParsed.message.trim();
-          }
-          if (
-            innerParsed &&
-            typeof innerParsed === "object" &&
-            typeof innerParsed.error === "string"
-          ) {
-            return innerParsed.error.trim();
-          }
-        } catch {
-          // inner is not valid JSON; fall through to `inner` itself
-        }
-      }
-      return inner;
-    }
-    if (typeof parsed.message === "string" && parsed.message.trim()) {
-      return parsed.message.trim();
-    }
-    if (typeof parsed.reason === "string" && parsed.reason.trim()) {
-      return parsed.reason.trim();
-    }
+    const innerParsed: unknown = JSON.parse(inner);
+    if (!innerParsed || typeof innerParsed !== "object") return null;
+    const record = innerParsed as Record<string, unknown>;
+    if (typeof record.message === "string") return record.message.trim();
+    if (typeof record.error === "string") return record.error.trim();
+    return null;
   } catch {
-    // Fall through to pattern matching
+    return null;
+  }
+}
+
+function messageFromErrorField(
+  parsed: Record<string, unknown>,
+): string | null {
+  const inner = trimmedStringField(parsed.error);
+  if (!inner) return null;
+  const msg = trimmedStringField(parsed.message);
+  if (msg && GENERIC_ERROR_PATTERN.test(inner) && msg.length > inner.length) {
+    return msg;
+  }
+  const innerMessage = messageFromInnerJson(inner);
+  if (innerMessage !== null) return innerMessage;
+  return inner;
+}
+
+function messageFromMessageOrReason(
+  parsed: Record<string, unknown>,
+): string | null {
+  for (const key of ["message", "reason"] as const) {
+    const value = trimmedStringField(parsed[key]);
+    if (value) return value;
   }
   return null;
 }
 
+/** Pulls a human message out of a structured JSON error payload, if it has one. */
+function extractJsonErrorMessage(trimmed: string): string | null {
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== "object") return null;
+    const record = parsed as Record<string, unknown>;
+    return (
+      messageFromErrorField(record) ?? messageFromMessageOrReason(record)
+    );
+  } catch {
+    return null;
+  }
+}
+
+function runtimeTimeoutMessage(detail: string): string | null {
+  const timeout = detail.match(RUNTIME_TIMEOUT_PATTERN);
+  if (!timeout) return null;
+  const milliseconds = Number(timeout[1]);
+  const duration =
+    milliseconds >= 60_000
+      ? `${Math.round(milliseconds / 60_000)} minute(s)`
+      : `${Math.round(milliseconds / 1_000)} second(s)`;
+  return `Mission agent request timed out after ${duration}. The planner did not finish generating a plan.`;
+}
+
 /** Formats a runtime API failure line, including timeout and model-routing cases. */
 function formatRuntimeFailure(trimmed: string): string {
-  const runtimeFailure = trimmed.match(
-    /^Agent Runtime API \S+ failed \((\d{3})\):\s*(.+)$/i,
-  );
+  const runtimeFailure = trimmed.match(RUNTIME_FAILURE_PATTERN);
   if (!runtimeFailure) {
     return `Mission agent request failed. Details: ${trimmed}`;
   }
   const detail = runtimeFailure[2].trim();
-  const timeout = detail.match(/timed out after (\d+)ms/i);
-  if (timeout) {
-    const milliseconds = Number(timeout[1]);
-    const duration =
-      milliseconds >= 60_000
-        ? `${Math.round(milliseconds / 60_000)} minute(s)`
-        : `${Math.round(milliseconds / 1_000)} second(s)`;
-    return `Mission agent request timed out after ${duration}. The planner did not finish generating a plan.`;
-  }
-  if (
-    /MODEL_SELECTION_EXHAUSTED|No models are eligible|No model available|none completed the request/i.test(
-      detail,
-    )
-  ) {
+  const timeoutMessage = runtimeTimeoutMessage(detail);
+  if (timeoutMessage) return timeoutMessage;
+  if (MODEL_SELECTION_PATTERN.test(detail)) {
     return "Planning stopped because no eligible LLM provider was available. Restore or configure an eligible provider, then retry.";
   }
-  if (/Brain model routing made no progress/i.test(detail)) {
+  if (BRAIN_ROUTING_PATTERN.test(detail)) {
     return "Planning stopped because the Brain model router repeated a candidate without advancing. Check model-provider availability before retrying.";
   }
   return `Mission agent request failed (HTTP ${runtimeFailure[1]}). Check the mission activity for details.`;

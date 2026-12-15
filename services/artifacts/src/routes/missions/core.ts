@@ -5,7 +5,7 @@ import { MissionState } from '../../types';
 import { missionScope, requireMissionInScope } from './scope';
 import { MissionStateSchema, RecoveryLeaseRequestSchema } from './schemas';
 
-export function registerMissionCoreRoutes(router: Router): void {
+function registerCreateMissionRoute(router: Router): void {
   router.post('/', asyncHandler(async (req, res) => {
     const parsed = MissionStateSchema.parse(req.body);
     if (!parsed.tenantId) {
@@ -21,19 +21,25 @@ export function registerMissionCoreRoutes(router: Router): void {
     } as MissionState);
     res.status(201).json(parsed);
   }));
+}
 
+function registerListMissionsRoute(router: Router): void {
   router.get('/', asyncHandler(async (req, res) => {
     const { tenantId, owner } = missionScope(req);
     const states = await service.listMissionStates(tenantId, owner);
     res.json({ missions: states });
   }));
+}
 
+function registerListApprovalsRoute(router: Router): void {
   router.get('/approvals', asyncHandler(async (req, res) => {
     const { tenantId, owner } = missionScope(req);
     const approvals = await service.listPendingApprovals(tenantId, owner);
     res.json({ approvals });
   }));
+}
 
+function registerGetMissionRoute(router: Router): void {
   router.get('/:missionId', requireMissionInScope(), asyncHandler(async (req, res) => {
     const { tenantId, owner } = missionScope(req);
     const state = await service.getMissionState(req.params.missionId as string, tenantId, owner);
@@ -42,11 +48,12 @@ export function registerMissionCoreRoutes(router: Router): void {
     }
     res.json(state);
   }));
+}
 
+function registerRecoveryLeaseRoute(router: Router): void {
   router.post('/:missionId/recovery-lease', requireMissionInScope(), asyncHandler(async (req, res) => {
     const missionId = req.params.missionId as string;
     const request = RecoveryLeaseRequestSchema.parse(req.body);
-
     if (request.action === 'claim') {
       const now = new Date();
       const claimed = await service.claimMissionRecoveryLease(
@@ -58,7 +65,6 @@ export function registerMissionCoreRoutes(router: Router): void {
       res.json({ claimed });
       return;
     }
-
     if (request.action === 'renew') {
       const renewed = await service.renewMissionRecoveryLease(
         missionId,
@@ -68,11 +74,12 @@ export function registerMissionCoreRoutes(router: Router): void {
       res.json({ renewed });
       return;
     }
-
     const released = await service.releaseMissionRecoveryLease(missionId, request.ownerId);
     res.json({ released });
   }));
+}
 
+function registerUpdateMissionRoute(router: Router): void {
   router.put('/:missionId', requireMissionInScope(), asyncHandler(async (req, res) => {
     const { tenantId, owner } = missionScope(req);
     const existing = await service.getMissionState(req.params.missionId as string, tenantId, owner);
@@ -84,9 +91,21 @@ export function registerMissionCoreRoutes(router: Router): void {
     await service.saveMissionState(merged);
     res.json(merged);
   }));
+}
 
+function registerDeleteMissionRoute(router: Router): void {
   router.delete('/:missionId', requireMissionInScope(), asyncHandler(async (req, res) => {
     await service.deleteMissionState(req.params.missionId as string);
     res.status(204).send();
   }));
+}
+
+export function registerMissionCoreRoutes(router: Router): void {
+  registerCreateMissionRoute(router);
+  registerListMissionsRoute(router);
+  registerListApprovalsRoute(router);
+  registerGetMissionRoute(router);
+  registerRecoveryLeaseRoute(router);
+  registerUpdateMissionRoute(router);
+  registerDeleteMissionRoute(router);
 }

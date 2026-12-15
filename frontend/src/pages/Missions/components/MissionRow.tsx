@@ -3,6 +3,7 @@ import type { MissionRow as MissionRowType } from '../../../stores/missionsStore
 import { describeMissionSchedule } from '../../../utils/missionSchedule';
 import { formatDuration, formatTime, getMissionStatusLabel } from '../utils/missionHelpers';
 import type { MissionAction } from '../hooks/useMissionActions';
+import { MissionRowActions } from './MissionRowActions';
 
 interface MissionRowProps {
   mission: MissionRowType;
@@ -49,35 +50,14 @@ export function MissionRow({
       <td>{formatTime(m.startedAt || m.timestamp)}</td>
       <td>{formatDuration(m, now)}</td>
       <td>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {['paused', 'pending', 'awaiting_review'].includes(m.status.toLowerCase()) && (
-            <button className="small" onClick={() => onAction(m.workflowId, 'start')} title="Start mission">
-              Resume
-            </button>
-          )}
-          {m.status.toLowerCase() === 'running' && (
-            <button className="small" onClick={() => onAction(m.workflowId, 'pause')} title="Pause mission">
-              Pause
-            </button>
-          )}
-          {['running', 'pausing', 'paused'].includes(m.status.toLowerCase()) && (
-            <button className="danger small" onClick={() => onAction(m.workflowId, 'stop')} title="Stop mission">
-              Stop
-            </button>
-          )}
-          {['failed', 'incomplete', 'canceled'].includes(m.status.toLowerCase()) && (
-            <button
-              className="secondary small"
-              onClick={async () => { await onRetry(m.workflowId); }}
-              title="Retry mission"
-            >
-              Retry
-            </button>
-          )}
-          <button className="danger small" onClick={() => onDelete(m.workflowId)} aria-label={`Delete mission ${m.missionId || m.workflowId}`}>
-            Delete
-          </button>
-        </div>
+        <MissionRowActions
+          status={m.status}
+          workflowId={m.workflowId}
+          missionLabel={m.missionId || m.workflowId}
+          onAction={onAction}
+          onRetry={onRetry}
+          onDelete={onDelete}
+        />
       </td>
     </tr>
   );

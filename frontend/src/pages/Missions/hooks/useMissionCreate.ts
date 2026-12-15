@@ -1,8 +1,12 @@
 import { useState } from 'react';
-import { postJSON } from '../../../utils/api';
-import { getAuthTenantId } from '../../../stores/authStore';
-import { useMissionsStore, type MissionRow } from '../../../stores/missionsStore';
+import { useMissionsStore } from '../../../stores/missionsStore';
 import type { MissionRecurrence } from '../../../components/MissionRecurrenceOptions';
+import {
+  resetMissionForm,
+  startMissionRequest,
+  stopRecurringScheduleRequest,
+  toMissionRow,
+} from './missionCreateSteps';
 
 export function useMissionCreate() {
   const fetchRecurringSchedules = useMissionsStore((s) => s.fetchRecurringSchedules);
@@ -20,29 +24,10 @@ export function useMissionCreate() {
     setStarting(true);
     setStartError(null);
     try {
-      const data = await postJSON<{ workflowId: string; status: string; cronSchedule?: string }>(
-        '/api/temporal/missions',
-        {
-          missionId: missionId || `${Date.now()}`,
-          prompt,
-           tenantId: getAuthTenantId() ?? undefined,
-          contextChunks: [],
-          metadata: {},
-          ...(recurrence ? { recurrence } : {}),
-        }
-      );
-      const newMission: MissionRow = {
-        workflowId: data.workflowId,
-        status: data.status,
-        missionId: missionId || `${Date.now()}`,
-        ...(data.cronSchedule ? { cronSchedule: data.cronSchedule } : {}),
-      };
-      addMission(newMission);
+      const data = await startMissionRequest({ missionId, prompt, recurrence });
+      addMission(toMissionRow(data, missionId));
       if (recurrence) void fetchRecurringSchedules();
-      setMissionId('');
-      setPrompt('');
-      setRecurrence(null);
-      setShowCreate(false);
+      resetMissionForm({ setMissionId, setPrompt, setRecurrence, setShowCreate });
     } catch (err) {
       setStartError(err instanceof Error ? err.message : 'Failed to start mission');
     } finally {
@@ -52,7 +37,7 @@ export function useMissionCreate() {
 
   const stopRecurringSchedule = async (scheduleId: string) => {
     try {
-      await postJSON(`/api/temporal/missions/recurring/${encodeURIComponent(scheduleId)}/stop`, {});
+      await stopRecurringScheduleRequest(scheduleId);
       await fetchRecurringSchedules();
     } catch (err) {
       setStartError(err instanceof Error ? err.message : 'Failed to stop recurring schedule');
@@ -60,17 +45,7 @@ export function useMissionCreate() {
   };
 
   return {
-    showCreate,
-    setShowCreate,
-    missionId,
-    setMissionId,
-    prompt,
-    setPrompt,
-    recurrence,
-    setRecurrence,
-    starting,
-    startError,
-    handleStart,
-    stopRecurringSchedule,
+    showCreate, setShowCreate, missionId, setMissionId, prompt, setPrompt,
+    recurrence, setRecurrence, starting, startError, handleStart, stopRecurringSchedule,
   };
 }

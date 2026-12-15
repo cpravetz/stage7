@@ -100,6 +100,17 @@ interface MissionAgentRuntimeContext {
   agentIdForTask?: (taskId: string) => string | undefined;
 }
 
+function missionRetryCountFromConfig(config: MissionAgentConfig): number {
+  const retryCount = config.metadata?.retryCount;
+  if (
+    retryCount !== undefined
+    && (typeof retryCount !== 'number' || !Number.isSafeInteger(retryCount) || retryCount < 0)
+  ) {
+    throw new Error('metadata.retryCount must be a non-negative safe integer');
+  }
+  return typeof retryCount === 'number' ? retryCount : 0;
+}
+
 export class MissionAgentRuntimeFacade {
   private missionId: string;
   private tenantId: string;
@@ -116,6 +127,12 @@ export class MissionAgentRuntimeFacade {
   private runtimeContext: MissionAgentRuntimeContext;
 
   constructor(config: MissionAgentConfig) {
+    this.initFields(config);
+    this.initBrainClient();
+    this.runtimeContext = this.buildRuntimeContext();
+  }
+
+  private initFields(config: MissionAgentConfig): void {
     this.missionId = config.missionId;
     this.tenantId = config.tenantId;
     this.agentApi = new AgentApi({ missionId: config.missionId, agentRuntimeUrl: config.agentRuntimeUrl });
@@ -126,29 +143,27 @@ export class MissionAgentRuntimeFacade {
     this.createdBy = typeof config.metadata?.createdBy === 'string' && config.metadata.createdBy.trim()
       ? config.metadata.createdBy.trim()
       : undefined;
-    const retryCount = config.metadata?.retryCount;
-    if (
-      retryCount !== undefined
-      && (typeof retryCount !== 'number' || !Number.isSafeInteger(retryCount) || retryCount < 0)
-    ) {
-      throw new Error('metadata.retryCount must be a non-negative safe integer');
-    }
-    this.missionRetryCount = typeof retryCount === 'number' ? retryCount : 0;
+    this.missionRetryCount = missionRetryCountFromConfig(config);
     this.agentCache = new Map();
     this.taskAgentMap = new Map();
+  }
 
+  private initBrainClient(): void {
     const self = this;
     const brainAdapter = createBrainAdapter({
-      missionId: this.missionId,
-      createdBy: this.createdBy,
+      missionId: self.missionId,
+      createdBy: self.createdBy,
       getOrCreateAgent: (agentRole: string, systemPrompt: string) => self.getOrCreateAgent(agentRole, systemPrompt),
       executePromptTask: (agentId: string, task: any) => self.executePromptTask(agentId, task),
       DEFAULT_AGENT_EXECUTION_POLICY,
       BRAIN_ROUTING_SESSION_CONTEXT_KEY,
     });
     this.brainClient = new BrainClient(brainAdapter);
+  }
 
-    this.runtimeContext = {
+  private buildRuntimeContext(): MissionAgentRuntimeContext {
+    const self = this;
+    return {
       missionId: this.missionId,
       tenantId: this.tenantId,
       broadcast: this.broadcast,
