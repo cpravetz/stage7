@@ -1,4 +1,4 @@
-import { Phase, Task } from '@stage7/shared';
+import { Phase, Plan, Task } from '@stage7/shared';
 import { TaskExecutionResult } from '../../agent/MissionAgentRuntime';
 import { MissionPhaseOutput } from '../../types/workflow';
 import type { MissionRunState } from '../MissionPersistence';
@@ -14,10 +14,10 @@ export async function handleTaskInterruption(
   phase: Phase,
   phaseOutput: any,
   task: Task,
+  plan: Plan,
   result: TaskExecutionResult,
   continuation: Awaited<ReturnType<typeof runTaskAttempt>>['continuation'],
 ): Promise<never> {
-  const plan = state.plan!;
   const interruption = result.interruption!;
   state.pendingInteraction = {
     kind: interruption.kind,

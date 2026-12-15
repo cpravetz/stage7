@@ -6,9 +6,9 @@ import {
   stripHtml,
   parseSalaryText,
   isPlainObject,
-} from './career-helpers';
-import { getJson } from './career-http';
-import { makeJob } from './career-job-normalizer';
+} from '../career-helpers';
+import { getJson } from '../career-http';
+import { makeJob } from '../career-job-normalizer';
 import { pickArray } from './utils';
 
 export const greenhouseProvider = {

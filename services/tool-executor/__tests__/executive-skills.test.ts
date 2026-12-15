@@ -6,13 +6,7 @@ import { FEEDBACK } from '../src/assistants/executive/skills/executive-feedback'
 import { DEV_CAREER } from '../src/assistants/executive/skills/executive-dev-career';
 import { LEADERSHIP_ADVISORY } from '../src/assistants/executive/skills/executive-leadership-advisory';
 import { SPEECH_COMMUNICATION_COPILOT } from '../src/assistants/executive/skills/executive-speech-communication-copilot';
-
-interface PresentBlock {
-  id: string;
-  title?: string;
-  body: string;
-  kind?: string;
-}
+import { assertPresentClean, type PresentBlock } from './helpers/presentAssertions';
 
 interface SkillResult {
   success?: boolean;
@@ -116,22 +110,7 @@ function successStub(id: string, data: Record<string, unknown>): Tool {
   };
 }
 
-function assertPresentClean(result: SkillResult) {
-  const blocks = result.present;
-  expect(Array.isArray(blocks)).toBe(true);
-  expect((blocks as PresentBlock[]).length).toBeGreaterThan(0);
-  for (const block of blocks as PresentBlock[]) {
-    expect(typeof block.body).toBe('string');
-    expect(block.body.trim().length).toBeGreaterThan(0);
-    expect(block.body).not.toMatch(/undefined|NaN|\[object Object\]/);
-    expect(block.body).not.toContain('{"');
-    expect(block.body).not.toMatch(/"\w+":/);
-    expect(block.body.toLowerCase()).not.toMatch(/lorem ipsum|\bTODO\b|\bTBD\b|placeholder/);
-    if (block.title) {
-      expect(block.body.trim().toLowerCase().startsWith(block.title.trim().toLowerCase())).toBe(false);
-    }
-  }
-}
+
 
 function seedInputFor(id: string): Record<string, unknown> {
   if (id === 'executive-risk-scenario') {

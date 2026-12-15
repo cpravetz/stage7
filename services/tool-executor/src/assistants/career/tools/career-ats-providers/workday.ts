@@ -7,9 +7,9 @@ import {
   isPlainObject,
   stableId,
   numOr,
-} from './career-helpers';
-import { postJson } from './career-http';
-import { makeJob, isUsableJob } from './career-job-normalizer';
+} from '../career-helpers';
+import { postJson } from '../career-http';
+import { makeJob, isUsableJob } from '../career-job-normalizer';
 
 export const workdayProvider = {
   id: 'workday',

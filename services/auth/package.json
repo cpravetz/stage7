@@ -13,7 +13,7 @@
     "express": "^4.18.2",
     "express-rate-limit": "^8.7.0",
     "jsonwebtoken": "^9.0.2",
-    "mongodb": "^6.3.0",
+    "mongodb": "^7.9.0",
     "pino": "^8.16.2",
     "zod": "^4.6.6",
     "bcryptjs": "^2.4.3"

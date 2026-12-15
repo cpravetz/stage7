@@ -23,6 +23,13 @@ declare function fill(template: string, rhyme: string, pick: (list: string[]) =>
 declare function endWord(line: string): string;
 declare function rhymeKey(word: string): string;
 declare function schemeFor(lines: string[]): string;
+declare function splitLyricSections(lyrics: string): { sectionMarkers: Array<{ label: string; beforeLine: number }>; lyricLines: string[] };
+declare function computeLineMetrics(lyricLines: string[], targetMeter: number): Array<Record<string, unknown>>;
+declare function computeRhymePairs(lineMetrics: Array<Record<string, unknown>>): Array<{ lines: number[]; rhyme: string; type: string }>;
+declare function collectThemeWords(lyricLines: string[]): string[];
+declare function computeProsodyRecommendations(params: Record<string, unknown>): string[];
+declare function evaluateLyricProsody(input: Record<string, unknown>): Record<string, any>;
+declare function buildProsodyReport(evaluation: Record<string, any>): string;
 
 import { Tool } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
@@ -89,161 +96,36 @@ export const lyricProsodyEvaluator = createDeclarativeCodeSkill({
         };
       }
 
-      const rawLines = lyrics.split(/\r?\n/);
-      const sectionMarkers: Array<{ label: string; beforeLine: number }> = [];
-      const lyricLines: string[] = [];
-      rawLines.forEach(function (line) {
-        const trimmed = line.trim();
-        if (!trimmed) return;
-        if (SECTION_LABEL.test(trimmed)) {
-          sectionMarkers.push({ label: trimmed.replace(/^[\[(]|[:\])]?\s*$/g, '').trim() || trimmed, beforeLine: lyricLines.length + 1 });
-          return;
-        }
-        lyricLines.push(trimmed);
-      });
+    const { sectionMarkers, lyricLines } = splitLyricSections(lyrics);
 
-      if (!lyricLines.length) {
-        return {
-          success: false,
-          error: 'Every line was a section label, so there is no lyric to evaluate.',
-          present: [{ id: 'message', title: 'Not completed', kind: 'text', body: 'Every line was a section label, so there is no lyric to evaluate.' }],
-        };
-      }
-
-      const lineMetrics = lyricLines.map(function (line, index) {
-        const words = line.split(/\s+/).filter(Boolean);
-        const syllables = words.reduce(function (sum, word) { return sum + estimateSyllables(word); }, 0);
-        return {
-          line: index + 1,
-          text: line,
-          words: words.length,
-          syllables: syllables,
-          deltaFromTarget: syllables - targetMeter,
-          rhymeKey: rhymeKey(line),
-          endSyllables: endSyllables(line),
-        };
-      });
-
-      const rhymePairs = [];
-      for (let i = 0; i < lineMetrics.length; i += 1) {
-        for (let j = i + 1; j < lineMetrics.length; j += 1) {
-          const a = lineMetrics[i];
-          const b = lineMetrics[j];
-          if (a.rhymeKey.length < 3 || a.rhymeKey !== b.rhymeKey) continue;
-          if (SECTION_BOUNDARY.test(a.text) || a.text.toLowerCase() === b.text.toLowerCase()) continue;
-          rhymePairs.push({ lines: [a.line, b.line], rhyme: a.rhymeKey, type: 'full' });
-        }
-      }
-
-      const syllableCounts = lineMetrics.map(function (m) { return m.syllables; });
-      const averageSyllables = syllableCounts.reduce(function (s, v) { return s + v; }, 0) / syllableCounts.length;
-      const meterVariance = syllableCounts.reduce(function (s, v) { return s + Math.pow(v - targetMeter, 2); }, 0) / syllableCounts.length;
-      const meterDeviation = Math.sqrt(meterVariance);
-      const withinTarget = syllableCounts.filter(function (v) { return Math.abs(v - targetMeter) <= 2; }).length;
-      const meterConsistency = Math.round((withinTarget / syllableCounts.length) * 1000) / 1000;
-
-      const repeatedWords: Record<string, number> = {};
-      lyricLines.forEach(function (line) {
-        line.toLowerCase().replace(/[^a-z']/g, ' ').split(/\s+/).forEach(function (word) {
-          if (word.length > 3) repeatedWords[word] = (repeatedWords[word] || 0) + 1;
-        });
-      });
-      const themeWords = Object.keys(repeatedWords)
-        .filter(function (w) { return repeatedWords[w] > 1; })
-        .sort(function (a, b) { return repeatedWords[b] - repeatedWords[a]; })
-        .slice(0, 8);
-
-      const refrainLines: string[] = [];
-      lyricLines.forEach(function (line) {
-        if (SECTION_BOUNDARY.test(line) && refrainLines.indexOf(line) === -1) refrainLines.push(line);
-      });
-
-      const recommendations = [];
-      if (meterConsistency < 0.5) {
-        recommendations.push('Only ' + Math.round(meterConsistency * 100) + '% of lines sit within two syllables of the ' + targetMeter + '-syllable target. Vary line length deliberately or set a targetMeter that matches how you intend to sing it.');
-      }
-      if (rhymePairs.length === 0) {
-        recommendations.push('No end rhymes were detected across ' + lyricLines.length + ' lyric lines. Add a deliberate rhyme scheme or use slant rhyme intentionally.');
-      }
-      if (themeWords.length === 0) {
-        recommendations.push('No word repeats across the lyric, so there is no recurring vocabulary to hook into. Reinforce the central image.');
-      }
-      if (lyricLines.length < 4) {
-        recommendations.push('Only ' + lyricLines.length + ' lyric line(s) supplied; at least four are needed before meter and rhyme say anything about the song.');
-      }
-      const longest = lineMetrics.reduce(function (a, b) { return b.syllables > a.syllables ? b : a; }, lineMetrics[0]);
-      const shortest = lineMetrics.reduce(function (a, b) { return b.syllables < a.syllables ? b : a; }, lineMetrics[0]);
-      if (longest.syllables - shortest.syllables > targetMeter) {
-        recommendations.push('Line lengths range from ' + shortest.syllables + ' to ' + longest.syllables + ' syllables (line ' + longest.line + ' is the outlier). Even that spread is singable; more than a target-meter gap usually is not.');
-      }
-      if (recommendations.length === 0) {
-        recommendations.push('Meter, rhyme signal and thematic vocabulary are all present and consistent enough to carry into a melodic pass.');
-      }
-
-      const evaluation = {
-        id: 'song_eval_' + Date.now(),
-        draftId: input.draftId || null,
-        genre: genre,
-        structure: structure,
-        targetMeter: targetMeter,
-        lineCount: lyricLines.length,
-        sectionCount: sectionMarkers.length,
-        sections: sectionMarkers,
-        averageSyllablesPerLine: Math.round(averageSyllables * 10) / 10,
-        meterDeviation: Math.round(meterDeviation * 100) / 100,
-        meterVariance: Math.round(meterVariance * 100) / 100,
-        meterConsistency: meterConsistency,
-        rhymePairs: rhymePairs,
-        rhymePairCount: rhymePairs.length,
-        refrainLines: refrainLines,
-        lineMetrics: lineMetrics,
-        themeWords: themeWords,
-        recommendations: recommendations,
-        source: 'local',
-        createdAt: new Date().toISOString(),
-      };
-
-      const reportLines = [];
-      reportLines.push('Genre: ' + genre + '   Structure: ' + structure + '   Target meter: ' + targetMeter + ' syllables/line');
-      reportLines.push('Lyric lines: ' + lyricLines.length + '   Section labels: ' + sectionMarkers.length);
-      reportLines.push('Average syllables per line: ' + evaluation.averageSyllablesPerLine + '   Std deviation: ' + evaluation.meterDeviation);
-      reportLines.push('Lines within 2 syllables of target: ' + Math.round(meterConsistency * 100) + '%');
-      reportLines.push('');
-      reportLines.push('LINE METRICS');
-      lineMetrics.forEach(function (m) {
-        reportLines.push('  ' + String(m.line).padStart(3) + '. ' + String(m.syllables).padStart(2) + ' syl  ' + m.text);
-      });
-      reportLines.push('');
-      reportLines.push('RHYME (' + rhymePairs.length + ' pair(s))');
-      if (rhymePairs.length === 0) {
-        reportLines.push('  None detected.');
-      } else {
-        rhymePairs.forEach(function (p) { reportLines.push('  lines ' + p.lines[0] + ' & ' + p.lines[1] + ' -> -' + p.rhyme); });
-      }
-      if (refrainLines.length) {
-        reportLines.push('');
-        reportLines.push('HOOK / REFRAIN LINES');
-        refrainLines.forEach(function (l) { reportLines.push('  ' + l); });
-      }
-      reportLines.push('');
-      reportLines.push('RECURRING VOCABULARY');
-      reportLines.push(themeWords.length ? '  ' + themeWords.join(', ') : '  None - no word repeats.');
-      reportLines.push('');
-      reportLines.push('RECOMMENDATIONS');
-      recommendations.forEach(function (r, i) { reportLines.push('  ' + (i + 1) + '. ' + r); });
-
-      const reportBody = reportLines.join('\n');
-
-      const store = ctx.store.load('lyric-evaluations', []);
-      store.push(evaluation);
-      ctx.store.save('lyric-evaluations', store);
-
+    if (!lyricLines.length) {
       return {
-        success: true,
-        data: { evaluation: evaluation, storePath: ctx.store.getFilePath('lyric-evaluations') },
-        present: [{ id: 'report', title: 'Lyric & Prosody Report', kind: 'text', body: reportBody }],
+        success: false,
+        error: 'Every line was a section label, so there is no lyric to evaluate.',
+        present: [{ id: 'message', title: 'Not completed', kind: 'text', body: 'Every line was a section label, so there is no lyric to evaluate.' }],
       };
-    },
+    }
+
+    const evaluation = evaluateLyricProsody({
+      lyrics: lyrics,
+      genre: genre,
+      structure: structure,
+      targetMeter: targetMeter,
+      draftId: input.draftId,
+    });
+
+    const reportBody = buildProsodyReport(evaluation);
+
+    const store = ctx.store.load('lyric-evaluations', []);
+    store.push(evaluation);
+    ctx.store.save('lyric-evaluations', store);
+
+    return {
+      success: true,
+      data: { evaluation: evaluation, storePath: ctx.store.getFilePath('lyric-evaluations') },
+      present: [{ id: 'report', title: 'Lyric & Prosody Report', kind: 'text', body: reportBody }],
+    };
+  },
 });
 
 export const musicalCoCreation = createDeclarativeCodeSkill({

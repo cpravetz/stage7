@@ -5,8 +5,8 @@ import {
   slug,
   stableId,
   parseSalaryText,
-} from './career-helpers';
-import { makeJob } from './career-job-normalizer';
+} from '../career-helpers';
+import { makeJob } from '../career-job-normalizer';
 
 export const breezyProvider = {
   id: 'breezy',

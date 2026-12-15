@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useFeedStore, type FeedEvent } from '../../../stores/feedStore';
 import type { MissionDetail } from '../../../stores/missionsStore';
-import { getAuthTenantId } from '../../../stores/authStore';
-import { ApiError, postJSON, putJSON } from '../../../utils/api';
+import { postJSON } from '../../../utils/api';
 import {
-  secretKeysForInteraction,
   type PendingApprovalInfo,
   type PendingPhaseApprovalState,
   type Plan,
 } from '../utils/missionRoomHelpers';
+import { useMissionInteractionSubmit } from './useMissionInteractionSubmit';
 
 export interface UseMissionActionsParams {
   workflowId: string;
@@ -199,84 +198,21 @@ export function useMissionActions({
     }
   };
 
-  const handleMissionInteractionSubmit = async (
-    decision?: 'granted' | 'denied',
-    options: { configurationProvided?: boolean } = {},
-  ) => {
-    const pending = detail?.output?.outputs?.pendingInteraction;
-    if (!pending || interactionSubmitting) return;
-    const secretKeys = pending.kind === 'user_input' ? secretKeysForInteraction(pending) : [];
-    const configureInSettings = pending.kind === 'user_input'
-      && secretKeys.length > 0;
-    const configurationProvided = pending.kind === 'user_input' && options.configurationProvided === true;
-    const credentialRequest = pending.kind === 'user_input' ? pending.credentialRequest : undefined;
-    const hasProvidedCredentials = Boolean(credentialRequest)
-      && secretKeys.every((key) => interactionCredentials[key]?.trim());
-    const responseText = interactionResponse.trim();
-    if (pending.kind === 'user_input' && !configureInSettings && !responseText && !configurationProvided) {
-      setControlError('Enter a response before continuing.');
-      return;
-    }
-    if (configureInSettings && !interactionConfigurationReady && !hasProvidedCredentials) return;
-    const responseMessage = pending.kind === 'mcp_permission'
-      ? `Permission ${decision === 'granted' ? 'granted' : 'denied'}`
-      : configureInSettings || configurationProvided
-        ? 'The requested values were provided securely.'
-        : responseText;
-    setDismissedInteractionKey(
-      `${pending.phaseId || ''}:${pending.taskId || ''}:${pending.requestId || ''}:${pending.question || ''}`,
-    );
-    setInteractionSubmitting(true);
-    setControlError(null);
-    appendOptimisticUserResponse(responseMessage, 'user', pending.phaseId, pending.taskId);
-    try {
-      if (pending.kind === 'mcp_permission') {
-        if (!decision) return;
-        const result = await postJSON<{ status: string }>(
-          `/api/temporal/missions/${encodeURIComponent(workflowId)}/start`,
-          {
-            permissionDecision: decision,
-            ...(decision === 'granted' && permissionScope ? { permissionScope } : {}),
-          },
-        );
-        updateMissionStatus(workflowId, result.status);
-      } else {
-        if ((configureInSettings && credentialRequest) || configurationProvided) {
-          if (!interactionConfigurationReady && credentialRequest) {
-            for (const key of secretKeys) {
-              await putJSON(`/api/vault/secrets/name/${encodeURIComponent(`tool:${credentialRequest.toolId}:${key}`)}`, {
-                plaintext: interactionCredentials[key],
-                // The vault scopes by the authenticated user's token tenant.
-                tenantId: getAuthTenantId() ?? undefined,
-              });
-            }
-          }
-          const result = await postJSON<{ status: string }>(
-            `/api/temporal/missions/${encodeURIComponent(workflowId)}/start`,
-            { useConfiguredCredentials: true },
-          );
-          updateMissionStatus(workflowId, result.status);
-        } else {
-          const result = await postJSON<{ status: string }>(
-            `/api/temporal/missions/${encodeURIComponent(workflowId)}/start`,
-            { interactionResponse: responseMessage },
-          );
-          updateMissionStatus(workflowId, result.status);
-        }
-      }
-      await refreshDetail(workflowId);
-    } catch (error) {
-      setDismissedInteractionKey(null);
-      const body = error instanceof ApiError && error.body && typeof error.body === 'object'
-        ? error.body as { error?: unknown }
-        : undefined;
-      setControlError(typeof body?.error === 'string' && body.error.trim()
-        ? body.error
-        : error instanceof Error ? error.message : 'Failed to resume the mission');
-    } finally {
-      setInteractionSubmitting(false);
-    }
-  };
+  const { handleMissionInteractionSubmit } = useMissionInteractionSubmit({
+    workflowId,
+    detail,
+    interactionCredentials,
+    interactionResponse,
+    interactionConfigurationReady,
+    interactionSubmitting,
+    setInteractionSubmitting,
+    setDismissedInteractionKey,
+    permissionScope,
+    setControlError,
+    updateMissionStatus,
+    refreshDetail,
+    appendOptimisticUserResponse,
+  });
 
   const sendMessage = async () => {
     const text = messageText.trim();

@@ -56,16 +56,10 @@ export function repairJsonStructure(input: string): JsonStructureRepair {
     const char = input[index] as string;
 
     if (inString) {
-      out.push(char);
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === '\\') {
-        escaped = true;
-        continue;
-      }
-      if (char === '"') {
+      const closed = handleStringChar(char, out, escaped);
+      if (closed.state === 'escape') { escaped = true; continue; }
+      escaped = false;
+      if (closed.state === 'closed') {
         inString = false;
         lastSignificant = out.length - 1;
       }
@@ -87,22 +81,7 @@ export function repairJsonStructure(input: string): JsonStructureRepair {
     }
 
     if (char === '}' || char === ']') {
-      const expectedOpening = char === '}' ? '{' : '[';
-      const openBracket = stack[stack.length - 1];
-      if (openBracket !== expectedOpening) {
-        // The model closed a container that was never open, or closed it
-        // twice. Drop the stray bracket and keep the document open.
-        repairs.push(`dropped unmatched "${char}" at offset ${index}`);
-        continue;
-      }
-      if (lastSignificant >= 0 && out[lastSignificant] === ',') {
-        out[lastSignificant] = ' ';
-        repairs.push(`removed trailing "," before "${char}" at offset ${index}`);
-        lastSignificant = previousSignificant(lastSignificant - 1);
-      }
-      stack.pop();
-      out.push(char);
-      lastSignificant = out.length - 1;
+      lastSignificant = closeContainer(char, index, out, stack, repairs, lastSignificant, previousSignificant);
       continue;
     }
 
@@ -135,6 +114,50 @@ export function repairJsonStructure(input: string): JsonStructureRepair {
   }
 
   return { text: out.join(''), repairs };
+}
+
+/** Appends a character while inside a string literal; reports how the string state changed. */
+function handleStringChar(
+  char: string,
+  out: string[],
+  escaped: boolean,
+): { state: 'escape' | 'closed' | 'continues' } {
+  out.push(char);
+  if (escaped) return { state: 'continues' };
+  if (char === '\\') return { state: 'escape' };
+  return char === '"' ? { state: 'closed' } : { state: 'continues' };
+}
+
+/**
+ * Handles a closing `}` or `]`: drops an unmatched bracket, removes a trailing
+ * comma before it, and pushes the closer. Returns the new last-significant index.
+ */
+function closeContainer(
+  char: string,
+  index: number,
+  out: string[],
+  stack: string[],
+  repairs: string[],
+  lastSignificant: number,
+  previousSignificant: (from: number) => number,
+): number {
+  const expectedOpening = char === '}' ? '{' : '[';
+  const openBracket = stack[stack.length - 1];
+  if (openBracket !== expectedOpening) {
+    // The model closed a container that was never open, or closed it
+    // twice. Drop the stray bracket and keep the document open.
+    repairs.push(`dropped unmatched "${char}" at offset ${index}`);
+    return lastSignificant;
+  }
+  let significant = lastSignificant;
+  if (significant >= 0 && out[significant] === ',') {
+    out[significant] = ' ';
+    repairs.push(`removed trailing "," before "${char}" at offset ${index}`);
+    significant = previousSignificant(significant - 1);
+  }
+  stack.pop();
+  out.push(char);
+  return out.length - 1;
 }
 
 function parseCandidate(candidate: string): { value: unknown } | null {

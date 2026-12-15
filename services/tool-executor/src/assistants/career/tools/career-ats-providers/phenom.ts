@@ -1,6 +1,6 @@
 // Phenom ATS provider.
 // <tenant>.phenompeople.com/jobs — SSR HTML with JSON-LD JobPosting.
-import { hostnameOf } from './career-helpers';
+import { hostnameOf } from '../career-helpers';
 import { successFactorsRows } from './successfactors';
 
 export const phenomProvider = {

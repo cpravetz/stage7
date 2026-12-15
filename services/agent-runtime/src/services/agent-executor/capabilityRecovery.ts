@@ -196,36 +196,12 @@ export async function recoverFromToolFailure(
     return undefined
   }
 
-  const capabilityDescription = failedTool
-    ? `${failedTool.name} ${failedTool.description}`
-    : action.tool.replace(/[_-]+/g, ' ')
-  const taskGoal = taskGoalOf(rc)
-  const taskObjective = typeof rc.spec.taskContext.taskObjective === 'string'
-    ? rc.spec.taskContext.taskObjective.trim().slice(0, MAX_GOAL_CHARS)
-    : ''
-  const capabilitySource = taskObjective || (failedTool
-    ? `${taskGoal} ${capabilityDescription}`.slice(0, 1_500)
-    : taskGoal || capabilityDescription)
-  const capability = capabilitySource
-    .match(/[a-z0-9]+/gi)
-    ?.join(' ')
-    || action.tool
+  const { capability, description, requirements, excludeToolIds } = buildRecoveryRequest(rc, turn, failure)
   const { resolution, actionKey: resolutionActionKey } = await attemptResolution(rc, turn, {
     capability,
-    description: [
-      `Resolve the capability "${capability}".`,
-      failedTool
-        ? `The available tool "${failedTool.name}" (${failedTool.id}) failed${missingModule ? ` because runtime package "${missingModule}" is unavailable` : configurationFailure ? ' because required configuration is missing' : repeatedToolFailure ? ' repeatedly without progress' : ''}.`
-        : 'A guessed tool identifier was not registered; derive the capability from the task goal rather than that identifier.',
-      taskGoal ? `Original mission goal (authoritative scope): "${taskGoal}".` : '',
-      taskObjective ? `Assigned task: "${taskObjective}".` : '',
-      'Check registered and approved integrations first; create a compatible implementation only if none is suitable. The replacement must perform the exact task operation, not a similarly named draft, queue, or storage operation.',
-      'Do not install unavailable runtime packages or claim success without verified execution.',
-    ].filter(Boolean).join(' '),
-    requirements: missingModule
-      ? [`Do not depend on unavailable runtime package "${missingModule}".`]
-      : [],
-    excludeToolIds: failedTool ? [failedTool.id] : [action.tool],
+    description,
+    requirements,
+    excludeToolIds,
   }, failedToolId)
   if (!resolution.isError && resolution.resolvedToolId) {
     state.fallbackToolIds.set(resolution.resolvedToolId, failedToolId)
@@ -242,5 +218,59 @@ export async function recoverFromToolFailure(
         ? `The requested capability could not be executed by the original tool. Alternative resolution also failed: ${resolution.content}`
         : `The original tool was unavailable or failed. ${resolution.content}`,
     },
+  }
+}
+
+/** Builds the `__create_tool` capability/description request for a failed tool. */
+function buildRecoveryRequest(
+  rc: RunContext,
+  turn: ActionTurn,
+  failure: { missingModule: string | undefined; repeatedToolFailure: boolean; unavailableRequestedTool: boolean; configurationFailure: boolean; failedTool: ToolDescriptor | undefined },
+): {
+  capability: string;
+  description: string;
+  requirements: string[];
+  excludeToolIds: string[];
+} {
+  const { action } = turn
+  const { missingModule, repeatedToolFailure, configurationFailure, failedTool } = failure
+  const capabilityDescription = failedTool
+    ? `${failedTool.name} ${failedTool.description}`
+    : action.tool.replace(/[_-]+/g, ' ')
+  const taskGoal = taskGoalOf(rc)
+  const taskObjective = typeof rc.spec.taskContext.taskObjective === 'string'
+    ? rc.spec.taskContext.taskObjective.trim().slice(0, MAX_GOAL_CHARS)
+    : ''
+  const capabilitySource = taskObjective || (failedTool
+    ? `${taskGoal} ${capabilityDescription}`.slice(0, 1_500)
+    : taskGoal || capabilityDescription)
+  const capability = capabilitySource
+    .match(/[a-z0-9]+/gi)
+    ?.join(' ')
+    || action.tool
+  const reasonSuffix = missingModule
+    ? ` because runtime package "${missingModule}" is unavailable`
+    : configurationFailure
+      ? ' because required configuration is missing'
+      : repeatedToolFailure
+        ? ' repeatedly without progress'
+        : ''
+  const description = [
+    `Resolve the capability "${capability}".`,
+    failedTool
+      ? `The available tool "${failedTool.name}" (${failedTool.id}) failed${reasonSuffix}.`
+      : 'A guessed tool identifier was not registered; derive the capability from the task goal rather than that identifier.',
+    taskGoal ? `Original mission goal (authoritative scope): "${taskGoal}".` : '',
+    taskObjective ? `Assigned task: "${taskObjective}".` : '',
+    'Check registered and approved integrations first; create a compatible implementation only if none is suitable. The replacement must perform the exact task operation, not a similarly named draft, queue, or storage operation.',
+    'Do not install unavailable runtime packages or claim success without verified execution.',
+  ].filter(Boolean).join(' ')
+  return {
+    capability,
+    description,
+    requirements: missingModule
+      ? [`Do not depend on unavailable runtime package "${missingModule}".`]
+      : [],
+    excludeToolIds: failedTool ? [failedTool.id] : [action.tool],
   }
 }

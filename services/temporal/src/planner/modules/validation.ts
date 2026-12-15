@@ -125,7 +125,22 @@ function explicitlyRequestsReusableCapability(prompt: string): boolean {
 export function structuralIssues(plan: any, missionPrompt: string): PlannerIssue[] {
     const issues: PlannerIssue[] = [];
     const phases: any[] = Array.isArray(plan?.phases) ? plan.phases : [];
+    const index = collectStructuralIndex(phases, issues);
+    checkDependenciesAndCycles(phases, index, issues);
+    checkCapabilitySetupTasks(phases, missionPrompt, issues);
+    return issues;
+}
 
+interface StructuralIndex {
+    taskPhaseIndices: Map<string, number>;
+}
+
+/**
+ * First pass: per-phase / per-task local validation (duplicate phase and task
+ * ids, empty phases, reserved artifacts/prefixes, non-executable agent roles),
+ * returning the task→phase index used for cross-phase dependency checks.
+ */
+function collectStructuralIndex(phases: any[], issues: PlannerIssue[]): StructuralIndex {
     const phaseIds = new Set<string>();
     const taskIds = new Map<string, string>();
     const taskPhaseIndices = new Map<string, number>();
@@ -145,17 +160,7 @@ export function structuralIssues(plan: any, missionPrompt: string): PlannerIssue
             const taskId = String((task as any)?.id ?? '');
             const taskLocus: PlannerLocus = { kind: 'task', taskId };
             const taskPath = `task "${taskId}" (phase ${phaseIndex + 1}, task ${taskIndex + 1})`;
-            if (Array.isArray((task as any).expectedArtifacts) && (task as any).expectedArtifacts.some(
-                (artifact: unknown) => typeof artifact === 'string' && artifact.trim().toLocaleLowerCase() === 'system-action-receipts.json',
-            )) {
-                issues.push({ locus: taskLocus, path: ['phases', phaseIndex, 'tasks', taskIndex, 'expectedArtifacts'], message: `${taskPath}.expectedArtifacts must not include system-action-receipts.json; that file is internal system data` });
-            }
-            if (isHumanAgentRole(String((task as any).agentRole ?? ''))) {
-                issues.push({ locus: taskLocus, path: ['phases', phaseIndex, 'tasks', taskIndex, 'agentRole'], message: `${taskPath}.agentRole "${(task as any).agentRole}" is not executable; assign an autonomous software Agent and represent human decisions with requiresApproval or requiresClarification` });
-            }
-            if (typeof taskId === 'string' && taskId.startsWith(`${phaseId}${RESERVED_AMENDMENT_PREFIX}`)) {
-                issues.push({ locus: taskLocus, path: ['phases', phaseIndex, 'tasks', taskIndex, 'id'], message: `${taskPath}.id uses the reserved amendment prefix` });
-            }
+            checkTaskLocally(task, taskIndex, phaseIndex, phaseId, taskId, taskLocus, taskPath, issues);
             const firstTaskPath = taskIds.get(taskId);
             if (firstTaskPath) {
                 issues.push({ locus: taskLocus, path: ['phases', phaseIndex, 'tasks', taskIndex, 'id'], message: `${taskPath} duplicates "${taskId}" from ${firstTaskPath}; task ids must be globally unique across all phases` });
@@ -166,7 +171,36 @@ export function structuralIssues(plan: any, missionPrompt: string): PlannerIssue
             }
         }
     }
+    return { taskPhaseIndices };
+}
 
+/** Per-task checks: reserved artifact, human agent role, reserved amendment prefix. */
+function checkTaskLocally(
+    task: any,
+    taskIndex: number,
+    phaseIndex: number,
+    phaseId: string,
+    taskId: string,
+    taskLocus: PlannerLocus,
+    taskPath: string,
+    issues: PlannerIssue[],
+): void {
+    if (Array.isArray(task?.expectedArtifacts) && task.expectedArtifacts.some(
+        (artifact: unknown) => typeof artifact === 'string' && artifact.trim().toLocaleLowerCase() === 'system-action-receipts.json',
+    )) {
+        issues.push({ locus: taskLocus, path: ['phases', phaseIndex, 'tasks', taskIndex, 'expectedArtifacts'], message: `${taskPath}.expectedArtifacts must not include system-action-receipts.json; that file is internal system data` });
+    }
+    if (isHumanAgentRole(String(task.agentRole ?? ''))) {
+        issues.push({ locus: taskLocus, path: ['phases', phaseIndex, 'tasks', taskIndex, 'agentRole'], message: `${taskPath}.agentRole "${task.agentRole}" is not executable; assign an autonomous software Agent and represent human decisions with requiresApproval or requiresClarification` });
+    }
+    if (typeof taskId === 'string' && taskId.startsWith(`${phaseId}${RESERVED_AMENDMENT_PREFIX}`)) {
+        issues.push({ locus: taskLocus, path: ['phases', phaseIndex, 'tasks', taskIndex, 'id'], message: `${taskPath}.id uses the reserved amendment prefix` });
+    }
+}
+
+/** Second pass: unknown / later-phase dependencies and dependency cycles. */
+function checkDependenciesAndCycles(phases: any[], index: StructuralIndex, issues: PlannerIssue[]): void {
+    const { taskPhaseIndices } = index;
     for (const [phaseIndex, phase] of phases.entries()) {
         const phaseTasks: any[] = Array.isArray((phase as any)?.tasks) ? (phase as any).tasks : [];
         const phaseTaskIds = new Set(phaseTasks.map((task: any) => String(task?.id ?? '')));
@@ -185,27 +219,41 @@ export function structuralIssues(plan: any, missionPrompt: string): PlannerIssue
                 }
             }
         }
-        const completed = new Set<string>();
-        let advanced = true;
-        while (advanced) {
-            advanced = false;
-            for (const [taskId, dependencies] of dependenciesByTask) {
-                if (!completed.has(taskId) && dependencies.every((dependencyId) => completed.has(dependencyId))) {
-                    completed.add(taskId);
-                    advanced = true;
-                }
-            }
-        }
-        if (completed.size < phaseTaskIds.size) {
-            for (const taskId of phaseTaskIds) {
-                if (!completed.has(taskId)) {
-                    const taskIndex = phaseTasks.findIndex((task: any) => String(task?.id) === taskId);
-                    issues.push({ locus: { kind: 'task', taskId }, path: ['phases', phaseIndex, 'tasks', taskIndex, 'dependsOnTaskIds'], message: `task "${taskId}" participates in a dependency cycle; correct its dependsOnTaskIds to break the cycle` });
-                }
+        checkPhaseCycles(phaseTasks, phaseTaskIds, dependenciesByTask, phaseIndex, issues);
+    }
+}
+
+/** Reports any task left uncompleted by a topological pass as a dependency cycle. */
+function checkPhaseCycles(
+    phaseTasks: any[],
+    phaseTaskIds: Set<string>,
+    dependenciesByTask: Map<string, string[]>,
+    phaseIndex: number,
+    issues: PlannerIssue[],
+): void {
+    const completed = new Set<string>();
+    let advanced = true;
+    while (advanced) {
+        advanced = false;
+        for (const [taskId, dependencies] of dependenciesByTask) {
+            if (!completed.has(taskId) && dependencies.every((dependencyId) => completed.has(dependencyId))) {
+                completed.add(taskId);
+                advanced = true;
             }
         }
     }
+    if (completed.size < phaseTaskIds.size) {
+        for (const taskId of phaseTaskIds) {
+            if (!completed.has(taskId)) {
+                const taskIndex = phaseTasks.findIndex((task: any) => String(task?.id) === taskId);
+                issues.push({ locus: { kind: 'task', taskId }, path: ['phases', phaseIndex, 'tasks', taskIndex, 'dependsOnTaskIds'], message: `task "${taskId}" participates in a dependency cycle; correct its dependsOnTaskIds to break the cycle` });
+            }
+        }
+    }
+}
 
+/** Flags capability-setup tasks unless the prompt explicitly asked for a reusable capability. */
+function checkCapabilitySetupTasks(phases: any[], missionPrompt: string, issues: PlannerIssue[]): void {
     for (const task of phases.flatMap((phase: any) => (Array.isArray(phase?.tasks) ? phase.tasks : []))) {
         if (isCapabilitySetupTask(task) && !explicitlyRequestsReusableCapability(missionPrompt)) {
             const taskIndex = phases.flatMap((phase: any) => phase?.tasks ?? []).indexOf(task);
@@ -216,8 +264,42 @@ export function structuralIssues(plan: any, missionPrompt: string): PlannerIssue
             });
         }
     }
+}
 
-    return issues;
+const SCHEMA_FIELD_LABELS: Record<string, string> = {
+  goal: 'goal',
+  name: 'name',
+  summary: 'summary',
+  estimatedDuration: 'estimated duration',
+  estimatedCost: 'estimated cost',
+  phases: 'phases',
+  clarificationQuestions: 'clarification questions',
+  requiresClarification: 'clarification requirement',
+  agentRole: 'agent role',
+  systemPrompt: 'system prompt',
+  requiredActions: 'required actions',
+  dependsOnTaskIds: 'dependencies',
+  description: 'description',
+  title: 'title',
+  id: 'id',
+  expectedArtifacts: 'expected deliverables',
+  status: 'status',
+};
+
+/** Converts a Zod path into human-readable segments ("Phase 1 task 2 name"). */
+function describeSchemaPath(path: PropertyKey[]): string {
+  const parts: string[] = [];
+  for (let i = 0; i < path.length; i++) {
+    const s = String(path[i]);
+    if ((s === 'phases' || s === 'tasks') && i + 1 < path.length && /^\d+$/.test(String(path[i + 1]))) {
+      const idx = parseInt(String(path[i + 1]), 10) + 1;
+      parts.push(s === 'phases' ? `Phase ${idx}` : `task ${idx}`);
+      i++;
+      continue;
+    }
+    parts.push(SCHEMA_FIELD_LABELS[s] ?? s);
+  }
+  return parts.join(' ');
 }
 
 export function formatSchemaIssues(issues: Array<{ path: PropertyKey[]; message: string }>): string[] {
@@ -226,43 +308,7 @@ export function formatSchemaIssues(issues: Array<{ path: PropertyKey[]; message:
         if (path.length === 0) {
             return `<root>: ${issue.message}`;
         }
-        const parts: string[] = [];
-        for (let i = 0; i < path.length; i++) {
-            const p = path[i];
-            const s = String(p);
-            if (s === 'phases' && i + 1 < path.length && /^\d+$/.test(String(path[i + 1]))) {
-                const idx = parseInt(String(path[i + 1]), 10) + 1;
-                parts.push(`Phase ${idx}`);
-                i++;
-                continue;
-            }
-            if (s === 'tasks' && i + 1 < path.length && /^\d+$/.test(String(path[i + 1]))) {
-                const idx = parseInt(String(path[i + 1]), 10) + 1;
-                parts.push(`task ${idx}`);
-                i++;
-                continue;
-            }
-            if (s === 'goal') { parts.push('goal'); continue; }
-            if (s === 'name') { parts.push('name'); continue; }
-            if (s === 'summary') { parts.push('summary'); continue; }
-            if (s === 'estimatedDuration') { parts.push('estimated duration'); continue; }
-            if (s === 'estimatedCost') { parts.push('estimated cost'); continue; }
-            if (s === 'phases') { parts.push('phases'); continue; }
-            if (s === 'clarificationQuestions') { parts.push('clarification questions'); continue; }
-            if (s === 'requiresClarification') { parts.push('clarification requirement'); continue; }
-            if (s === 'agentRole') { parts.push('agent role'); continue; }
-            if (s === 'systemPrompt') { parts.push('system prompt'); continue; }
-            if (s === 'requiredActions') { parts.push('required actions'); continue; }
-            if (s === 'dependsOnTaskIds') { parts.push('dependencies'); continue; }
-            if (s === 'description') { parts.push('description'); continue; }
-            if (s === 'title') { parts.push('title'); continue; }
-            if (s === 'id') { parts.push('id'); continue; }
-            if (s === 'expectedArtifacts') { parts.push('expected deliverables'); continue; }
-
-            if (s === 'status') { parts.push('status'); continue; }
-            parts.push(s);
-        }
-        const desc = parts.join(' ');
+        const desc = describeSchemaPath(path);
         // Zod reports an absent required value as "Invalid input: expected
         // array, received undefined" (older versions used "Required"); both
         // mean the same thing and should read naturally to the user.

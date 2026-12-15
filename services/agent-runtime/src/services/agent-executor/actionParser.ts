@@ -52,11 +52,20 @@ export function parseLeadingAction(content: string): AgentAction | undefined {
   if (leadingFence?.[1] !== undefined) return parseAction(leadingFence[1])
   if (!normalized.startsWith('{')) return undefined
 
+  const end = leadingJsonObjectEnd(normalized)
+  return end === undefined ? undefined : parseAction(normalized.slice(0, end + 1))
+}
+
+/**
+ * Index of the `}` that closes the JSON object starting at index 0 of `text`,
+ * skipping string literals and escapes, or undefined when unbalanced.
+ */
+function leadingJsonObjectEnd(text: string): number | undefined {
   let depth = 0
   let inString = false
   let escaped = false
-  for (let index = 0; index < normalized.length; index++) {
-    const character = normalized[index]
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index]
     if (inString) {
       if (escaped) escaped = false
       else if (character === '\\') escaped = true
@@ -66,9 +75,7 @@ export function parseLeadingAction(content: string): AgentAction | undefined {
 
     if (character === '"') inString = true
     else if (character === '{') depth++
-    else if (character === '}' && --depth === 0) {
-      return parseAction(normalized.slice(0, index + 1))
-    }
+    else if (character === '}' && --depth === 0) return index
   }
   return undefined
 }

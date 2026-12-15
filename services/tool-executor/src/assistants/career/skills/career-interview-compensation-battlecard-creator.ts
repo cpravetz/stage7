@@ -2,6 +2,15 @@
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
 import { careerResultSchema } from '../career-contract';
+import { CAREER_DELEGATION_WITH_BRAIN_PREAMBLE } from './career-delegation-preamble';
+
+// Preamble-injected helpers (sandbox IIFE scope).
+declare function unwrapDelegated(res: any): any;
+declare function cleanDelegatedText(text: any): string | null;
+declare function delegatedText(payload: any): string | null;
+declare function withDeadline(promise: any, ms: any): Promise<any>;
+declare function resolveCareerTopic(args: any): Promise<{ via: 'delegated' | 'brain'; payload: any; text: string } | null>;
+declare function callCareerBrain(args: any): Promise<any>;
 
 const CAREER_WRAPPER_CONFIG_SCHEMA: SchemaRecord = { type: 'object', properties: {} };
 
@@ -26,6 +35,7 @@ const INTERVIEW_COMPENSATION_BATTLECARD = createDeclarativeCodeSkill({
   ],
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
+  preamble: CAREER_DELEGATION_WITH_BRAIN_PREAMBLE,
   manifest: {
     lowerOrderTools: ['career-interview-prep', 'career-advisory'],
     configSchema: CAREER_WRAPPER_CONFIG_SCHEMA,
@@ -72,151 +82,30 @@ const INTERVIEW_COMPENSATION_BATTLECARD = createDeclarativeCodeSkill({
       const NOT_CONNECTED_BODY = [{ id: 'error', title: 'Not Connected', kind: 'text', body: 'Interview preparation requires a configured assistant model. Contact your administrator to set brainEndpoint in this Skill\'s configuration and verify model availability.' }];
       const NOT_CONNECTED_ERROR = 'Interview prep and negotiation guidance are unavailable; set brainEndpoint in this Skill configuration and ensure the assistant model is reachable';
 
-      // __execute_tool has two return shapes, and conflating them is what made a
-      // healthy brain look dead.
-      //
-      //   - a skill callee emits { success, status, data, ... } as JSON, which the
-      //     bridge parses and hands back verbatim;
-      //   - a reasoning callee (career-interview-prep, career-advisory are both
-      //     type: 'reasoning' base tools) produces a ToolExecution shaped
-      //     { status: 'completed', output: { summary, _raw, ... } } with NO 'success'
-      //     key at all. The bridge only ever sets success:false, on failure.
-      //
-      // So result.success is undefined for a delegation that in fact succeeded.
-      // Treating that as failure recorded two working brain calls as missing, fired a
-      // redundant direct-brain fallback for each, and pushed the skill past its
-      // deadline. Unwrap both shapes, and decide success on presence of usable text.
-      function unwrapDelegated(res: any) {
-      if (!res || typeof res !== 'object') return null;
-      if (res.status === 'failed') return null;
-      if (res.success === false) return null;
-      if (res.success === true) {
-        const data = res.data;
-        if (data && typeof data === 'object') return data;
-        return data != null ? { summary: data } : null;
-      }
-      if (res.status === 'completed') {
-        const out = res.output;
-        if (out && typeof out === 'object') {
-          if (out.success === false) return null;
-          return (out.data && typeof out.data === 'object') ? out.data : out;
-        }
-        if (typeof out === 'string' && out.trim()) return { summary: out };
-      }
-      return null;
-      }
-
-      // Pulls displayable text out of a delegation payload. A reasoning callee returns
-      // { summary, _raw, _model, ... } where summary is the model's answer.
-      //
-      // Cached career-advisory answers can still open with the model's own
-      // "Thinking Process:" trace and close with a self-check about hallucination, so the
-      // text is scrubbed before it can reach a presentation card. DELIVERABLE_ONLY_SYSTEM_PROMPT
-      // in career-lower-order-tools.ts prevents this at the source; this is the backstop for
-      // answers already sitting in the cache.
-      function delegatedText(payload: any) {
-      if (!payload) return null;
-      if (typeof payload === 'string') return cleanDelegatedText(payload);
-      if (typeof payload !== 'object') return null;
-      if (typeof payload.summary === 'string' && payload.summary.trim()) return cleanDelegatedText(payload.summary);
-      if (typeof payload._raw === 'string' && payload._raw.trim()) return cleanDelegatedText(payload._raw);
-      return null;
-      }
-
-      // Drops the reasoning trace a cached answer can carry: the leading
-      // "Thinking Process:" block, and a trailing hallucination self-check. Returns null
-      // when nothing displayable is left, so a delegation that was only ever a trace is
-      // treated as unanswered and still falls through to the direct brain call.
-      function cleanDelegatedText(text: any) {
-      if (!text) return null;
-      let body = text;
-      // Leading trace: the paragraph after the marker is the reasoning, and the
-      // deliverable is whatever follows the first blank line past it. The two markers
-      // are handled in sequence rather than as alternatives, because one cached answer
-      // can carry both an opening trace and a closing self-check.
-      const thinkingIdx = body.indexOf('Thinking Process:');
-      if (thinkingIdx >= 0) {
-      const nextSection = body.indexOf('\n\n', thinkingIdx);
-      // No blank line past the marker means there is no deliverable to keep.
-      if (nextSection < 0) return null;
-      body = body.slice(nextSection + 2);
-      }
-      // Trailing self-check: the model's audit of its own answer is not advice for the
-      // candidate either, so it is cut from whatever survives the leading-trace pass.
-      const selfCheckIdx = body.indexOf('Self-Check:');
-      if (selfCheckIdx >= 0) body = body.slice(0, selfCheckIdx);
-      const hallucinationIdx = body.indexOf('Hallucination');
-      if (hallucinationIdx >= 0 && /hallucinat/i.test(body.slice(hallucinationIdx))) {
-      body = body.slice(0, hallucinationIdx);
-      }
-      body = body.trim();
-      // Null, not '', so a payload that was only ever a trace is treated as unanswered
-      // and still falls through to the direct brain call.
-      return body ? body : null;
-      }
-
-      // Resolves a topic from its delegated tool, falling back to a direct brain call
-      // only when the delegation yields nothing usable. The fallback is deliberately
-      // NOT started concurrently: it asks the same brain for the same content, so
-      // racing them would spend a second pair of brain calls on every healthy run just
-      // to discard the slower answer. Sequential costs an extra call only when the
-      // delegation actually failed.
-      function resolveTopic(toolId: any, toolInput: any, brainPrompt: any, brainUnwrap: any) {
-      return (async function () {
-        let raw = null;
-        try {
-          raw = await withDeadline(ctx.delegate(toolId, toolInput), DELEGATED_TIMEOUT_MS);
-        } catch (e) {
-          raw = null;
-        }
-        const payload = unwrapDelegated(raw);
-        const text = delegatedText(payload);
-        if (text) return { via: 'delegated', payload: payload, text: text };
-        const direct = await callBrain(brainPrompt);
-        const brainPayload = brainUnwrap(direct);
-        const brainText = delegatedText(brainPayload);
-        return brainText ? { via: 'brain', payload: brainPayload, text: brainText } : null;
-      })();
-      }
-
-      // Caps how long a step is waited on without cancelling it.
-      function withDeadline(promise: any, ms: any) {
-      return new Promise(function (resolve) {
-        let done = false;
-        const timer = setTimeout(function () { if (!done) { done = true; resolve(null); } }, ms);
-        Promise.resolve(promise).then(
-          function (v) { if (!done) { done = true; clearTimeout(timer); resolve(v); } },
-          function () { if (!done) { done = true; clearTimeout(timer); resolve(null); } }
-        );
-      });
-      }
-
-      function brainBaseUrl() {
-      return String(ctx.config?.brainEndpoint || 'http://brain:3100').trim();
-      }
-
-      async function callBrain(prompt: any) {
-      // Never dial a port that may not be served: with no BRAIN_URL configured the
-      // caller falls straight through to the not-connected emit.
-      const base = brainBaseUrl();
-      if (!base) return null;
-      try {
-        const res = await fetch(base + '/api/brain/complete', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemPrompt: 'You are a career coach. Provide concise, practical guidance.',
-            prompt: prompt,
-            options: { temperature: 0.4, maxTokens: 2048 },
-          }),
+      // Delegation helpers (unwrapDelegated, cleanDelegatedText, delegatedText,
+      // withDeadline, resolveCareerTopic, callCareerBrain) are injected by the
+      // sandbox preamble — see career-delegation-preamble.ts.
+      const brainBase = function () { return String(ctx.config?.brainEndpoint || 'http://brain:3100').trim(); };
+      const callBrain = function (prompt: any) {
+        return callCareerBrain({
+          base: brainBase(),
+          prompt,
+          systemPrompt: 'You are a career coach. Provide concise, practical guidance.',
+          temperature: 0.4,
+          maxTokens: 2048,
         });
-        if (!res.ok) return null;
-        const data: any = await res.json();
-        return data.content || data.summary || null;
-      } catch (e) {
-        return null;
-      }
-      }
+      };
+      const resolveTopic = function (toolId: any, toolInput: any, brainPrompt: any, brainUnwrap: any) {
+        return resolveCareerTopic({
+          delegate: ctx.delegate,
+          callBrain,
+          toolId,
+          toolInput,
+          brainPrompt,
+          brainUnwrap,
+          delegatedTimeoutMs: DELEGATED_TIMEOUT_MS,
+        });
+      };
 
       const work = (async function () {
       const delegatedTo = [];

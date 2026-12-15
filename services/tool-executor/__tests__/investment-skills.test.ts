@@ -5,13 +5,7 @@ import { INVESTMENT_MARKET_DATA } from '../src/assistants/investment/skills/inve
 import { PORTFOLIO_RISK_ADVISORY } from '../src/assistants/investment/skills/portfolio-risk-advisory';
 import { RESEARCH_PLANNING } from '../src/assistants/investment/skills/research-planning';
 import { BILL_PAY_REBALANCING } from '../src/assistants/investment/skills/bill-pay-rebalancing';
-
-interface PresentBlock {
-  id: string;
-  title?: string;
-  body: string;
-  kind?: string;
-}
+import { assertPresentClean as assertPresentCleanShared, type PresentBlock } from './helpers/presentAssertions';
 
 interface SkillResult {
   success?: boolean;
@@ -77,21 +71,7 @@ function bodyOf(result: SkillResult): string {
 }
 
 function assertPresentClean(result: SkillResult) {
-  const blocks = result.present;
-  expect(Array.isArray(blocks)).toBe(true);
-  expect((blocks as PresentBlock[]).length).toBeGreaterThan(0);
-  for (const block of blocks as PresentBlock[]) {
-    expect(typeof block.body).toBe('string');
-    expect(block.body.trim().length).toBeGreaterThan(0);
-    expect(block.body).not.toMatch(/undefined|NaN|\[object Object\]/);
-    expect(block.body).not.toContain('{"');
-    expect(block.body).not.toMatch(/"\w+":/);
-    expect(block.body).not.toMatch(/\{\{|\}\}/);
-    expect(block.body.toLowerCase()).not.toMatch(/lorem ipsum|\bTODO\b|\bTBD\b|placeholder/);
-    if (block.title) {
-      expect(block.body.trim().toLowerCase().startsWith(block.title.trim().toLowerCase())).toBe(false);
-    }
-  }
+  assertPresentCleanShared(result, { rejectTemplateBraces: true });
 }
 
 describe('Investment skills survive template-literal escaping', () => {

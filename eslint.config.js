@@ -13,6 +13,9 @@ export default tseslint.config(
         node: true,
         es2020: true,
       },
+      parserOptions: {
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
     rules: {
       '@typescript-eslint/no-explicit-any': 'warn',

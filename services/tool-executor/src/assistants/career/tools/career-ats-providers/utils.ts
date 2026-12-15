@@ -2,7 +2,7 @@
 import {
   hostnameOf,
   isPlainObject,
-} from './career-helpers';
+} from '../career-helpers';
 
 // Restricts a config-derived request to the hosts the provider legitimately
 // contacts: the entry's own host plus every vendor domain the provider uses to

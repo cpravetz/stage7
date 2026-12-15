@@ -5,8 +5,8 @@ import {
   stableId,
   parseSalaryText,
   isPlainObject,
-} from './career-helpers';
-import { makeJob } from './career-job-normalizer';
+} from '../career-helpers';
+import { makeJob } from '../career-job-normalizer';
 import { pickArray } from './utils';
 
 export const jobviteProvider = {

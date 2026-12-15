@@ -1,7 +1,28 @@
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
 import { careerResultSchema } from '../career-contract';
-import { runCareerJobDiscovery } from './career-orchestrator';
+import {
+  runCareerJobDiscovery,
+  resolveRunConfig,
+  resolveQueries,
+  resolveCompanies,
+  resolvePortalConfig,
+  resolveTierWants,
+  resolvePinnedAndConfig,
+  checkBlocked,
+  buildFeedTasks,
+  buildAtsConfigTasks,
+  buildAtsProbeTask,
+  mergeResults,
+  normalizeListings,
+  dedupeAndSort,
+  categorizeBoards,
+  persistResults,
+  computeOutcome,
+  buildListingLink,
+  buildPresent,
+  buildRunData,
+} from './career-orchestrator';
 import {
   CAREER_DEFAULT_USER_AGENT,
   MAX_REDIRECTS,
@@ -355,6 +376,25 @@ const CAREER_JOB_DISCOVERY_PREAMBLE = [
   serFn(searchWellfound),
   'const GENERAL_BOARD_FNS = [searchLinkedIn, searchWellfound];',
   serData('GENERAL_BOARD_NAMES', GENERAL_BOARD_NAMES),
+  serFn(resolveRunConfig),
+  serFn(resolveQueries),
+  serFn(resolveCompanies),
+  serFn(resolvePortalConfig),
+  serFn(resolveTierWants),
+  serFn(resolvePinnedAndConfig),
+  serFn(checkBlocked),
+  serFn(buildFeedTasks),
+  serFn(buildAtsConfigTasks),
+  serFn(buildAtsProbeTask),
+  serFn(mergeResults),
+  serFn(normalizeListings),
+  serFn(dedupeAndSort),
+  serFn(categorizeBoards),
+  serFn(persistResults),
+  serFn(computeOutcome),
+  serFn(buildListingLink),
+  serFn(buildPresent),
+  serFn(buildRunData),
   serFn(runCareerJobDiscovery),
 ].join('\n');
 

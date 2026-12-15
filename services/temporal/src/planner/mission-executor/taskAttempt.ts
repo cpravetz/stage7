@@ -11,6 +11,28 @@ import type { MissionContext } from '../MissionOrchestrator';
 import type { MissionExecutor } from '../MissionExecutor';
 import { MissionUserInterruptionError } from './helpers';
 
+export function continuationForTask(ctx: MissionContext, phase: Phase, task: Task) {
+  const previousInteraction = ctx.resumeCheckpoint?.pendingInteraction;
+  const continuationInteraction = previousInteraction
+    ? {
+        ...previousInteraction,
+        actionReceipts: previousInteraction.actionReceipts?.filter((receipt) =>
+          !(receipt.toolId === '__create_tool' && receipt.outcome === 'permission_required')
+          && !(previousInteraction.credentialRequest
+            && receipt.toolId === previousInteraction.credentialRequest.toolId
+            && receipt.outcome === 'question_asked'),
+        ),
+      }
+    : undefined;
+  return previousInteraction
+    && continuationInteraction
+    && previousInteraction.phaseId === phase.id
+    && previousInteraction.taskId === task.id
+    && ctx.interactionResponse
+    ? { response: ctx.interactionResponse, pendingInteraction: continuationInteraction }
+    : undefined;
+}
+
 export async function runTaskAttempt(
   host: MissionExecutor,
   ctx: MissionContext,
@@ -19,28 +41,10 @@ export async function runTaskAttempt(
   task: Task,
   savedTask: MissionTaskCheckpoint | undefined,
   taskRerunGuidance: Map<string, string>,
+  continuation: ReturnType<typeof continuationForTask>,
 ) {
   const agentRuntime = host.agentRuntime;
   const plan = state.plan!;
-    const previousInteraction = ctx.resumeCheckpoint?.pendingInteraction;
-    const continuationInteraction = previousInteraction
-      ? {
-          ...previousInteraction,
-          actionReceipts: previousInteraction.actionReceipts?.filter((receipt) =>
-            !(receipt.toolId === '__create_tool' && receipt.outcome === 'permission_required')
-            && !(previousInteraction.credentialRequest
-              && receipt.toolId === previousInteraction.credentialRequest.toolId
-              && receipt.outcome === 'question_asked'),
-          ),
-        }
-      : undefined;
-    const continuation = previousInteraction
-      && continuationInteraction
-      && previousInteraction.phaseId === phase.id
-      && previousInteraction.taskId === task.id
-      && ctx.interactionResponse
-      ? { response: ctx.interactionResponse, pendingInteraction: continuationInteraction }
-      : undefined;
   let result: TaskExecutionResult;
   const agentId = state.sharedMissionAgentId;
   const executionArgs: [

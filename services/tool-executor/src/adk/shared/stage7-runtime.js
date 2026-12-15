@@ -1273,42 +1273,52 @@ function storeSave(env, key, data) {
   migrateLegacyLocal(env, key);
 
   if (!Array.isArray(data)) {
-    // A document, not a collection. Written as given: no reconciliation (there
-    // is no per-record identity to reconcile) and no stamping (the shape
-    // belongs to the handler).
-    // After the attempt (OD-25 D4): the log entry says whether the write landed.
-    const outcome = writeLocal(env, key, data);
-    recordWrite(key, existed, outcome);
-    mirrorRemoteOutcome(
-      key,
-      existed ? "updated" : "created",
-      remoteCall("POST", key, {
-        data: data,
-        persistedAt: new Date().toISOString(),
-        source: `skill:${key}`,
-        reconcile: false,
-      }),
-    );
+    saveDocumentRecord(env, key, data, existed);
     return undefined;
   }
 
   const current = readCurrent(env, key, []);
   const merged = reconcile(key, data, current);
+  const stamped = stampChangedRecords(env, current, merged.records);
+  persistAndMirrorCollection(env, key, stamped, existed);
+  return undefined;
+}
+
+/** Writes a single document verbatim (no reconciliation, no stamping). */
+function saveDocumentRecord(env, key, data, existed) {
+  // After the attempt (OD-25 D4): the log entry says whether the write landed.
+  const outcome = writeLocal(env, key, data);
+  recordWrite(key, existed, outcome);
+  mirrorRemoteOutcome(
+    key,
+    existed ? "updated" : "created",
+    remoteCall("POST", key, {
+      data: data,
+      persistedAt: new Date().toISOString(),
+      source: `skill:${key}`,
+      reconcile: false,
+    }),
+  );
+}
+
+/**
+ * Stamp only records this run actually changed or created; a record it
+ * merely carried along keeps the `_rev` it read. The mirror reconcile on
+ * the skill-store side uses that read `_rev` to tell "the caller read
+ * this record before it changed" (a real conflict) apart from "the
+ * caller just wrote this content" (a fresh stamp): stamping carried
+ * records replaced every read `_rev` with a fresh one, so the remote
+ * could not tell the two apart and 409'd every modifying save — which
+ * permanently diverged the mirror the repair path then had to heal.
+ */
+function stampChangedRecords(env, current, records) {
   const currentDocs = Array.isArray(current) ? current : [];
   const currentById = new Map();
   for (const doc of currentDocs) {
     const id = recordId(doc);
     if (id) currentById.set(id, doc);
   }
-  // Stamp only records this run actually changed or created; a record it
-  // merely carried along keeps the `_rev` it read. The mirror reconcile on
-  // the skill-store side uses that read `_rev` to tell "the caller read
-  // this record before it changed" (a real conflict) apart from "the
-  // caller just wrote this content" (a fresh stamp): stamping carried
-  // records replaced every read `_rev` with a fresh one, so the remote
-  // could not tell the two apart and 409'd every modifying save — which
-  // permanently diverged the mirror the repair path then had to heal.
-  const stamped = merged.records.map(function (doc) {
+  return records.map(function (doc) {
     const id = recordId(doc);
     if (!id) return stampForWrite(doc, env.schemaVersion);
     const stored = currentById.get(id);
@@ -1317,6 +1327,10 @@ function storeSave(env, key, data) {
       return stampForWrite(doc, env.schemaVersion);
     return doc;
   });
+}
+
+/** Writes a reconciled collection locally and mirrors it to Mongo. */
+function persistAndMirrorCollection(env, key, stamped, existed) {
   // After the attempt (OD-25 D4): the log entry says whether the write landed.
   const outcome = writeLocal(env, key, stamped);
   recordWrite(key, existed, outcome);
@@ -1333,7 +1347,6 @@ function storeSave(env, key, data) {
       reconcile: true,
     }),
   );
-  return undefined;
 }
 
 /**
@@ -1996,10 +2009,11 @@ function resolvePersistence(options) {
   };
 }
 
-function createRuntimeContext(opts) {
-  const options = opts || {};
-  // The run's user (OD-25 D1/D2): forwarded on remote skill-store calls so the
-  // API scopes persistence to the same user whose home root the host injected.
+/**
+ * Records this context's run identity on the module-scope globals: the run's
+ * user/tenant (OD-25 D1/D2) and the mirror base (OD-25 D5 fix 2).
+ */
+function applyRunIdentity(options, configuredExecutorUrl) {
   currentRunUserId =
     typeof options.userId === "string" && options.userId.trim()
       ? options.userId.trim()
@@ -2010,19 +2024,16 @@ function createRuntimeContext(opts) {
     typeof options.tenantId === "string" && options.tenantId.trim()
       ? options.tenantId.trim()
       : null;
-  // The mirror target (OD-25 D5 fix 2): a run-configured executor endpoint
-  // wins, then the environment's — resolved once so every mirror call in this
-  // run addresses the same mount.
-  const configuredExecutorUrl =
-    typeof options.endpoints?.toolExecutorUrl === "string" &&
-    options.endpoints.toolExecutorUrl.trim()
-      ? options.endpoints.toolExecutorUrl.trim().replace(/\/+$/, "")
-      : null;
   currentStoreBase = configuredExecutorUrl
     ? `${configuredExecutorUrl}/api/skill-store`
     : null;
-  const resolved = resolveRunOptions(options);
-  const persistence = resolvePersistence(options);
+}
+
+/**
+ * Builds the runtime store and attaches the mirror repair hook. A dry-run
+ * transport store (OD-35 D3) overrides load/save on the built store.
+ */
+function createRuntimeStore(resolved, persistence) {
   const env = {
     transports: resolved.transports,
     schemaVersion: resolved.schemaVersion,
@@ -2045,14 +2056,15 @@ function createRuntimeContext(opts) {
   // above stays the only one they see. Bound through arrows so the mock's own
   // `this` (its record map) survives being called off the store object.
   if (resolved.transports && resolved.transports.store) {
-    store.load = (key, defaultValue) => resolved.transports.store.load(key, defaultValue);
+    store.load = (key, defaultValue) =>
+      resolved.transports.store.load(key, defaultValue);
     store.save = (key, value) => resolved.transports.store.save(key, value);
   }
-  const emit = buildEmit();
-  const delegate = buildDelegate(resolved.transports);
-  const render = buildRender();
-  const endpoints = resolveEndpoints(options, resolved.config);
-  const loop = resolveLoopMarker(options);
+  return store;
+}
+
+/** Builds the runtime ports (llm, knowledge, chat) from resolved endpoints. */
+function buildRuntimePorts(options, resolved, endpoints, loop) {
   const portsEnv = {
     transports: resolved.transports,
     brainUrl: endpoints.brainUrl,
@@ -2063,9 +2075,33 @@ function createRuntimeContext(opts) {
     executionId: options.executionId,
     loop: loop,
   };
-  const llm = buildLlm(portsEnv);
-  const knowledge = buildKnowledge(portsEnv);
-  const chat = buildChat(portsEnv);
+  return {
+    llm: buildLlm(portsEnv),
+    knowledge: buildKnowledge(portsEnv),
+    chat: buildChat(portsEnv),
+  };
+}
+
+function createRuntimeContext(opts) {
+  const options = opts || {};
+  // The mirror target (OD-25 D5 fix 2): a run-configured executor endpoint
+  // wins, then the environment's — resolved once so every mirror call in this
+  // run addresses the same mount.
+  const configuredExecutorUrl =
+    typeof options.endpoints?.toolExecutorUrl === "string" &&
+    options.endpoints.toolExecutorUrl.trim()
+      ? options.endpoints.toolExecutorUrl.trim().replace(/\/+$/, "")
+      : null;
+  applyRunIdentity(options, configuredExecutorUrl);
+  const resolved = resolveRunOptions(options);
+  const persistence = resolvePersistence(options);
+  const store = createRuntimeStore(resolved, persistence);
+  const emit = buildEmit();
+  const delegate = buildDelegate(resolved.transports);
+  const render = buildRender();
+  const endpoints = resolveEndpoints(options, resolved.config);
+  const loop = resolveLoopMarker(options);
+  const ports = buildRuntimePorts(options, resolved, endpoints, loop);
   return {
     input: resolved.input,
     config: resolved.config,
@@ -2083,9 +2119,9 @@ function createRuntimeContext(opts) {
     emit: emit,
     delegate: delegate,
     tools: { call: delegate },
-    llm: llm,
-    knowledge: knowledge,
-    chat: chat,
+    llm: ports.llm,
+    knowledge: ports.knowledge,
+    chat: ports.chat,
     render: render,
     loop: { origin: loop.origin, depth: loop.depth, maxDepth: loop.maxDepth },
   };

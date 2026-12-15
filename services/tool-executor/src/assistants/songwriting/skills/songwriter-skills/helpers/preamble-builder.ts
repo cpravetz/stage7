@@ -9,6 +9,15 @@ import {
   estimateSyllables, endSyllables, rhymeKey as prosodyRhymeKey
 } from './prosody-helpers';
 import {
+  splitLyricSections,
+  computeLineMetrics,
+  computeRhymePairs,
+  collectThemeWords,
+  computeProsodyRecommendations,
+  evaluateLyricProsody,
+  buildProsodyReport,
+} from './prosody-evaluation';
+import {
   syllables, fill, endWord, rhymeKey, schemeFor
 } from './co-creation-helpers';
 
@@ -41,6 +50,13 @@ export const PROSODY_PREAMBLE = [
   serFn(estimateSyllables),
   serFn(endSyllables),
   serFn(prosodyRhymeKey),
+  serFn(splitLyricSections),
+  serFn(computeLineMetrics),
+  serFn(computeRhymePairs),
+  serFn(collectThemeWords),
+  serFn(computeProsodyRecommendations),
+  serFn(evaluateLyricProsody),
+  serFn(buildProsodyReport),
 ].join('\n');
 
 export const CO_CREATION_PREAMBLE = [

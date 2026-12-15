@@ -284,11 +284,7 @@ export async function requestNarrowReplacement(context: RequestNarrowReplacement
     context.setLastError?.(value);
   };
   let consecutiveEmptyCompletions = 0;
-  const locus: PlannerLocus = locusName.startsWith('task ')
-    ? { kind: 'task', taskId: locusName.slice('task '.length) }
-    : locusName.startsWith('phase ')
-      ? { kind: 'phase', phaseId: locusName.slice('phase '.length) }
-      : { kind: 'plan' };
+  const locus = locusFromName(locusName);
   let lastAnswerSummary: string;
   while (true) {
     const basePrompt = buildPrompt();
@@ -297,26 +293,17 @@ export async function requestNarrowReplacement(context: RequestNarrowReplacement
       : '';
     const content = await callBrain(`${basePrompt}${variation}`, systemPrompt);
     if (typeof content !== 'string' || content.trim().length === 0) {
-      let exceeded: boolean;
-      if (context.noteEmptyCompletion) {
-        exceeded = context.noteEmptyCompletion();
-        const sharedLastError = context.getLastError?.();
-        if (sharedLastError !== undefined) lastError = sharedLastError;
-        else if (!lastError) lastError = 'Planner returned a completion without content';
-      } else {
-        consecutiveEmptyCompletions += 1;
-        updateLastError('Planner returned a completion without content');
-        exceeded = consecutiveEmptyCompletions > MAX_CONSECUTIVE_EMPTY_PLANNER_COMPLETIONS;
-      }
-      await reportValidation?.(lastError);
-      if (exceeded) {
-        throw context.emptyCompletionError
-          ? context.emptyCompletionError()
-          : new Error(
-              `Unable to generate a valid mission plan: Brain returned ${consecutiveEmptyCompletions} consecutive empty completions. Last plan validation issue: ${lastError}`,
-            );
-      }
-      await reportProgress?.({ attempt: currentAttempt(), status: 'retrying', reason: lastError, transient: true, locus: locusName });
+      const emptyHandled = await handleEmptyCompletion(context, {
+        lastError,
+        consecutiveEmptyCompletions,
+        currentAttempt,
+        locusName,
+        reportValidation,
+        reportProgress,
+        setLastError: (value: string) => { lastError = value; },
+      });
+      lastError = emptyHandled.lastError;
+      consecutiveEmptyCompletions = emptyHandled.consecutiveEmptyCompletions;
       continue;
     }
     consecutiveEmptyCompletions = 0;
@@ -342,4 +329,60 @@ export async function requestNarrowReplacement(context: RequestNarrowReplacement
     logger.info({ missionId, attempt: currentAttempt(), locus: locusName }, 'Applied planner remediation');
     return lastAnswerSummary;
   }
+}
+
+/** Maps a human locus label ("task <id>", "phase <id>") to its structured locus. */
+function locusFromName(locusName: string): PlannerLocus {
+  return locusName.startsWith('task ')
+    ? { kind: 'task', taskId: locusName.slice('task '.length) }
+    : locusName.startsWith('phase ')
+      ? { kind: 'phase', phaseId: locusName.slice('phase '.length) }
+      : { kind: 'plan' };
+}
+
+/**
+ * Handles an empty Brain completion: counts it against the shared empty-completion
+ * limit, throws when exceeded, otherwise reports retrying and returns the updated state.
+ */
+async function handleEmptyCompletion(
+  context: RequestNarrowReplacementContext,
+  state: {
+    lastError: string;
+    consecutiveEmptyCompletions: number;
+    currentAttempt: () => number;
+    locusName: string;
+    reportValidation?: (error: string) => Promise<void>;
+    reportProgress?: (progress: any) => Promise<void>;
+    setLastError: (value: string) => void;
+  },
+): Promise<{ lastError: string; consecutiveEmptyCompletions: number }> {
+  let { lastError, consecutiveEmptyCompletions } = state;
+  let exceeded: boolean;
+  if (context.noteEmptyCompletion) {
+    exceeded = context.noteEmptyCompletion();
+    const sharedLastError = context.getLastError?.();
+    if (sharedLastError !== undefined) lastError = sharedLastError;
+    else if (!lastError) lastError = 'Planner returned a completion without content';
+  } else {
+    consecutiveEmptyCompletions += 1;
+    lastError = 'Planner returned a completion without content';
+    exceeded = consecutiveEmptyCompletions > MAX_CONSECUTIVE_EMPTY_PLANNER_COMPLETIONS;
+  }
+  state.setLastError(lastError);
+  await state.reportValidation?.(lastError);
+  if (exceeded) {
+    throw context.emptyCompletionError
+      ? context.emptyCompletionError()
+      : new Error(
+          `Unable to generate a valid mission plan: Brain returned ${consecutiveEmptyCompletions} consecutive empty completions. Last plan validation issue: ${lastError}`,
+        );
+  }
+  await state.reportProgress?.({
+    attempt: state.currentAttempt(),
+    status: 'retrying',
+    reason: lastError,
+    transient: true,
+    locus: state.locusName,
+  });
+  return { lastError, consecutiveEmptyCompletions };
 }

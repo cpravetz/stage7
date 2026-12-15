@@ -6,8 +6,8 @@ import {
   parseSalaryText,
   numOr,
   isPlainObject,
-} from './career-helpers';
-import { makeJob } from './career-job-normalizer';
+} from '../career-helpers';
+import { makeJob } from '../career-job-normalizer';
 
 export const leverProvider = {
   id: 'lever',

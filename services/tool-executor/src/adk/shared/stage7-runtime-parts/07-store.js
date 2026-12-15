@@ -66,42 +66,52 @@ function storeSave(env, key, data) {
   migrateLegacyLocal(env, key);
 
   if (!Array.isArray(data)) {
-    // A document, not a collection. Written as given: no reconciliation (there
-    // is no per-record identity to reconcile) and no stamping (the shape
-    // belongs to the handler).
-    // After the attempt (OD-25 D4): the log entry says whether the write landed.
-    const outcome = writeLocal(env, key, data);
-    recordWrite(key, existed, outcome);
-    mirrorRemoteOutcome(
-      key,
-      existed ? "updated" : "created",
-      remoteCall("POST", key, {
-        data: data,
-        persistedAt: new Date().toISOString(),
-        source: `skill:${key}`,
-        reconcile: false,
-      }),
-    );
+    saveDocumentRecord(env, key, data, existed);
     return undefined;
   }
 
   const current = readCurrent(env, key, []);
   const merged = reconcile(key, data, current);
+  const stamped = stampChangedRecords(env, current, merged.records);
+  persistAndMirrorCollection(env, key, stamped, existed);
+  return undefined;
+}
+
+/** Writes a single document verbatim (no reconciliation, no stamping). */
+function saveDocumentRecord(env, key, data, existed) {
+  // After the attempt (OD-25 D4): the log entry says whether the write landed.
+  const outcome = writeLocal(env, key, data);
+  recordWrite(key, existed, outcome);
+  mirrorRemoteOutcome(
+    key,
+    existed ? "updated" : "created",
+    remoteCall("POST", key, {
+      data: data,
+      persistedAt: new Date().toISOString(),
+      source: `skill:${key}`,
+      reconcile: false,
+    }),
+  );
+}
+
+/**
+ * Stamp only records this run actually changed or created; a record it
+ * merely carried along keeps the `_rev` it read. The mirror reconcile on
+ * the skill-store side uses that read `_rev` to tell "the caller read
+ * this record before it changed" (a real conflict) apart from "the
+ * caller just wrote this content" (a fresh stamp): stamping carried
+ * records replaced every read `_rev` with a fresh one, so the remote
+ * could not tell the two apart and 409'd every modifying save — which
+ * permanently diverged the mirror the repair path then had to heal.
+ */
+function stampChangedRecords(env, current, records) {
   const currentDocs = Array.isArray(current) ? current : [];
   const currentById = new Map();
   for (const doc of currentDocs) {
     const id = recordId(doc);
     if (id) currentById.set(id, doc);
   }
-  // Stamp only records this run actually changed or created; a record it
-  // merely carried along keeps the `_rev` it read. The mirror reconcile on
-  // the skill-store side uses that read `_rev` to tell "the caller read
-  // this record before it changed" (a real conflict) apart from "the
-  // caller just wrote this content" (a fresh stamp): stamping carried
-  // records replaced every read `_rev` with a fresh one, so the remote
-  // could not tell the two apart and 409'd every modifying save — which
-  // permanently diverged the mirror the repair path then had to heal.
-  const stamped = merged.records.map(function (doc) {
+  return records.map(function (doc) {
     const id = recordId(doc);
     if (!id) return stampForWrite(doc, env.schemaVersion);
     const stored = currentById.get(id);
@@ -110,6 +120,10 @@ function storeSave(env, key, data) {
       return stampForWrite(doc, env.schemaVersion);
     return doc;
   });
+}
+
+/** Writes a reconciled collection locally and mirrors it to Mongo. */
+function persistAndMirrorCollection(env, key, stamped, existed) {
   // After the attempt (OD-25 D4): the log entry says whether the write landed.
   const outcome = writeLocal(env, key, stamped);
   recordWrite(key, existed, outcome);
@@ -126,7 +140,6 @@ function storeSave(env, key, data) {
       reconcile: true,
     }),
   );
-  return undefined;
 }
 
 /**

@@ -1,54 +1,26 @@
-import * as _H from './helpers';
-import { describeDeliverableFile, artifactNamesFromGaps, artifactRecoveryInstruction, MAX_SOURCE_TASK_RERUNS } from './helpers';
-import {
-  AgentExecutionPolicy,
-  BRAIN_MODEL_SELECTION_EXHAUSTED,
-  BRAIN_MODEL_SELECTION_RETRY,
-  MissionArtifact,
-  Plan,
-  Phase,
-  Task,
-  sanitizeAgentMessage,
-} from '@stage7/shared';
 import { logger } from '@stage7/shared';
 import {
-  MissionAgentRuntime,
-  MISSION_TASK_EXECUTION_POLICY,
-  TaskExecutionResult,
-} from '../../agent/MissionAgentRuntime';
-import { applyRuntimeTaskRequirements } from '../../agent/TaskRequirements';
-import { missingExpectedArtifacts } from '../../agent/TaskResultParser';
-import {
-  CompletedTaskSummary,
   MAX_COMPLETION_VERIFICATION_RETRIES,
   MAX_MISSION_RECOVERY_ROUNDS_SAFETY,
   MAX_NO_PROGRESS_RECOVERY_ATTEMPTS,
-  createCompletedTaskSummary,
-  gapIsDataOrStateIssue,
-  hasEvidenceRecoveryProgress,
   MissionPhaseOutput,
-  missionExecutionEvidenceGaps,
-  recoveryEvidenceState,
-  recoveryProgressSignature,
-  recoveryTaskDependencies,
+  hasEvidenceRecoveryProgress,
 } from '../../types/workflow';
-import {
-  FAILURE_CODES,
-  MissionPersistence,
-  extractFailureCode,
-  isFatalServiceError,
-} from '../MissionPersistence';
 import type { MissionRunState } from '../MissionPersistence';
 import type { MissionContext } from '../MissionOrchestrator';
-import {
-  MissionExecutor,
-  MissionUserInterruptionError,
-  agentIdentityForRole,
-  missionPromptWithMessages,
-} from '../MissionExecutor';
-
-import { MissionRecoveryDeps } from './helpers';
 import type { MissionRecovery } from './MissionRecovery';
+import {
+  buildIncrementalGuidance,
+  buildNoProgressGuidance,
+  computeCompletionSignature,
+  computeTargetedExpectedArtifacts,
+  findMissingInputSource,
+  findRecoveryPhase,
+  targetTaskIdsFor,
+} from './gap-analysis';
+import { rerunMissingInputSourceTask } from './source-rerun';
+import { executeRecoveryTaskRound } from './recovery-execution';
+
 export async function recoverMissionImpl(self: MissionRecovery,
     ctx: MissionContext,
     state: MissionRunState,
@@ -116,187 +88,15 @@ export async function recoverMissionImpl(self: MissionRecovery,
         ? completionReview.gaps
         : ['Mission completion has not been verified from the recorded task evidence.'];
       completionGaps = gaps;
-
       // A missing input or incomplete source task means the earlier task did
       // not actually succeed. Data/state problems are not mission failures:
       // retry the source task itself with a different prompt before creating a
       // separate recovery task that lacks the missing input.
-      const missingInputSource = plan.phases
-        .flatMap((candidatePhase) => candidatePhase.tasks.map((candidateTask) => ({
-          phase: candidatePhase,
-          task: candidateTask,
-        })))
-        .find(({ task }) =>
-          !/-amendment-\d+|-mission-recovery-\d+/i.test(task.id)
-          && ((sourceTaskRerunCounts.get(task.id) ?? 0) < MAX_SOURCE_TASK_RERUNS)
-          && gaps.some((gap: string) => gap.includes(task.id) || gap.includes(task.title))
-          && (task.status !== 'completed'
-            || gapIsDataOrStateIssue(gaps.find((gap: string) => gap.includes(task.id) || gap.includes(task.title)) || '')
-            || gaps.some((gap: string) => /is missing expected artifact/i.test(gap)
-              && (gap.includes(task.id) || gap.includes(task.title)))));
+      const missingInputSource = findMissingInputSource(plan, gaps, sourceTaskRerunCounts);
       if (missingInputSource) {
-        const { phase: sourcePhase, task: sourceTask } = missingInputSource;
-        const attempt = (sourceTaskRerunCounts.get(sourceTask.id) || 0) + 1;
-        sourceTaskRerunCounts.set(sourceTask.id, attempt);
-        const previousReason = sanitizeAgentMessage(sourceTask.output || '', '').text.trim();
-        const sourceKey = JSON.stringify([sourcePhase.id, sourceTask.id]);
-        state.completedTasks.delete(sourceKey);
-        state.completedTaskSummaries.delete(sourceTask.id);
-        state.completedPhases.delete(sourcePhase.id);
-        sourceTask.status = 'pending';
-        sourceTask.completedAt = undefined;
-        sourcePhase.status = 'in_progress';
-        let sourceOutput = (state.outputs.phases as MissionPhaseOutput[])
-          .find((candidate) => candidate.phaseId === sourcePhase.id);
-        if (!sourceOutput) {
-          sourceOutput = { phaseId: sourcePhase.id, name: sourcePhase.name, status: 'incomplete', tasks: [] };
-          (state.outputs.phases as MissionPhaseOutput[]).push(sourceOutput);
-        }
-        sourceOutput.status = 'incomplete';
-        sourceOutput.tasks = sourceOutput.tasks.filter((entry) => entry.taskId !== sourceTask.id);
-        await self.persistence.updateTask(ctx, sourcePhase.id, sourceTask.id, { status: 'pending' });
-        await self.persistence.updatePhase(ctx, sourcePhase.id, { status: 'in_progress' });
-        const sourceGuidance = [
-          `This task is being retried because its earlier result did not satisfy the mission requirement and a dependent step needs its output.`,
-          previousReason ? `The previous attempt reported: ${previousReason.slice(0, 500)}.` : 'The previous attempt produced no usable result.',
-          'Use a different approach: produce the required result or deliverable with real content, or work around the obstacle.',
-          'Do not return internal data (tool manifests, plans, or receipts) as the task result; report the outcome in plain language.',
-          'Do not repeat side-effect actions whose outcome is already recorded or uncertain.',
-        ].filter(Boolean).join(' ');
-        await agentRuntime.emitMonologue({
-          agentRole: 'mission-director',
-          phaseId: sourcePhase.id,
-          taskId: sourceTask.id,
-          thought: `The mission cannot be verified because task "${sourceTask.title}" did not actually produce its result (attempt ${attempt}/${MAX_SOURCE_TASK_RERUNS}). A missing input means the earlier task was not successful, so I am retrying that source task with a different prompt rather than failing the mission.`,
-          text: `Retrying source task "${sourceTask.title}" to produce the missing result.`,
-          data: { rerunTaskId: sourceTask.id, attempt, reason: 'missing_input_retry_source_task', gaps },
-        });
-        try {
-          const rerunResult = await agentRuntime.executeTask(
-            state.sharedMissionAgentId,
-            sourceTask,
-            sourcePhase,
-            plan,
-            false,
-            ctx.executionPolicy || MISSION_TASK_EXECUTION_POLICY,
-            [...state.completedTaskSummaries.values()],
-            sourceGuidance,
-            undefined,
-            ctx.prompt,
-            ctx.userMessages,
-          );
-          if (rerunResult.interruption) {
-            const interruption = rerunResult.interruption;
-            state.pendingInteraction = {
-              kind: interruption.kind,
-              phaseId: sourcePhase.id,
-              taskId: sourceTask.id,
-              taskTitle: sourceTask.title,
-              agentRole: sourceTask.agentRole,
-              ...(interruption.question ? { question: interruption.question } : {}),
-              ...(interruption.credentialRequest ? { credentialRequest: interruption.credentialRequest } : {}),
-              ...(interruption.requestId ? { requestId: interruption.requestId } : {}),
-              ...(interruption.permission ? { permission: interruption.permission } : {}),
-              actionReceipts: rerunResult.actionReceipts || [],
-              resumeCount: 0,
-            };
-            sourceTask.status = 'pending';
-            sourceTask.output = interruption.question || interruption.permission?.explanation || 'Mission is waiting for your response.';
-            await self.persistence.updateTask(ctx, sourcePhase.id, sourceTask.id, {
-              status: 'pending',
-              output: sourceTask.output,
-            });
-            sourceOutput.tasks.push({
-              taskId: sourceTask.id,
-              status: 'pending',
-              artifacts: rerunResult.artifacts,
-              output: sourceTask.output,
-            });
-            await self.persistence.persistMissionStateOnInterruption(ctx, plan, state.outputs, state.pendingInteraction, sourceTask.startedAt || Date.now());
-            await self.broadcast({
-              type: interruption.kind === 'user_input' ? 'question_asked' : 'permission_required',
-              missionId: ctx.missionId,
-              timestamp: Date.now(),
-              data: {
-                phaseId: sourcePhase.id,
-                taskId: sourceTask.id,
-                taskTitle: sourceTask.title,
-                agentRole: sourceTask.agentRole,
-                ...(interruption.question ? { question: interruption.question } : {}),
-                ...(interruption.requestId ? { requestId: interruption.requestId } : {}),
-                ...(interruption.credentialRequest ? { credentialRequest: interruption.credentialRequest } : {}),
-                ...(interruption.permission ? { permission: interruption.permission } : {}),
-              },
-            });
-            throw new MissionUserInterruptionError({
-              plan,
-              outputs: {
-                ...state.outputs,
-                status: interruption.kind === 'user_input' ? 'awaiting_user_input' : 'awaiting_permission',
-                pendingInteraction: state.pendingInteraction,
-              },
-              compensations: state.compensations,
-            });
-          }
-          const rerunStatus = rerunResult.incompleteReason ? 'incomplete' : 'completed';
-          const completedAt = Date.now();
-          sourceTask.status = rerunStatus;
-          sourceTask.completedAt = completedAt;
-          sourceTask.output = rerunResult.output;
-          sourceTask.artifacts = rerunResult.artifacts;
-          await self.persistence.updateTask(ctx, sourcePhase.id, sourceTask.id, {
-            status: rerunStatus,
-            completedAt,
-            output: rerunResult.output,
-            artifacts: rerunResult.artifacts,
-          });
-          sourceOutput.tasks.push({
-            taskId: sourceTask.id,
-            status: rerunStatus,
-            artifacts: rerunResult.artifacts,
-            output: rerunResult.output,
-          });
-          if (rerunStatus === 'completed') {
-            state.completedTasks.set(sourceKey, { phaseId: sourcePhase.id, taskId: sourceTask.id });
-            sourcePhase.status = 'completed';
-            sourceOutput.status = 'completed';
-            state.completedPhases.add(sourcePhase.id);
-          }
-          state.completedTaskSummaries.set(
-            sourceTask.id,
-            createCompletedTaskSummary(
-              sourceTask.id,
-              rerunResult.output,
-              rerunResult.artifacts,
-              sourceTask.requiredActions,
-              sourceTask.requiresExternalAction,
-            ),
-          );
-          await self.broadcast({
-            type: rerunStatus === 'completed' ? 'task_completed' : 'task_incomplete',
-            missionId: ctx.missionId,
-            timestamp: completedAt,
-            data: {
-              phaseId: sourcePhase.id,
-              taskId: sourceTask.id,
-              taskTitle: sourceTask.title,
-              ...agentIdentityForRole(agentRuntime, sourceTask.agentRole),
-              artifacts: rerunResult.artifacts,
-              output: sanitizeAgentMessage(rerunResult.output, '').text.slice(0, 4_000),
-              ...(rerunResult.incompleteReason
-                ? { error: sanitizeAgentMessage(rerunResult.incompleteReason, 'The Agent did not produce a readable result.').text }
-                : {}),
-              tokensUsed: rerunResult.tokensUsed,
-            },
-          });
-          lastRecoveryIssue = rerunResult.incompleteReason || '';
-        } catch (rerunError) {
-          if (rerunError instanceof MissionUserInterruptionError) throw rerunError;
-          if (isFatalServiceError(rerunError)) throw rerunError;
-          lastRecoveryIssue = rerunError instanceof Error ? rerunError.message : String(rerunError);
-        }
-        self.persistence.checkpoint(ctx, state);
-        await self.controlCheckpoint?.();
+        lastRecoveryIssue = await rerunMissingInputSourceTask(
+          self, ctx, state, plan, missingInputSource, gaps, sourceTaskRerunCounts, lastRecoveryIssue,
+        );
         continue;
       }
 
@@ -310,26 +110,12 @@ export async function recoverMissionImpl(self: MissionRecovery,
         });
         return { verified: completionVerified, gaps: completionGaps, reason: reviewReason, verificationFailed: completionVerificationFailed, lastRecoveryIssue };
       }
-      const allEvidenceTasks = (state.outputs.phases as MissionPhaseOutput[]).flatMap((output) => output.tasks);
-      const completionSignature = recoveryProgressSignature({
-        gaps,
-        completedTaskIds: allEvidenceTasks.filter((t) => t.status === 'completed').map((t) => t.taskId),
-        completedTaskStatuses: allEvidenceTasks.map((t) => `${t.taskId}:${t.status}`),
-        ...recoveryEvidenceState(allEvidenceTasks, plan.phases.flatMap((phase) =>
-          phase.tasks.filter((task) => !/-amendment-\d+|-mission-recovery-\d+/i.test(task.id))
-            .flatMap((task) => task.expectedArtifacts || []))),
-        outputs: allEvidenceTasks.map((t) => t.output || ''),
-      });
+
+      const completionSignature = computeCompletionSignature(state, plan, gaps);
       const madeProgress = hasEvidenceRecoveryProgress(lastCompletionSignature, completionSignature);
       lastCompletionSignature = completionSignature;
       completionNoProgress = madeProgress ? 0 : completionNoProgress + 1;
-      const recoveryPhase = plan.phases.find((phase) =>
-        gaps.some((gap: string) =>
-          gap.includes(phase.id)
-          || gap.includes(phase.name)
-          || phase.tasks.some((task) => gap.includes(task.id)),
-        ),
-      ) || plan.phases.at(-1);
+      const recoveryPhase = findRecoveryPhase(plan, gaps);
       if (!recoveryPhase) {
         reviewReason = 'No phase is available to address the remaining issues.';
         await agentRuntime.emitMonologue({
@@ -348,11 +134,7 @@ export async function recoverMissionImpl(self: MissionRecovery,
       }
       // Task 7 linkage: identify original unmet requirements (planned tasks referenced by gaps)
       // so recovery work/evidence is credited against the original requirement.
-      const targetTaskIds = [...new Set(
-        recoveryPhase.tasks
-          .filter((task) => !task.id.includes('-mission-recovery-') && gaps.some((gap: string) => gap.includes(task.id) || gap.includes(task.title)))
-          .map((task) => task.id),
-      )];
+      const targetTaskIds = targetTaskIdsFor(recoveryPhase, gaps);
 
       if (completionNoProgress >= MAX_NO_PROGRESS_RECOVERY_ATTEMPTS) {
         reviewReason = 'Automatic recovery could not resolve the issues after several approaches.';
@@ -364,317 +146,25 @@ export async function recoverMissionImpl(self: MissionRecovery,
         });
         return { verified: completionVerified, gaps: completionGaps, reason: reviewReason, verificationFailed: completionVerificationFailed, lastRecoveryIssue };
       }
-      const noProgressGuidance = [
-        !madeProgress
-          ? ' Previous attempts made no observable progress on the same gaps; use a different authorized approach and do not repeat the same recovery steps. If a required value or authorization is missing, ask the user for it and wait.'
-          : '',
-        lastRecoveryIssue ? ` The previous recovery attempt reported: ${lastRecoveryIssue.slice(0, 1000)}. Address that specific blocker; do not repeat a failed tool call unchanged.` : '',
-      ].join('');
+
+      const noProgressGuidance = buildNoProgressGuidance(madeProgress, lastRecoveryIssue);
 
       // Incremental recovery: retry only the artifacts still missing, each with the next
       // strategy in its escalation, instead of re-asking for the whole deliverable set.
-      const gapArtifactCandidates = artifactNamesFromGaps(gaps)
-        .filter((name) => !pendingArtifactNames.includes(name));
-      for (const name of [...pendingArtifactNames, ...gapArtifactCandidates]) {
-        if (!artifactAttempts.has(name)) artifactAttempts.set(name, 0);
-        artifactAttempts.set(name, (artifactAttempts.get(name) || 0) + 1);
-      }
-      pendingArtifactNames = [...new Set([...pendingArtifactNames, ...gapArtifactCandidates])];
-      const artifactInstructions = pendingArtifactNames.map((name) =>
-        artifactRecoveryInstruction(name, artifactAttempts.get(name) || 1, true));
-      const incrementalGuidance = artifactInstructions.length > 0
-        ? ` Produce only the artifacts that are still missing, one deliverable per attempt, using the method given for each: ${artifactInstructions.join(' ')}`
-        : '';
+      const incrementalGuidanceResult = buildIncrementalGuidance(gaps, pendingArtifactNames, artifactAttempts);
+      pendingArtifactNames = incrementalGuidanceResult.pendingArtifactNames;
+      const incrementalGuidance = incrementalGuidanceResult.incrementalGuidance;
 
-      const availableArtifacts = phaseOutput.tasks
-        .filter((task) => task.status === 'completed')
-        .flatMap((task) => task.artifacts);
-      const gapArtifactNames = artifactNamesFromGaps(gaps);
-      const targetedExpectedArtifacts = [...new Set([
-        ...recoveryPhase.tasks
-          .filter((task) => targetTaskIds.includes(task.id))
-          .flatMap((task) => task.expectedArtifacts || []),
-        ...gapArtifactNames,
-      ])].filter((name) => !availableArtifacts.some((artifact) => missingExpectedArtifacts([artifact], [name]).length === 0));
-      const expectedArtifacts = targetedExpectedArtifacts.length > 0
-        ? targetedExpectedArtifacts.slice(0, 5)
-        : [];
-      const taskIds = recoveryTaskDependencies(
-        recoveryPhase.tasks,
-        state.completedTaskSummaries.values(),
-        targetTaskIds,
-      );
-      const existingTaskIds = new Set(plan.phases.flatMap((phase) => phase.tasks.map((task) => task.id)));
-      let taskNumber = recoveryIndex;
-      while (existingTaskIds.has(`${recoveryPhase.id}-mission-recovery-${taskNumber}`)) taskNumber++;
-      const taskId = `${recoveryPhase.id}-mission-recovery-${taskNumber}`;
-      // The Mission Director decides to create a recovery task with visible
-      // rationale: the Mission Evaluator reported unmet requirements.
-      await agentRuntime.emitMonologue({
-        agentRole: 'mission-director',
-        phaseId: recoveryPhase.id,
-        thought: `The Mission Evaluator reported ${gaps.length} unmet mission completion requirement(s) in phase "${recoveryPhase.name}": ${gaps.slice(0, 5).join('; ')}. I am creating a recovery task (attempt ${recoveryIndex}) to resolve these gaps before the mission can complete.`,
-        text: `Creating mission recovery task (attempt ${recoveryIndex}) for ${gaps.length} gap(s).`,
-        data: { recoveryIndex, gaps, targetTaskIds, reason: 'completion_gaps' },
-      });
-      const recoveryTask: Task = {
-        id: taskId,
-        title: 'Complete the remaining mission requirements',
-        description: `Resolve missing deliverables: ${expectedArtifacts.join(', ') || 'required artifacts'}.`,
-        agentRole: 'mission-executor',
-        systemPrompt: `Resolve the remaining gaps for tasks: ${targetTaskIds.join(', ') || 'none identified'}. Mission goal: "${ctx.prompt}". Phase: "${recoveryPhase.name}". Produce ${expectedArtifacts.join(', ') || 'the required results'}. Use recorded task state.outputs as context. Perform the work yourself; use tools when needed, but do not substitute a plan or ask the user to produce the deliverable.${incrementalGuidance}${noProgressGuidance}`,
-        dependsOnTaskIds: taskIds,
-        expectedArtifacts,
-        requiredActions: [],
-        status: 'pending',
-        artifacts: [],
-      };
-      applyRuntimeTaskRequirements(recoveryTask, ctx.prompt);
-      recoveryPhase.tasks.push(recoveryTask);
-      recoveryPhase.status = 'in_progress';
-      state.completedPhases.delete(recoveryPhase.id);
-      phaseOutput.status = 'incomplete';
-      self.plan = plan;
-      self.setCurrentPlan(plan);
-      self.persistence.checkpoint(ctx, state);
-      await self.persistence.updatePhase(ctx, recoveryPhase.id, { status: 'in_progress' });
-      await self.persistence.persistPlan(ctx, plan);
-      await self.broadcast({
-        type: 'phase_plan_amended',
-        missionId: ctx.missionId,
-        timestamp: Date.now(),
-        data: {
-          phaseId: recoveryPhase.id,
-          reviewIndex: recoveryIndex,
-          gaps: gaps.map((gap: string) => sanitizeAgentMessage(gap, '').text).filter(Boolean),
-          task: recoveryTask,
-          plan,
-          agentId: agentRuntime.getAgentIdForRole('mission-director'),
-          agentName: 'Mission Director',
-          agentRole: 'mission-director',
-        },
-      });
+      const expectedArtifacts = computeTargetedExpectedArtifacts(recoveryPhase, phaseOutput, targetTaskIds, gaps);
 
-      const startedAt = Date.now();
-      await self.persistence.updateTask(ctx, recoveryPhase.id, recoveryTask.id, { status: 'in_progress', startedAt });
-      let result: TaskExecutionResult | undefined;
-      let failure = '';
-      let failureCode: string | undefined;
-      let recoveryAttempted = false;
-      try {
-        const agentId = state.sharedMissionAgentId;
-        const args: [
-          string,
-          Task,
-          Phase,
-          Plan,
-          boolean,
-          AgentExecutionPolicy,
-          CompletedTaskSummary[],
-        ] = [
-          agentId,
-          recoveryTask,
-          recoveryPhase,
-          plan,
-          false,
-          ctx.executionPolicy || MISSION_TASK_EXECUTION_POLICY,
-          [...state.completedTaskSummaries.values()],
-        ];
-        try {
-          result = await agentRuntime.executeTask(...args, undefined, undefined, ctx.prompt, ctx.userMessages);
-        } catch (error) {
-          failureCode = extractFailureCode(error) || undefined;
-          if (failureCode === FAILURE_CODES.OUTCOME_UNKNOWN || failureCode === FAILURE_CODES.MODEL_EXHAUSTED
-            || failureCode === FAILURE_CODES.CREDENTIAL_REQUIRED) throw error;
-          if (isFatalServiceError(error)) throw error;
-          const firstError = error instanceof Error ? error.message : String(error);
-          // Adapt recovery guidance based on failure classification.
-          const retryGuidance = failureCode === FAILURE_CODES.REQUEST_TOO_LARGE
-            ? `The previous attempt failed: ${firstError}. Reduce the task scope and context size; do not repeat the full request. Continue from recorded state.outputs, do not repeat successful or uncertain side effects, and use a smaller, more focused approach.`
-            : failureCode === FAILURE_CODES.TOOL_MISSING
-              ? `The previous attempt failed: ${firstError}. A required tool or capability is missing. Search the live tool catalog, use an authorized alternative, or create a compatible tool. Do not repeat the exact same failing call.`
-              : failureCode === FAILURE_CODES.CREDENTIAL_REQUIRED
-                ? `The previous attempt failed: ${firstError}. A required secret or authorization is missing. Ask the user for the exact named value or permission and wait; never ask the user to choose, install, or configure tools.`
-                : failureCode === FAILURE_CODES.OUTCOME_UNKNOWN
-                  ? `The previous attempt failed: ${firstError}. The outcome of a side effect is unknown and must not be repeated. Use recorded receipts to verify what happened, and use another authorized approach if one path is blocked.`
-                  : failureCode === FAILURE_CODES.TRANSIENT_SERVICE_ERROR
-                    ? `The previous attempt failed: ${firstError}. A transient service error occurred. Retry with a different approach after a brief delay; do not repeat the identical failing call.`
-                    : `The previous attempt failed: ${firstError}. Continue from recorded state.outputs, do not repeat successful or uncertain side effects, and use another authorized approach.`;
-          result = await agentRuntime.executeTask(
-            ...args,
-            retryGuidance,
-            undefined,
-            ctx.prompt,
-            ctx.userMessages,
-          );
-          recoveryAttempted = true;
-        };
-      } catch (error) {
-        failureCode = extractFailureCode(error) || failureCode;
-        if (isFatalServiceError(error) && failureCode !== FAILURE_CODES.OUTCOME_UNKNOWN
-          && failureCode !== FAILURE_CODES.CREDENTIAL_REQUIRED) throw error;
-        failure = error instanceof Error ? error.message : String(error);
-      }
-
-      if (result?.interruption) {
-        const interruption = result.interruption;
-        state.pendingInteraction = {
-          kind: interruption.kind,
-          phaseId: recoveryPhase.id,
-          taskId: recoveryTask.id,
-          taskTitle: recoveryTask.title,
-          agentRole: recoveryTask.agentRole,
-          ...(interruption.question ? { question: interruption.question } : {}),
-          ...(interruption.credentialRequest ? { credentialRequest: interruption.credentialRequest } : {}),
-          ...(interruption.requestId ? { requestId: interruption.requestId } : {}),
-          ...(interruption.permission ? { permission: interruption.permission } : {}),
-          actionReceipts: result.actionReceipts || [],
-          resumeCount: 0,
-        };
-        recoveryTask.status = 'pending';
-        recoveryTask.output = interruption.question || interruption.permission?.explanation || 'Mission is waiting for your response.';
-        await self.persistence.updateTask(ctx, recoveryPhase.id, recoveryTask.id, {
-          status: 'pending',
-          output: recoveryTask.output,
-        });
-        phaseOutput.tasks.push({
-          taskId: recoveryTask.id,
-          status: 'pending',
-          artifacts: result.artifacts,
-          output: recoveryTask.output,
-        });
-        self.persistence.checkpoint(ctx, state);
-        // Persist mission state with state.pendingInteraction BEFORE broadcasting the question,
-        // so the frontend can immediately fetch the interaction details.
-        const missionStartedAt = recoveryTask.startedAt || Date.now();
-        await self.persistence.persistMissionStateOnInterruption(ctx, plan, state.outputs, state.pendingInteraction, missionStartedAt);
-        await self.broadcast({
-          type: interruption.kind === 'user_input' ? 'question_asked' : 'permission_required',
-          missionId: ctx.missionId,
-          timestamp: Date.now(),
-          data: {
-            phaseId: recoveryPhase.id,
-            taskId: recoveryTask.id,
-            taskTitle: recoveryTask.title,
-            agentRole: recoveryTask.agentRole,
-            ...(interruption.question ? { question: interruption.question } : {}),
-            ...(interruption.requestId ? { requestId: interruption.requestId } : {}),
-            ...(interruption.credentialRequest ? { credentialRequest: interruption.credentialRequest } : {}),
-            ...(interruption.permission ? { permission: interruption.permission } : {}),
-          },
-        });
-        throw new MissionUserInterruptionError({
-          plan,
-          outputs: {
-            ...state.outputs,
-            status: interruption.kind === 'user_input' ? 'awaiting_user_input' : 'awaiting_permission',
-            pendingInteraction: state.pendingInteraction,
-          },
-          compensations: state.compensations,
-        });
-      }
-
-      const completedAt = Date.now();
-      recoveryTask.status = result ? (result.incompleteReason ? 'incomplete' : 'completed') : 'failed';
-      recoveryTask.completedAt = completedAt;
-      recoveryTask.output = result?.output || failure;
-      lastRecoveryIssue = failure || result?.incompleteReason || '';
-      recoveryTask.artifacts = result?.artifacts || [];
-      // Track which artifacts the attempt actually produced so the next round is
-      // incremental: resolved artifacts drop out, the rest escalate their method.
-      const stillMissing = new Set(missingExpectedArtifacts(recoveryTask.artifacts, expectedArtifacts));
-      pendingArtifactNames = pendingArtifactNames.filter((name) => stillMissing.has(name));
-      if (stillMissing.size === 0) artifactAttempts.clear();
-      await self.persistence.updateTask(ctx, recoveryPhase.id, recoveryTask.id, {
-        status: recoveryTask.status,
-        completedAt,
-        output: recoveryTask.output,
-        artifacts: recoveryTask.artifacts,
+      const outcome = await executeRecoveryTaskRound({
+        self, ctx, state, plan, gaps, recoveryPhase, phaseOutput, targetTaskIds, expectedArtifacts,
+        incrementalGuidance, noProgressGuidance, recoveryIndex, pendingArtifactNames, artifactAttempts,
+        lastRecoveryIssue, completionVerified, completionVerificationFailed,
       });
-      const taskEvidence = {
-        taskId: recoveryTask.id,
-        status: recoveryTask.status,
-        artifacts: recoveryTask.artifacts,
-        output: recoveryTask.output,
-      };
-      phaseOutput.tasks.push(taskEvidence);
-      if (recoveryTask.status === 'completed') {
-        recoveryPhase.status = 'completed';
-        phaseOutput.status = 'completed';
-        state.completedPhases.add(recoveryPhase.id);
-        state.completedTasks.set(JSON.stringify([recoveryPhase.id, recoveryTask.id]), {
-          phaseId: recoveryPhase.id,
-          taskId: recoveryTask.id,
-        });
-        state.completedTaskSummaries.set(
-          recoveryTask.id,
-          createCompletedTaskSummary(
-            recoveryTask.id,
-            recoveryTask.output || '',
-            recoveryTask.artifacts,
-            recoveryTask.requiredActions,
-            recoveryTask.requiresExternalAction,
-            undefined,
-            { taskIds: targetTaskIds, gaps },
-          ),
-        );
-      } else {
-        recoveryPhase.status = 'in_progress';
-        phaseOutput.status = 'incomplete';
-        state.completedTasks.delete(JSON.stringify([recoveryPhase.id, recoveryTask.id]));
-      }
-      self.persistence.checkpoint(ctx, state);
-      await self.persistence.updatePhase(ctx, recoveryPhase.id, { status: 'completed' });
-      await self.broadcast({
-        type: recoveryTask.status === 'completed' ? 'task_completed' : recoveryTask.status === 'incomplete' ? 'task_incomplete' : 'task_failed',
-        missionId: ctx.missionId,
-        timestamp: completedAt,
-        data: {
-          phaseId: recoveryPhase.id,
-          taskId: recoveryTask.id,
-          taskTitle: recoveryTask.title,
-          ...agentIdentityForRole(agentRuntime, recoveryTask.agentRole),
-          ...(result
-            ? {
-              artifacts: result.artifacts,
-              output: sanitizeAgentMessage(result.output, '').text.slice(0, 4_000),
-              tokensUsed: result.tokensUsed,
-              ...(result.incompleteReason
-                ? { error: sanitizeAgentMessage(result.incompleteReason, 'The Agent did not produce a readable result.').text }
-                : {}),
-            }
-            : { error: sanitizeAgentMessage(failure, 'The Agent did not produce a readable result.').text }),
-        },
-      });
-      await self.controlCheckpoint?.();
-      if (failureCode === FAILURE_CODES.MODEL_EXHAUSTED
-        || (result?.incompleteReason && /\bmodel exhausted\b|all models unavailable|model selection exhausted/i.test(result.incompleteReason))) {
-        // Loss of the Brain is fatal, not a recoverable mission outcome.
-        throw new Error(`Mission recovery aborted because the Brain is unavailable: ${lastRecoveryIssue || result?.incompleteReason || 'model exhausted'}`);
-      }
-      if (failureCode === FAILURE_CODES.OUTCOME_UNKNOWN
-        || failureCode === FAILURE_CODES.CREDENTIAL_REQUIRED
-        || (result?.incompleteReason && /\buncertain\b|outcome.?unknown/i.test(result.incompleteReason))) {
-        reviewReason = 'Automatic recovery stopped because a blocker needs attention.';
-        completionGaps = [...gaps, `Recovery task "${recoveryTask.id}" requires review: ${lastRecoveryIssue || 'unresolved blocker'}`];
-        await agentRuntime.emitMonologue({
-          agentRole: 'mission-director',
-          thought: `Recovery cannot safely continue: ${lastRecoveryIssue || 'unresolved blocker'}`,
-          text: failureCode === FAILURE_CODES.CREDENTIAL_REQUIRED ? 'Mission needs review: a required secret or authorization is missing.' : 'Mission stopped: recovery is blocked by an unresolved execution issue.',
-          data: { decision: failureCode === FAILURE_CODES.CREDENTIAL_REQUIRED ? 'mission_needs_review' : 'mission_incomplete', gaps: completionGaps, failureCode },
-        });
-        return { verified: completionVerified, gaps: completionGaps, reason: reviewReason, verificationFailed: completionVerificationFailed, lastRecoveryIssue };
-      }
-      if (recoveryTask.status !== 'completed') {
-        const review = await self.evaluateMissionCompletion(ctx, plan, state.outputs);
-        await agentRuntime.emitMonologue({
-          agentRole: 'mission-director',
-          thought: `The mission recovery task "${recoveryTask.id}" did not complete successfully (status: ${recoveryTask.status}). Continuing auto-recovery with another approach rather than awaiting review.`,
-          text: `Continuing auto-recovery: recovery task did not complete.`,
-          data: { decision: 'mission_autorecover', gaps: review.gaps, reason: 'recovery_failed', recoveryTaskId: recoveryTask.id },
-        });
-        continue;
-      }
+      pendingArtifactNames = outcome.pendingArtifactNames;
+      lastRecoveryIssue = outcome.lastRecoveryIssue;
+      if (outcome.kind === 'blocked') return outcome.result;
     }
     throw new Error('Mission recovery loop exited unexpectedly');
   }

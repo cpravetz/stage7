@@ -12,11 +12,12 @@ import { collectAts, collectFeed, runCollectors } from './career-collector';
 import { runGeneralBoards } from './career-general-boards';
 import { isUsableJob } from './career-job-normalizer';
 
-export async function runCareerJobDiscovery(input: any, ctx: any) {
+// ---------------------------------------------------------------- criteria
+
+export function resolveRunConfig(input: any, ctx: any) {
   configureCareerRuntime(input, ctx.config);
   const companies = asList(input.companies || input.targetCompanies || input.company);
   const locations = asList(input.locations);
-  const explicitTokens = input.boardTokens && typeof input.boardTokens === 'object' ? input.boardTokens : {};
   const maxPerBoard = Math.max(1, numOr(input.maxPerBoard, 50));
   const enrich = input.enrichDescriptions !== false;
   const minSalary = numOr(input.minSalary, 0);
@@ -26,15 +27,11 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
   const portalsPath = ctx.store.getFilePath('portals');
   const profilePath = ctx.store.getFilePath('profiles/' + profileId);
   const maxPages = Math.max(1, numOr(input.maxPages, 5));
-
   const profile = loadCandidateProfile(input, ctx);
+  return { companies, locations, maxPerBoard, enrich, minSalary, maxSalary, wantsRemote, profileId, portalsPath, profilePath, maxPages, profile };
+}
 
-  // ---- resolve the search criteria, falling back to the stored profile -------
-  //
-  // This is the fix for "discover jobs regardless of company": a run with no
-  // companies still searches, because the public feed tier does not need one. A
-  // run with no queries either uses the profile's target roles or parses a
-  // headline out of the resume.
+export function resolveQueries(input: any, profile: any) {
   let queries = asList(input.queries || input.query);
   const targeting = [];
   if (!queries.length) {
@@ -44,9 +41,12 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
       targeting.push('Search terms taken from ' + derived.from + ': ' + queries.join(', '));
     }
   }
+  return { queries, targeting };
+}
 
-  // Companies: caller first, then profile preferences, then resume employers.
+export function resolveCompanies(input: any, profile: any, companies: any[]) {
   let companyNames = companies;
+  const targeting = [];
   if (!companyNames.length) {
     const derivedCompanies = deriveCompaniesFromProfile(profile);
     if (derivedCompanies.length) {
@@ -54,30 +54,41 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
       targeting.push('Companies taken from the stored profile (' + companyNames.length + '): ' + companyNames.slice(0, 8).join(', ') + (companyNames.length > 8 ? ', …' : ''));
     }
   }
+  return { companyNames, targeting };
+}
 
+export function resolvePortalConfig(ctx: any) {
   const portalConfig = loadPortalConfig(ctx);
+  const targeting = [];
   if (portalConfig.warning) targeting.push(portalConfig.warning);
   else if (portalConfig.tracked_companies.length || portalConfig.job_boards.length) {
     targeting.push('Portal config read from ' + portalConfig.source + ' (' + portalConfig.tracked_companies.length + ' tracked companies, ' + portalConfig.job_boards.length + ' job boards)');
   } else {
     targeting.push('No portals.json found; using the built-in public feed sources');
   }
+  return { portalConfig, targeting };
+}
 
-  const wantsFeeds = input.usePublicFeeds !== false;
-  const wantsAts = input.useAts !== false;
-  const wantsGeneral = input.useGeneralBoards === true;
+export function resolveTierWants(input: any) {
+  return {
+    wantsFeeds: input.usePublicFeeds !== false,
+    wantsAts: input.useAts !== false,
+    wantsGeneral: input.useGeneralBoards === true,
+  };
+}
 
-  // A pinned board token or a configured portal is itself a search criterion: it
-  // names a source to read whether or not the caller named any query or company.
+export function resolvePinnedAndConfig(input: any, portalConfig: any) {
+  const explicitTokens = input.boardTokens && typeof input.boardTokens === 'object' ? input.boardTokens : {};
   const pinnedBoardTokens = [];
   for (const [ats, tokens] of Object.entries(explicitTokens)) {
     for (const t of asList(tokens)) pinnedBoardTokens.push({ name: t, company: t, token: t, provider: ats, pinned: true });
   }
   const configTrackedCompanies = portalConfig.tracked_companies.map(normalizeCompanyEntry).filter(Boolean);
+  return { pinnedBoardTokens, configTrackedCompanies };
+}
 
+export function checkBlocked(queries: any[], companyNames: any[], pinnedBoardTokens: any[], configTrackedCompanies: any[], portalsPath: string, profilePath: string) {
   if (!queries.length && !companyNames.length && !pinnedBoardTokens.length && !configTrackedCompanies.length) {
-    // Nothing to search and nothing to derive. This is a blocked run, and saying
-    // so is the honest answer \u2014 not an empty result.
     return {
       success: false,
       status: 'blocked',
@@ -89,13 +100,13 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
       }],
     };;
   }
+  return null;
+}
 
-  // ---------------------------------------------------------------- task list
+// ---------------------------------------------------------------- task list
 
+export function buildFeedTasks(portalConfig: any, wantsFeeds: boolean, maxPages: number, maxPerBoard: number) {
   const tasks = [];
-
-  // Tier 1: company-agnostic public feeds. Enabled by default because this is
-  // the only tier that works with no company, which is the common case.
   if (wantsFeeds) {
     const configuredBoards = portalConfig.job_boards.map(normalizeBoardEntry).filter(Boolean);
     const wantedIds = configuredBoards.length ? configuredBoards.map(function (b: any) { return b.id; }) : FEED_PROVIDER_IDS;
@@ -110,21 +121,11 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
       });
     }
   }
+  return tasks;
+}
 
-  // Tier 2: ATS providers.
-  //
-  // Three ways an entry arrives, in priority order:
-  //   a) explicit boardTokens pinned by the caller
-  //   b) entries from portals.json
-  //   c) a probe of each named company against every provider
-  //
-  // (c) is no longer gated behind the caller supplying companies: with no
-  // companies, the ATS tier simply contributes nothing and the feed tier carries
-  // the run. The previous gate made a query-only run skip ATS entirely.
-  const pinnedEntries = pinnedBoardTokens;
-
-  const configEntries = configTrackedCompanies;
-
+export function buildAtsConfigTasks(wantsAts: boolean, pinnedEntries: any[], configEntries: any[], ctx: any, maxPerBoard: number, enrich: boolean, input: any) {
+  const tasks = [];
   if (wantsAts) {
     for (const entry of pinnedEntries.concat(configEntries)) {
       const resolved = resolveProviderFor(entry, ctx);
@@ -144,82 +145,76 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
       });
     }
   }
+  return tasks;
+}
 
-  // Tier 2c: probe each named company against every provider. Each provider is
-  // tried and the first that yields listings wins for that company, so a company
-  // on Greenhouse does not also get probed against Lever.
-  if (wantsAts && companyNames.length) {
-    const PROBE_ORDER = ['greenhouse', 'ashby', 'lever', 'workday', 'icims', 'smartrecruiters', 'bamboohr', 'breezy', 'recruitee', 'teamtailor', 'successfactors', 'oracle'];
-    tasks.push({
-      label: 'ats-probe:' + companyNames.length + '-compan' + (companyNames.length === 1 ? 'y' : 'ies'),
-      run: async function () {
-        const jobs = [];
-        const ledger = [];
-        let covered = 0;
-        for (const company of companyNames) {
-          const token = slug(company);
-          if (!token) continue;
-          let found = false;
-          for (const providerId of PROBE_ORDER) {
-            const provider = ATS_PROVIDERS[providerId];
-            if (!provider) continue;
-            const entry = { name: company, company: company, token: token };
-            let outcome;
-            try {
-              outcome = await collectAts(provider, entry, { maxPerBoard: Math.min(maxPerBoard, 25), enrich: false, probeOnly: true });
-            } catch (e: any) {
-              outcome = { jobs: [], status: 'error', count: 0, pages: 0, note: provider.id + ': probe raised ' + (e && e.message ? e.message : String(e)) };
-            }
-            if (outcome.jobs && outcome.jobs.length) {
-              for (const j of outcome.jobs) jobs.push(j);
-              ledger.push({ board: 'ats:' + provider.id + ':' + company, status: 'ok', count: outcome.count, note: outcome.note });
-              found = true;
-              covered++;
-              break;
-            }
-            // A 404 means "not on this ATS", which is a real answer for a probe
-            // and must not be reported as a retrieval failure.
-            if (outcome.note && outcome.status === 'no-match') {
-              ledger.push({ board: 'ats:' + provider.id + ':' + company, status: 'no-match', count: 0, note: outcome.note });
-            }
+export function buildAtsProbeTask(wantsAts: boolean, companyNames: any[], maxPerBoard: number) {
+  if (!wantsAts || !companyNames.length) return null;
+  const PROBE_ORDER = ['greenhouse', 'ashby', 'lever', 'workday', 'icims', 'smartrecruiters', 'bamboohr', 'breezy', 'recruitee', 'teamtailor', 'successfactors', 'oracle'];
+  return {
+    label: 'ats-probe:' + companyNames.length + '-compan' + (companyNames.length === 1 ? 'y' : 'ies'),
+    run: async function () {
+      const jobs = [];
+      const ledger = [];
+      let covered = 0;
+      for (const company of companyNames) {
+        const token = slug(company);
+        if (!token) continue;
+        let found = false;
+        for (const providerId of PROBE_ORDER) {
+          const provider = ATS_PROVIDERS[providerId];
+          if (!provider) continue;
+          const entry = { name: company, company: company, token: token };
+          let outcome;
+          try {
+            outcome = await collectAts(provider, entry, { maxPerBoard: Math.min(maxPerBoard, 25), enrich: false, probeOnly: true });
+          } catch (e: any) {
+            outcome = { jobs: [], status: 'error', count: 0, pages: 0, note: provider.id + ': probe raised ' + (e && e.message ? e.message : String(e)) };
           }
-          if (!found) {
-            ledger.push({
-              board: 'ats:none:' + company,
-              status: 'no-match',
-              count: 0,
-              note: 'None of the ' + PROBE_ORDER.length + ' known ATS platforms published a board for "' + company + '". This says nothing about whether the company is hiring \u2014 add its careers_url to portals.json to read it directly.',
-            });
+          if (outcome.jobs && outcome.jobs.length) {
+            for (const j of outcome.jobs) jobs.push(j);
+            ledger.push({ board: 'ats:' + provider.id + ':' + company, status: 'ok', count: outcome.count, note: outcome.note });
+            found = true;
+            covered++;
+            break;
+          }
+          if (outcome.note && outcome.status === 'no-match') {
+            ledger.push({ board: 'ats:' + provider.id + ':' + company, status: 'no-match', count: 0, note: outcome.note });
           }
         }
-        return {
-          jobs: jobs,
-          status: jobs.length ? 'ok' : 'no-match',
-          count: jobs.length,
-          note: 'Probed ' + companyNames.length + ' named compan' + (companyNames.length === 1 ? 'y' : 'ies') + ' against ' + PROBE_ORDER.length + ' ATS platforms; ' + covered + ' returned a board.',
-          ledger: ledger,
-        };
-      },
-    });
-  }
+        if (!found) {
+          ledger.push({
+            board: 'ats:none:' + company,
+            status: 'no-match',
+            count: 0,
+            note: 'None of the ' + PROBE_ORDER.length + ' known ATS platforms published a board for "' + company + '". This says nothing about whether the company is hiring \u2014 add its careers_url to portals.json to read it directly.',
+          });
+        }
+      }
+      return {
+        jobs: jobs,
+        status: jobs.length ? 'ok' : 'no-match',
+        count: jobs.length,
+        note: 'Probed ' + companyNames.length + ' named compan' + (companyNames.length === 1 ? 'y' : 'ies') + ' against ' + PROBE_ORDER.length + ' ATS platforms; ' + covered + ' returned a board.',
+        ledger: ledger,
+      };
+    },
+  };
+}
 
-  // ---------------------------------------------------------------- general boards
-
-  const generalBoards = wantsGeneral ? await runGeneralBoards(queries, locations.length ? locations[0] : '') : { jobs: [], ledger: [] };
-
-  const ranCollectors = await runCollectors(tasks, Math.max(1, numOr(input.collectorConcurrency, 4)));
-
-  // Merge in the per-source detail each collector may have produced (the ATS
-  // probe reports one aggregate entry plus a sub-ledger per company).
-  let byBoard = generalBoards.ledger || [];
+export function mergeResults(ranCollectors: any, generalBoards: any) {
+  const byBoard = generalBoards.ledger || [];
   for (const entry of ranCollectors.ledger) {
     byBoard.push({ board: entry.board, status: entry.status, count: entry.count, note: entry.note });
     for (const sub of entry.subLedger || []) byBoard.push(sub);
   }
-  let listings = ranCollectors.jobs.concat(generalBoards.jobs || []);
+  const listings = ranCollectors.jobs.concat(generalBoards.jobs || []);
+  return { byBoard, listings };
+}
 
-  // ---------------------------------------------------------------- normalize
+// ---------------------------------------------------------------- normalize
 
+export function normalizeListings(listings: any[], minSalary: number, maxSalary: number, wantsRemote: boolean, queries: any[]) {
   const seenIds = new Set();
   listings = listings.filter(function (l) {
     if (!isUsableJob(l)) return false;
@@ -228,8 +223,6 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     return true;
   });
 
-  // Salary filter, only where the source actually published salary. A listing
-  // with no salary data is not filtered out \u2014 it is unknown, not out of range.
   listings = listings.filter(function (l) {
     if (!l.salary || l.salary.min == null) return true;
     if (l.salary.max != null && l.salary.max < minSalary) return false;
@@ -241,9 +234,6 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     listings = listings.filter(function (l) { return l.remote || /remote/i.test(l.location || ''); });
   }
 
-  // Query filter. A term must match on a word boundary rather than as a
-  // substring: "ai" otherwise matches "maintain", and one common substring match
-  // is what silently admitted every unrelated listing.
   if (queries.length) {
     const terms = [];
     for (const q of queries) {
@@ -251,20 +241,12 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     }
     const uniqueTerms = [...new Set(terms)];
     if (uniqueTerms.length) {
-      // Whole-word matching, not substring. "ai" as a substring also matches
-      // "maintain" and "email", which is how an unrelated listing gets admitted.
-      // Comparing tokens avoids building a RegExp from a variable, which the
-      // enclosing template literal could corrupt.
       listings = listings.filter(function (l) {
         const hay = [l.title, l.company, l.department, l.employmentType, l.location, (l.description || '').slice(0, 2000)]
           .filter(Boolean).join(' ').toLowerCase();
         const tokens = hay.split(/[^a-z0-9+#.]+/).filter(Boolean);
         return uniqueTerms.some(function (t) {
           for (const token of tokens) {
-            // Token-prefix, not equality: "engineering" is an engineering role,
-            // and titles are full of the derived forms (engineering manager,
-            // engineer, engineers). Equality dropped every one of them. This is
-            // still not a substring test, so "ai" cannot match "maintain".
             if (token.startsWith(t)) return true;
           }
           return false;
@@ -273,9 +255,10 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     }
   }
 
-  // Deduplicate across sources on title+company, keeping the row with the most
-  // information (the one with a description and a salary) and recording every
-  // source it was seen on.
+  return listings;
+}
+
+export function dedupeAndSort(listings: any[]) {
   const byKey = new Map();
   for (const l of listings) {
     const key = (l.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + '|' + (l.company || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -295,32 +278,24 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     if (sa !== sb) return sb - sa;
     return (a.title || '').localeCompare(b.title || '');
   });
+  return listings;
+}
 
-  const okBoards = byBoard.filter(function (b) { return b.status === 'ok'; });
-  const noMatchBoards = byBoard.filter(function (b) { return b.status === 'no-match'; });
-  // Sources that could not be retrieved, or could not be read once retrieved.
-  // Every one of these is a failure of this system. They are never folded into
-  // "no matches" and never softened into an advisory on a passing run.
-  const failures = byBoard.filter(function (b) { return b.status === 'error'; });
+export function categorizeBoards(byBoard: any[]) {
+  const okBoards = byBoard.filter(function (b: any) { return b.status === 'ok'; });
+  const noMatchBoards = byBoard.filter(function (b: any) { return b.status === 'no-match'; });
+  const failures = byBoard.filter(function (b: any) { return b.status === 'error'; });
   const failureSummary = failures.length
     ? failures.length + ' of ' + byBoard.length + ' source' + (byBoard.length === 1 ? '' : 's') +
-      ' could not be retrieved: ' + failures.map(function (b) { return b.board; }).join(', ') +
+      ' could not be retrieved: ' + failures.map(function (b: any) { return b.board; }).join(', ') +
       '. Those sources were never read, so this run is PARTIAL \u2014 it is not a complete answer about the job market.'
     : null;
+  return { okBoards, noMatchBoards, failures, failureSummary };
+}
 
-  // ---------------------------------------------------------------- persist
-  //
-  // The store is a reconciled ARRAY of listing records (audit 2 F2). The old
-  // object envelope { listings, byBoard, failures, ... } was written verbatim
-  // (reconcile: false), so a discovery run and a ranking run saving
-  // concurrently silently dropped each other's records. An array save
-  // reconciles by record id with real `_rev` conflict detection; the per-run
-  // ledger (byBoard / failures) moves beside it under its own key.
-  //
-  // Read-through: a store still carrying the old envelope (or a bare array
-  // from an even older write) is merged rather than replaced, so listings
-  // earlier runs discovered survive the shape conversion. Nothing prunes the
-  // merged store yet — audit 2 F5 tracks that separately.
+// ---------------------------------------------------------------- persist
+
+export function persistResults(ctx: any, listings: any[], byBoard: any[], failures: any[]) {
   const existingListings = (function () {
     const parsed = ctx.store.load('listings/default', null);
     if (Array.isArray(parsed)) return parsed;
@@ -336,14 +311,15 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
   ctx.store.save('listings/default', mergedListings);
   ctx.store.save('listings/discovery-ledger', {
     byBoard: byBoard,
-    failures: failures.map(function (b) { return { board: b.board, status: b.status, note: b.note }; }),
+    failures: failures.map(function (b: any) { return { board: b.board, status: b.status, note: b.note }; }),
     failureCount: failures.length,
     generatedAt: new Date().toISOString(),
   });
+}
 
+// ---------------------------------------------------------------- outcome
 
-  // ---------------------------------------------------------------- outcome
-
+export function computeOutcome(byBoard: any[], okBoards: any[], noMatchBoards: any[], failures: any[], listings: any[], failureSummary: string | null) {
   const consulted = byBoard.length;
   const answered = okBoards.length + noMatchBoards.length;
   let runSuccess = true;
@@ -358,7 +334,7 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     runSuccess = false;
     runStatus = 'failed';
     runError = 'JOB DISCOVERY FAILED. All ' + consulted + ' source' + (consulted === 1 ? '' : 's') +
-      ' this run tried could not be retrieved or read: ' + failures.map(function (b) { return b.board; }).join(', ') +
+      ' this run tried could not be retrieved or read: ' + failures.map(function (b: any) { return b.board; }).join(', ') +
       '. No job board was successfully searched, so this run produced no answer at all about the job market \u2014 it did not determine that no jobs exist. Every failure is listed under "Retrieval failures" below.';
   } else if (failures.length > 0) {
     runStatus = 'partial';
@@ -367,9 +343,26 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     runStatus = 'no-match';
   }
 
+  return { runSuccess, runStatus, runError, consulted, answered };
+}
+
+// ---------------------------------------------------------------- present
+
+export function buildListingLink(job: any) {
+  if (!job) return null;
+  const url = String(job.applyUrl || job.sourceUrl || '').trim();
+  if (!/^https?:\/\//i.test(url)) return null;
+  const title = String(job.title || '').trim();
+  if (!title) return null;
+  const company = String(job.company || '').trim();
+  const detail = [job.location, job.source].filter(Boolean).join(' · ');
+  return { label: company ? title + ' — ' + company : title, url: url, detail: detail || undefined };
+}
+
+export function buildPresent(params: any) {
+  const { consulted, okBoards, noMatchBoards, failures, listings, queries, companyNames, targeting, runStatus, runError, answered } = params;
   const present = [];
 
-  // Sources consulted, and how.
   present.push({
     id: 'discovery-summary',
     title: 'Search summary',
@@ -382,31 +375,9 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     ].join('\n'),
   });
 
-  // Every posting, not just the number of them.
-  //
-  // The summary above states how many listings were found; on its own that number is not
-  // a result the user can do anything with. Each listing is emitted as a link to the
-  // posting it came from, so the postings themselves are the output rather than a tally
-  // of postings the user is then expected to go and find elsewhere.
   const LISTING_LINK_CAP = 200;
-
-  function listingLink(job: any) {
-    if (!job) return null;
-    const url = String(job.applyUrl || job.sourceUrl || '').trim();
-    // Only http(s). A link is rendered as an anchor, so a javascript: or data: URL from a
-    // scraped board would be an injection vector, not a posting.
-    if (!/^https?:\/\//i.test(url)) return null;
-    const title = String(job.title || '').trim();
-    if (!title) return null;
-    const company = String(job.company || '').trim();
-    const detail = [job.location, job.source].filter(Boolean).join(' · ');
-    return { label: company ? title + ' — ' + company : title, url: url, detail: detail || undefined };
-  }
-
   if (listings.length) {
-    // Distinct id from the zero-result block further down, which only ever runs when
-    // there are no listings at all, so the two can never both be present.
-    const links = listings.map(listingLink).filter(Boolean);
+    const links = listings.map(buildListingLink).filter(Boolean);
     if (links.length) {
       const shown = links.slice(0, LISTING_LINK_CAP);
       present.push({
@@ -421,37 +392,30 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     }
   }
 
-
-  // How the search criteria were arrived at. The user asked for searches derived
-  // from their resume; this says explicitly when that happened.
   if (targeting.length) {
     present.push({ id: 'discovery-targeting', title: 'How this search was targeted', kind: 'text', body: targeting.join('\n') });
   }
-
   if (okBoards.length) {
     present.push({
       id: 'sources', title: 'Sources that returned listings', kind: 'text',
-      body: okBoards.map(function (b) { return '  [OK] ' + b.board + ' \u2014 ' + b.count + ' listing' + (b.count === 1 ? '' : 's') + (b.note ? '\n       ' + b.note : ''); }).join('\n'),
+      body: okBoards.map(function (b: any) { return '  [OK] ' + b.board + ' \u2014 ' + b.count + ' listing' + (b.count === 1 ? '' : 's') + (b.note ? '\n       ' + b.note : ''); }).join('\n'),
     });
   }
   if (noMatchBoards.length) {
     present.push({
       id: 'no-match', title: 'Sources read that had no matching listings', kind: 'text',
-      body: noMatchBoards.map(function (b) { return '  [EMPTY] ' + b.board + (b.note ? ' \u2014 ' + b.note : ''); }).join('\n'),
+      body: noMatchBoards.map(function (b: any) { return '  [EMPTY] ' + b.board + (b.note ? ' \u2014 ' + b.note : ''); }).join('\n'),
     });
   }
   if (failures.length) {
     present.push({
       id: 'errors', title: 'RETRIEVAL FAILURE: ' + failures.length + ' source' + (failures.length === 1 ? '' : 's') + ' could not be retrieved or read', kind: 'text',
-      body: failures.map(function (b) { return '  [FAILED] ' + b.board + ' \u2014 ' + (b.note || ''); }).join('\n\n'),
+      body: failures.map(function (b: any) { return '  [FAILED] ' + b.board + ' \u2014 ' + (b.note || ''); }).join('\n\n'),
     });
   }
-
   if (!listings.length && answered > 0) {
     const note = 'No listings matched. All ' + noMatchBoards.length + ' board' + (noMatchBoards.length === 1 ? '' : 's') +
       ' checked were conclusively consulted and found no matches for these filters.';
-    // Distinct id from the per-source no-match block above, which already owns
-    // 'no-match'; a caller keying on the id must not get the wrong one.
     present.push({ id: 'listings', title: 'No matching listings', kind: 'text', body: note });
   }
 
@@ -459,26 +423,62 @@ export async function runCareerJobDiscovery(input: any, ctx: any) {
     present.unshift({ id: 'failure', title: runStatus === 'partial' ? 'PARTIAL RESULT' : (runStatus === 'failed' ? 'JOB DISCOVERY FAILED' : 'Discovery could not run'), kind: 'text', body: runError });
   }
 
+  return present;
+}
+
+// ---------------------------------------------------------------- run data
+
+export function buildRunData(listings: any[], byBoard: any[], failures: any[], targeting: string[], queries: any[], companyNames: any[], runError: any, runStatus: string, okBoards: any[], consulted: number, answered: number) {
+  return {
+    listings: listings,
+    total: listings.length,
+    byBoard: byBoard,
+    failures: failures.map(function (b: any) { return { board: b.board, status: b.status, note: b.note }; }),
+    failureCount: failures.length,
+    targetedFrom: targeting.join('; ') || null,
+    queries: queries,
+    companies: companyNames,
+    note: runError || (listings.length
+      ? 'Found ' + listings.length + ' listing' + (listings.length === 1 ? '' : 's') + ' across ' + okBoards.length + ' source' + (okBoards.length === 1 ? '' : 's') + ' that answered (' + consulted + ' consulted)'
+      : (answered > 0
+        ? 'Read ' + answered + ' source' + (answered === 1 ? '' : 's') + ' successfully and found no matches'
+        : 'Discovery ran but returned no matching roles')),
+  };
+}
+
+// ---------------------------------------------------------------- coordinator
+
+export async function runCareerJobDiscovery(input: any, ctx: any) {
+  const cfg = resolveRunConfig(input, ctx);
+  const queries = resolveQueries(input, cfg.profile);
+  const companies = resolveCompanies(input, cfg.profile, cfg.companies);
+  const portalConfig = resolvePortalConfig(ctx);
+  const tiers = resolveTierWants(input);
+  const pinned = resolvePinnedAndConfig(input, portalConfig.portalConfig);
+
+  const blocked = checkBlocked(queries.queries, companies.companyNames, pinned.pinnedBoardTokens, pinned.configTrackedCompanies, cfg.portalsPath, cfg.profilePath);
+  if (blocked) return blocked;
+
+  const tasks = [];
+  tasks.push(...buildFeedTasks(portalConfig.portalConfig, tiers.wantsFeeds, cfg.maxPages, cfg.maxPerBoard));
+  tasks.push(...buildAtsConfigTasks(tiers.wantsAts, pinned.pinnedBoardTokens, pinned.configTrackedCompanies, ctx, cfg.maxPerBoard, cfg.enrich, input));
+  const probeTask = buildAtsProbeTask(tiers.wantsAts, companies.companyNames, cfg.maxPerBoard);
+  if (probeTask) tasks.push(probeTask);
+
+  const generalBoards = tiers.wantsGeneral ? await runGeneralBoards(queries.queries, cfg.locations.length ? cfg.locations[0] : '') : { jobs: [], ledger: [] };
+  const ranCollectors = await runCollectors(tasks, Math.max(1, numOr(input.collectorConcurrency, 4)));
+  const { byBoard, listings } = mergeResults(ranCollectors, generalBoards);
+  const filtered = normalizeListings(listings, cfg.minSalary, cfg.maxSalary, cfg.wantsRemote, queries.queries);
+  const deduped = dedupeAndSort(filtered);
+  const { okBoards, noMatchBoards, failures, failureSummary } = categorizeBoards(byBoard);
+  await persistResults(ctx, deduped, byBoard, failures);
+  const targeting = queries.targeting.concat(companies.targeting.concat(portalConfig.targeting));
+  const { runSuccess, runStatus, runError, consulted, answered } = computeOutcome(byBoard, okBoards, noMatchBoards, failures, deduped, failureSummary);
+  const present = buildPresent({ consulted, okBoards, noMatchBoards, failures, listings: deduped, queries: queries.queries, companyNames: companies.companyNames, targeting, runStatus, runError, answered });
   return {
     success: runSuccess,
     status: runStatus,
-    data: {
-      listings: listings,
-      total: listings.length,
-      byBoard: byBoard,
-      failures: failures.map(function (b) { return { board: b.board, status: b.status, note: b.note }; }),
-      failureCount: failures.length,
-      targetedFrom: targeting.join('; ') || null,
-      queries: queries,
-      companies: companyNames,
-      // A one-line run summary. career-job-discovery-fit-ranking reads this to
-      // explain a run, so it carries the outcome rather than only the counts.
-      note: runError || (listings.length
-        ? 'Found ' + listings.length + ' listing' + (listings.length === 1 ? '' : 's') + ' across ' + okBoards.length + ' source' + (okBoards.length === 1 ? '' : 's') + ' that answered (' + consulted + ' consulted)'
-        : (answered > 0
-          ? 'Read ' + answered + ' source' + (answered === 1 ? '' : 's') + ' successfully and found no matches'
-          : 'Discovery ran but returned no matching roles')),
-    },
+    data: buildRunData(deduped, byBoard, failures, targeting, queries.queries, companies.companyNames, runError, runStatus, okBoards, consulted, answered),
     error: runError,
     present: present,
   };;

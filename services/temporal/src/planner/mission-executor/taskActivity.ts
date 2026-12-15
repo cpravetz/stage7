@@ -5,7 +5,7 @@ import type { MissionRunState } from '../MissionPersistence';
 import type { MissionContext } from '../MissionOrchestrator';
 import type { MissionExecutor } from '../MissionExecutor';
 import { MissionUserInterruptionError, agentIdentityForRole } from './helpers';
-import { runTaskAttempt } from './taskAttempt';
+import { runTaskAttempt, continuationForTask } from './taskAttempt';
 import { handleTaskInterruption } from './taskInterruption';
 
 /**
@@ -26,6 +26,7 @@ export async function executeTaskActivityImpl(
   savedTask: MissionTaskCheckpoint | undefined,
 ): Promise<void> {
   const agentRuntime = host.agentRuntime;
+  const plan = state.plan!;
   host.heartbeat?.();
     const taskKey = JSON.stringify([phase.id, task.id]);
     if (!savedTask) {
@@ -45,9 +46,10 @@ export async function executeTaskActivityImpl(
       task.status = 'in_progress';
       task.startedAt = startedAt;
     }
+  const continuation = continuationForTask(ctx, phase, task);
   let attempt: Awaited<ReturnType<typeof runTaskAttempt>>;
   try {
-    attempt = await runTaskAttempt(host, ctx, state, phase, task, savedTask, taskRerunGuidance);
+    attempt = await runTaskAttempt(host, ctx, state, phase, task, savedTask, taskRerunGuidance, continuation);
   } catch (err) {
     if (err instanceof MissionUserInterruptionError) throw err;
     if (isFatalServiceError(err)) throw err;
@@ -95,9 +97,9 @@ export async function executeTaskActivityImpl(
     }
     throw err;
   }
-  const { result, continuation } = attempt;
+  const { result } = attempt;
   if (result.interruption) {
-    await handleTaskInterruption(host, ctx, state, phase, phaseOutput, task, result, continuation);
+    await handleTaskInterruption(host, ctx, state, phase, phaseOutput, task, plan, result, continuation);
   }
     if (continuation) {
       await host.broadcast({

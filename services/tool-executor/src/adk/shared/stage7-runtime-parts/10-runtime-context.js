@@ -65,10 +65,11 @@ function resolvePersistence(options) {
   };
 }
 
-function createRuntimeContext(opts) {
-  const options = opts || {};
-  // The run's user (OD-25 D1/D2): forwarded on remote skill-store calls so the
-  // API scopes persistence to the same user whose home root the host injected.
+/**
+ * Records this context's run identity on the module-scope globals: the run's
+ * user/tenant (OD-25 D1/D2) and the mirror base (OD-25 D5 fix 2).
+ */
+function applyRunIdentity(options, configuredExecutorUrl) {
   currentRunUserId =
     typeof options.userId === "string" && options.userId.trim()
       ? options.userId.trim()
@@ -79,19 +80,16 @@ function createRuntimeContext(opts) {
     typeof options.tenantId === "string" && options.tenantId.trim()
       ? options.tenantId.trim()
       : null;
-  // The mirror target (OD-25 D5 fix 2): a run-configured executor endpoint
-  // wins, then the environment's — resolved once so every mirror call in this
-  // run addresses the same mount.
-  const configuredExecutorUrl =
-    typeof options.endpoints?.toolExecutorUrl === "string" &&
-    options.endpoints.toolExecutorUrl.trim()
-      ? options.endpoints.toolExecutorUrl.trim().replace(/\/+$/, "")
-      : null;
   currentStoreBase = configuredExecutorUrl
     ? `${configuredExecutorUrl}/api/skill-store`
     : null;
-  const resolved = resolveRunOptions(options);
-  const persistence = resolvePersistence(options);
+}
+
+/**
+ * Builds the runtime store and attaches the mirror repair hook. A dry-run
+ * transport store (OD-35 D3) overrides load/save on the built store.
+ */
+function createRuntimeStore(resolved, persistence) {
   const env = {
     transports: resolved.transports,
     schemaVersion: resolved.schemaVersion,
@@ -114,14 +112,15 @@ function createRuntimeContext(opts) {
   // above stays the only one they see. Bound through arrows so the mock's own
   // `this` (its record map) survives being called off the store object.
   if (resolved.transports && resolved.transports.store) {
-    store.load = (key, defaultValue) => resolved.transports.store.load(key, defaultValue);
+    store.load = (key, defaultValue) =>
+      resolved.transports.store.load(key, defaultValue);
     store.save = (key, value) => resolved.transports.store.save(key, value);
   }
-  const emit = buildEmit();
-  const delegate = buildDelegate(resolved.transports);
-  const render = buildRender();
-  const endpoints = resolveEndpoints(options, resolved.config);
-  const loop = resolveLoopMarker(options);
+  return store;
+}
+
+/** Builds the runtime ports (llm, knowledge, chat) from resolved endpoints. */
+function buildRuntimePorts(options, resolved, endpoints, loop) {
   const portsEnv = {
     transports: resolved.transports,
     brainUrl: endpoints.brainUrl,
@@ -132,9 +131,33 @@ function createRuntimeContext(opts) {
     executionId: options.executionId,
     loop: loop,
   };
-  const llm = buildLlm(portsEnv);
-  const knowledge = buildKnowledge(portsEnv);
-  const chat = buildChat(portsEnv);
+  return {
+    llm: buildLlm(portsEnv),
+    knowledge: buildKnowledge(portsEnv),
+    chat: buildChat(portsEnv),
+  };
+}
+
+function createRuntimeContext(opts) {
+  const options = opts || {};
+  // The mirror target (OD-25 D5 fix 2): a run-configured executor endpoint
+  // wins, then the environment's — resolved once so every mirror call in this
+  // run addresses the same mount.
+  const configuredExecutorUrl =
+    typeof options.endpoints?.toolExecutorUrl === "string" &&
+    options.endpoints.toolExecutorUrl.trim()
+      ? options.endpoints.toolExecutorUrl.trim().replace(/\/+$/, "")
+      : null;
+  applyRunIdentity(options, configuredExecutorUrl);
+  const resolved = resolveRunOptions(options);
+  const persistence = resolvePersistence(options);
+  const store = createRuntimeStore(resolved, persistence);
+  const emit = buildEmit();
+  const delegate = buildDelegate(resolved.transports);
+  const render = buildRender();
+  const endpoints = resolveEndpoints(options, resolved.config);
+  const loop = resolveLoopMarker(options);
+  const ports = buildRuntimePorts(options, resolved, endpoints, loop);
   return {
     input: resolved.input,
     config: resolved.config,
@@ -152,9 +175,9 @@ function createRuntimeContext(opts) {
     emit: emit,
     delegate: delegate,
     tools: { call: delegate },
-    llm: llm,
-    knowledge: knowledge,
-    chat: chat,
+    llm: ports.llm,
+    knowledge: ports.knowledge,
+    chat: ports.chat,
     render: render,
     loop: { origin: loop.origin, depth: loop.depth, maxDepth: loop.maxDepth },
   };
