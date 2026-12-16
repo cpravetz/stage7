@@ -56,7 +56,7 @@ export class EmailExecutor {
         const res = await fetch(options.lookupUrl, { method: 'GET', headers: { Accept: 'application/json' } });
         const text = await res.text().catch(() => '');
         let body: any = text;
-        try { body = text ? JSON.parse(text) : text; } catch {}
+        try { body = text ? JSON.parse(text) : text; } catch { /* non-JSON body — keep raw text */ }
         return {
           success: res.ok,
           providerRequestId: options.lookupRequestId,

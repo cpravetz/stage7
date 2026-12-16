@@ -70,7 +70,7 @@ export async function executeJavaScript(
         // Debug: keep the last generated script for inspection when it fails.
         try {
           fs.writeFileSync('/tmp/stage7_last_generated.js', wrapped);
-        } catch {}
+        } catch { /* best-effort debug artifact — never block execution */ }
 
         const env: Record<string, string | undefined> = {
           ...process.env,

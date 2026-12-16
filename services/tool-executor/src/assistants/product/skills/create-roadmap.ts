@@ -179,7 +179,7 @@ export const CREATE_ROADMAP = createDeclarativeCodeSkill({
         if (typeof value === 'object' && value.quarter) return value;
         const text = delegatedText(value);
         if (!text) return null;
-        try { return JSON.parse(text); } catch {}
+        try { return JSON.parse(text); } catch { /* not JSON — try brace extraction */ }
         return extractJsonObject(text);
         }
 

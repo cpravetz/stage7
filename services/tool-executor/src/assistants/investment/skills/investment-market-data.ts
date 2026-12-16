@@ -200,7 +200,7 @@ const INVESTMENT_MARKET_DATA = createDeclarativeCodeSkill({
 
         try {
           ctx.store.save('market-data', { endpoint: endpoint, action: action, timestamp: new Date().toISOString(), httpStatus: res.status, payload: payload });
-        } catch (e) {}
+        } catch (e) { /* cache write is best-effort — never fail the tool call over it */ }
 
         return { success: res.ok, status: res.ok ? 'ok' : 'error', data: { action: action, system: 'investment-advisor', endpoint: endpoint, request: { action: action, symbols: symbols, symbol: symbol, interval: interval, startDate: startDate, endDate: endDate, fields: fields, adjustments: adjustments }, response: { status: res.status, ok: res.ok, contentType: contentType, payload: payload }, sent: true, storePath: ctx.store.getFilePath('market-data') }, error: res.ok ? null : 'Market data request to ' + endpoint + ' returned HTTP ' + res.status + ' ' + res.statusText, present: [{ id: 'response', title: 'Market data response', kind: 'text', body: respLines.join(NL) },
            { id: 'details', title: 'Response details', kind: 'text', body: detailLines.join(NL) }] };

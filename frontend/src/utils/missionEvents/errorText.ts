@@ -26,6 +26,7 @@ function messageFromInnerJson(inner: string): string | null {
     if (typeof record.error === "string") return record.error.trim();
     return null;
   } catch {
+    // inner payload not JSON — fall through to raw text
     return null;
   }
 }

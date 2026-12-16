@@ -160,7 +160,7 @@ export const WRITE_PRD = createDeclarativeCodeSkill({
         if (typeof value === 'object' && value.title) return value;
         const text = delegatedText(value);
         if (!text) return null;
-        try { return JSON.parse(text); } catch {}
+        try { return JSON.parse(text); } catch { /* not JSON — try brace extraction */ }
         return extractJsonObject(text);
         }
 

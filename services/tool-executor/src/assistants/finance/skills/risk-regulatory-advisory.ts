@@ -58,7 +58,7 @@ const riskRegulatoryAdvisorySkill = createDeclarativeCodeSkill({
 
       function loadStore(): any {
         let store: any = null;
-        try { store = ctx.store.load('risk-assessments', null); } catch (e) {}
+        try { store = ctx.store.load('risk-assessments', null); } catch (e) { /* missing/corrupt store — fall through to fresh default */ }
         if (!store || typeof store !== 'object' || !Array.isArray(store.assessments)) {
           store = { assessments: [], lastUpdated: new Date().toISOString() };
         }

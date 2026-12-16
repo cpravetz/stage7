@@ -88,7 +88,7 @@ export async function handleUserMessageImpl(
     const parsed = JSON.parse(result.output.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));
     if (parsed.acknowledgement) acknowledgement = parsed.acknowledgement;
     if (parsed.response) response = parsed.response;
-  } catch {}
+  } catch { /* output is not the expected JSON envelope — keep raw text as reply */ }
   if (!response.trim()) response = 'I received your message.';
   const acknowledgementText = sanitizeAgentMessage(acknowledgement, 'Message received.').text;
   const responseText = sanitizeAgentMessage(response, 'I received your message.').text;

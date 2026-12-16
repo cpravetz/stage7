@@ -1,4 +1,5 @@
 import { Tool } from '../types';
+import logger from '../utils/logger';
 
 export interface MCPTool {
   name: string;
@@ -142,7 +143,7 @@ export class MCPClient {
     if (response) {
       await this.sendRequest('notifications/initialized', {});
       this.initialized = true;
-      console.log(`[mcp:${this.config.id}] initialized`);
+      logger.info({ serverId: this.config.id }, 'MCP server initialized');
     }
   }
 
