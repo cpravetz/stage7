@@ -1,5 +1,3 @@
-import { ANALYTICS_PREAMBLE } from './analytics-preamble';
-
 declare function buildOutputEnvelope(ctx: any, modeValue: string, sourceValue: string, warehouseValue: any, connectorValue: any, dataValue: any, errorValue: any, noteValue: any): Record<string, any>;
 declare function readLocalMetricsStore(ctx: any): { metrics: string[]; data: any[] };
 declare function readWarehouseConfiguration(ctx: any): { endpoint: string; apiKey: string; provider: string; database: string; warehouse: string; queryTimeoutMs: number };

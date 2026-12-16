@@ -1,6 +1,7 @@
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
 import { careerResultSchema } from '../career-contract';
+import { serializePreamble } from '../../../adk/code-skill-factory/preamble-serializer';
 
 const CAREER_WRAPPER_CONFIG_SCHEMA: SchemaRecord = { type: 'object', properties: {} };
 
@@ -43,6 +44,8 @@ async function tryGetPipelineRole(ctx: any, skillBudgetMs: number): Promise<stri
         return entry.title || entry.role || '';
       }
     }
+  } catch (error) {
+    console.warn('Unable to retrieve a role from the career pipeline:', error);
   } finally {
     if (pipelineTimer) clearTimeout(pipelineTimer);
   }
@@ -64,7 +67,7 @@ async function tryGetInterviewPrep(ctx: any, effectiveRole: string, company: str
   }
 }
 
-function buildNotConnectedResult(role: string, company: string, stage: string, errorMsg: string) {
+function buildNotConnectedResult(ctx: any, role: string, company: string, stage: string, errorMsg: string) {
   return {
     success: false,
     status: 'not-connected',
@@ -74,7 +77,7 @@ function buildNotConnectedResult(role: string, company: string, stage: string, e
   };
 }
 
-function buildNoPracticeDataResult(role: string) {
+function buildNoPracticeDataResult(ctx: any, role: string) {
   return {
     success: false,
     status: 'not-connected',
@@ -124,6 +127,14 @@ const INTERVIEW_PRACTICE_MOCK_INTERVIEWER = createDeclarativeCodeSkill({
   ],
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
+  preamble: serializePreamble([
+    buildNotConnectedLines,
+    tryGetPipelineRole,
+    tryGetInterviewPrep,
+    buildNotConnectedResult,
+    buildNoPracticeDataResult,
+    buildSessionBody,
+  ]),
   handler: async function (input, ctx) {
     const role = input.targetRole || '';
     const company = input.company || '';
@@ -139,12 +150,12 @@ const INTERVIEW_PRACTICE_MOCK_INTERVIEWER = createDeclarativeCodeSkill({
     const result = await tryGetInterviewPrep(ctx, effectiveRole, company, input.stage, SKILL_BUDGET_MS);
 
     if (!result || result.success === false || result.error) {
-      return buildNotConnectedResult(role, company, input.stage || 'general', result && result.error ? String(result.error) : 'Interview preparation assistant is not configured');
+      return buildNotConnectedResult(ctx, role, company, input.stage || 'general', result && result.error ? String(result.error) : 'Interview preparation assistant is not configured');
     }
 
     const practiceData = result.data && typeof result.data === 'object' ? result.data : result;
     if (!practiceData || (!practiceData.summary && !practiceData.questions && !practiceData.answers && !practiceData.script && !practiceData.rationale)) {
-      return buildNoPracticeDataResult(role);
+      return buildNoPracticeDataResult(ctx, role);
     }
 
     const summary = practiceData.summary || (Array.isArray(practiceData.questions) ? practiceData.questions.join(NL) : '');

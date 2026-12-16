@@ -35,6 +35,7 @@ import { MAINTENANCE_DISPATCHER_SKILL } from '../src/assistants/hotel/skills/hot
 import { RESTAURANT_RESERVATIONS_GUEST_PROFILE_MANAGER } from '../src/assistants/restaurant/skills/restaurant-reservations-guest-profile-manager';
 import { RESTAURANT_SUPPLY_CHAIN_INVENTORY_REORDER_MANAGER } from '../src/assistants/restaurant/skills/restaurant-supply-chain-inventory-reorder-manager';
 import { ANALYTICS_SCHEDULED_TREND_MONITOR } from '../src/assistants/analytics/skills/analytics-scheduled-trend-monitor';
+import { ANALYTICS_ADHOC_QUERY_EVALUATOR } from '../src/assistants/analytics/skills/analytics-adhoc-query-evaluator';
 import { PRODUCT_INSIGHTS_SCHEDULED } from '../src/assistants/product/skills/product-insights-scheduled';
 import { MARKETING_REPORTS_SCHEDULED } from '../src/assistants/marketing/skills/marketing-reports-scheduled';
 
@@ -381,6 +382,24 @@ describe('Audit 1 Fix C: event-triggered skills persist their arriving data', ()
     const history = readStore<Array<Record<string, unknown>>>(home, 'metrics-history');
     const insight = history.find((entry) => entry.kind === 'insight');
     expect(insight).toBeDefined();
+  });
+
+  it('the ad-hoc evaluator computes trends from the local metrics store', async () => {
+    fs.writeFileSync(
+      path.join(home, 'metricsPath.json'),
+      JSON.stringify({ data: [{ date: '2026-12-01', revenue: 100 }, { date: '2026-12-02', revenue: 125 }] }),
+    );
+
+    const result = await run(
+      ANALYTICS_ADHOC_QUERY_EVALUATOR as Tool,
+      { metric: 'revenue', mode: 'trends', sourceMode: 'local' },
+      home,
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({
+      insight: { metric: 'revenue', dataPoints: 2, trend: { direction: 'increasing' } },
+    });
   });
 
   it('the product insights sweep persists per-metric results under product-insight-runs', async () => {

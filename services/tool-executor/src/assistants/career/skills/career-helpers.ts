@@ -1,7 +1,5 @@
 import { careerResultSchema } from '../career-contract';
 
-declare function ctx: any;
-
 export const CAREER_WRAPPER_CONFIG_SCHEMA = { type: 'object', properties: {} };
 
 export function buildCareerPayload(success: boolean, status: string, data: any, error: string | null, present: any[]) {
@@ -71,7 +69,7 @@ export function cleanAndSplitQuestions(text: string | null | undefined): string[
 
 export function cleanAndSplitProse(text: string | null | undefined): string[] {
   if (!text) return [];
-  return text.split('\n').map(cleanDelegatedText).filter(Boolean);
+  return text.split('\n').map(cleanDelegatedText).filter((line): line is string => Boolean(line));
 }
 
 export function extractQuestionsFromPayload(payload: any): string[] {

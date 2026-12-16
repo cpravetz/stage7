@@ -15,13 +15,37 @@ import {
   resolveConnectorConfig,
   fetchAnalyticsWarehouse,
   buildMetricInsight,
+} from "./analytics-data-helpers";
+import {
+  VALID_MODES,
+  validateMode,
+  buildOutput,
+  buildReadLocalStore,
+  buildReadWarehouseConfig,
+  buildBuildQuery,
+  buildConnectorFromConfig,
+  buildFetchWarehouse,
+  buildInsightFor,
+  getAvailableMetrics,
+  validateMetricRequired,
+  validateQueryRequired,
+  validateMetricExists,
+  buildNotConnectedOutput,
+  buildDryRunOutput,
+  buildQueryOutput,
+  buildInsightErrorOutput,
+  determineSource,
+  buildFinalOutput,
+  buildErrorOutput,
+  saveMetricsHistory,
+  saveInsightHistory,
 } from "./analytics-helpers";
 
 /**
  * Preamble serialized into the analytics skills' sandbox so their handlers
  * call the shared helpers instead of re-declaring them per skill.
  */
-export const ANALYTICS_PREAMBLE = serializePreamble([
+export const ANALYTICS_PREAMBLE = `const VALID_MODES = ${JSON.stringify(VALID_MODES)};\n` + serializePreamble([
   normalizeRows,
   safeIdentifier,
   sliceData,
@@ -37,4 +61,25 @@ export const ANALYTICS_PREAMBLE = serializePreamble([
   resolveConnectorConfig,
   fetchAnalyticsWarehouse,
   buildMetricInsight,
+  validateMode,
+  buildOutput,
+  buildReadLocalStore,
+  buildReadWarehouseConfig,
+  buildBuildQuery,
+  buildConnectorFromConfig,
+  buildFetchWarehouse,
+  buildInsightFor,
+  getAvailableMetrics,
+  validateMetricRequired,
+  validateQueryRequired,
+  validateMetricExists,
+  buildNotConnectedOutput,
+  buildDryRunOutput,
+  buildQueryOutput,
+  buildInsightErrorOutput,
+  determineSource,
+  buildFinalOutput,
+  buildErrorOutput,
+  saveMetricsHistory,
+  saveInsightHistory,
 ]);

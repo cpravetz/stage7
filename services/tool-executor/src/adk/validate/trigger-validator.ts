@@ -54,11 +54,11 @@ function reportMissingEventId(trigger: EventTrigger, sourceFile: string, add: Ad
 
 function hasRedundantDelegation(eventId: string, skill: Tool, ctx: TriggerValidationContext): boolean {
   return (
-    ctx.producibleEventIds?.has(eventId) &&
+    ctx.producibleEventIds?.has(eventId) === true &&
     ctx.eventProducers?.get(eventId)?.some(
       (producer) =>
         delegatedTools(producer).includes(skill.id) || delegatedTools(skill).includes(producer.id),
-    )
+    ) === true
   );
 }
 

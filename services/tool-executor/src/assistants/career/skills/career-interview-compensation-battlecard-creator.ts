@@ -2,6 +2,7 @@ import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
 import { careerResultSchema } from '../career-contract';
 import { CAREER_DELEGATION_WITH_BRAIN_PREAMBLE } from './career-delegation-preamble';
+import { serializePreamble } from '../../../adk/code-skill-factory/preamble-serializer';
 import {
   CAREER_WRAPPER_CONFIG_SCHEMA,
   buildCareerPayload,
@@ -48,7 +49,21 @@ const INTERVIEW_COMPENSATION_BATTLECARD = createDeclarativeCodeSkill({
   ],
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
-  preamble: CAREER_DELEGATION_WITH_BRAIN_PREAMBLE,
+  preamble: CAREER_DELEGATION_WITH_BRAIN_PREAMBLE
+    + '\nconst NOT_CONNECTED_BODY = ' + JSON.stringify(NOT_CONNECTED_BODY) + ';'
+    + '\nconst NOT_CONNECTED_ERROR = ' + JSON.stringify(NOT_CONNECTED_ERROR) + ';\n'
+    + serializePreamble([
+      buildCareerPayload,
+      buildNotConnectedResult,
+      buildEmitAndExit,
+      getSkillBudgetMs,
+      getDelegatedTimeoutMs,
+      getBrainBase,
+      buildCallBrain,
+      buildResolveTopic,
+      extractQuestionsFromPayload,
+      extractNegotiationFromPayload,
+    ]),
   manifest: {
     lowerOrderTools: ['career-interview-prep', 'career-advisory'],
     configSchema: CAREER_WRAPPER_CONFIG_SCHEMA,

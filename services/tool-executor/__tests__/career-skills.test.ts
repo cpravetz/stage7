@@ -156,6 +156,17 @@ describe('Career Coach skills emit user-facing output', () => {
   });
 
   describe('Interview Practice & Mock Interviewer', () => {
+    it('continues with interview preparation when the optional pipeline is unavailable', async () => {
+      const { result } = await run(
+        INTERVIEW_PRACTICE_MOCK_INTERVIEWER,
+        { company: 'TechCo', stage: 'onsite' },
+        [codeSkillStandIn('career-interview-prep', 'Practice questions')],
+      );
+
+      expect(result.success).toBe(true);
+      expect(result.present?.[0].body).toContain('Practice questions');
+    }, 15000);
+
     it('does not pass jobId as targetRole (avoids context handoff error)', async () => {
       const { result, tool, schemaIssues } = await run(INTERVIEW_PRACTICE_MOCK_INTERVIEWER, {
         targetRole: 'Product Manager',
