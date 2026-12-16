@@ -379,4 +379,8 @@ export class ToolEventDispatcher {
     }
     return this.skillOwners.get(tool.id) ?? runAssistantId ?? 'unassigned';
   }
+  setToolRegistry(registry: Map<string, Tool> | null): void {
+    (this as any).toolRegistry = registry;
+    this.triggerEngine = null;
+  }
 }

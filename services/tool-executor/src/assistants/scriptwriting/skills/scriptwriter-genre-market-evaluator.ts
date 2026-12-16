@@ -1,4 +1,11 @@
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
+import { GENRE_MARKET_PREAMBLE } from './genre-market/preamble';
+
+// Preamble-injected helpers (sandbox IIFE scope).
+declare function resolveGenreConventions(genre: string, genreFocus: string): any;
+declare function collectMarketFindings(results: Record<string, any>, genre: string, conventions: any, script: string): any[];
+declare function scoreReadiness(findings: any[]): { readiness: number; readinessRating: string };
+declare function buildMarketReport(lines: string[], params: Record<string, any>): void;
 
 const GENRE_MARKET_CONFIG_SCHEMA = {
   type: 'object',
@@ -74,6 +81,7 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
   ],
   domainKnowledge: 'Scriptwriting genre conventions, structural readiness analysis, audience alignment',
   isSkill: true,
+  preamble: GENRE_MARKET_PREAMBLE,
   manifest: {
     configSchema: GENRE_MARKET_CONFIG_SCHEMA
   },
@@ -173,82 +181,14 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
         };
       }
 
-      // ---- Genre conventions --------------------------------------------------------
-      // These are craft conventions for the genre, not measured market demand. They are what this
-      // skill can actually evaluate against, and the report says so explicitly.
-      const GENRE_CONVENTIONS: Record<string, any> = {
-        drama:     { pages: [95, 120],  minScenes: 8,  act1Share: [0.25, 0.32], act3Share: [0.18, 0.28], requires: ['incitingIncident', 'midpoint', 'climax'], note: 'Character-credible escalation; ambiguity over spectacle.' },
-        thriller:  { pages: [95, 115],  minScenes: 10, act1Share: [0.20, 0.28], act3Share: [0.22, 0.32], requires: ['incitingIncident', 'midpoint', 'climax'], note: 'Clock pressure that tightens monotonically; a ticking-timer spine.' },
-        horror:    { pages: [85, 110],  minScenes: 9,  act1Share: [0.20, 0.28], act3Share: [0.22, 0.32], requires: ['incitingIncident', 'climax'], note: 'Escalating threat and withheld information.' },
-        comedy:    { pages: [85, 110],  minScenes: 10, act1Share: [0.22, 0.30], act3Share: [0.22, 0.32], requires: ['incitingIncident', 'midpoint', 'climax'], note: 'Escalating comic complications with a clean turn at the midpoint.' },
-        'sci-fi':  { pages: [100, 125], minScenes: 10, act1Share: [0.22, 0.30], act3Share: [0.20, 0.30], requires: ['incitingIncident', 'midpoint', 'climax'], note: 'One high-concept question answered by the third act.' },
-        documentary: { pages: [60, 100], minScenes: 5, act1Share: [0.20, 0.32], act3Share: [0.18, 0.30], requires: ['incitingIncident', 'resolution'], note: 'Access, structure and a clear subject turn.' },
-      };
-      const conventions = GENRE_CONVENTIONS[genre] || GENRE_CONVENTIONS[genreFocus] || GENRE_CONVENTIONS.drama;
+      // ---- Genre conventions (craft conventions, not measured market demand) ---
+      const conventions = resolveGenreConventions(genre, genreFocus);
 
       // ---- Findings -----------------------------------------------------------------
-      const findings: any[] = [];
-      const scenePacing = results.narrativeArcPacing;
-      const sceneOutline = results.sceneBeatDialogue;
-
-      if (scenePacing && scenePacing.pacing) {
-        const p = scenePacing.pacing;
-        if (p.totalPages < conventions.pages[0]) {
-          findings.push({ severity: 'warn', code: 'below-genre-length', message: 'Script is ' + p.totalPages + ' pages; ' + genre + ' convention is ' + conventions.pages[0] + '-' + conventions.pages[1] + '. It reads as a short or a single act.' });
-        } else if (p.totalPages > conventions.pages[1]) {
-          findings.push({ severity: 'warn', code: 'above-genre-length', message: 'Script is ' + p.totalPages + ' pages; ' + genre + ' convention is ' + conventions.pages[0] + '-' + conventions.pages[1] + '. Trim or restructure before submission.' });
-        } else {
-          findings.push({ severity: 'ok', code: 'length-fit', message: 'Length of ' + p.totalPages + ' pages sits inside the ' + genre + ' convention of ' + conventions.pages[0] + '-' + conventions.pages[1] + '.' });
-        }
-
-        if (p.totalScenes < conventions.minScenes) {
-          findings.push({ severity: 'warn', code: 'too-few-scenes', message: 'Only ' + p.totalScenes + ' scenes; ' + genre + ' features typically carry at least ' + conventions.minScenes + ' to sustain pace.' });
-        }
-
-        if (Array.isArray(p.actBreakdown) && p.actBreakdown.length === 3) {
-          const act1 = p.actBreakdown[0].pageShare;
-          const act3 = p.actBreakdown[2].pageShare;
-          if (act1 > conventions.act1Share[1]) {
-            findings.push({ severity: 'warn', code: 'front-loaded', message: 'Act 1 runs ' + act1 + '% of the script against a ' + genre + ' target of ' + conventions.act1Share[0] + '-' + conventions.act1Share[1] + '%. The middle will feel thin.' });
-          }
-          if (act3 < conventions.act3Share[0]) {
-            findings.push({ severity: 'warn', code: 'rushed-ending', message: 'Act 3 runs ' + act3 + '% of the script against a ' + genre + ' target of ' + conventions.act3Share[0] + '-' + conventions.act3Share[1] + '%. The resolution is compressed.' });
-          }
-        }
-
-        if (scenePacing.pacingFlags && scenePacing.pacingFlags.length) {
-          const warns = scenePacing.pacingFlags.filter(function (f: any) { return f.severity === 'warn'; }).length;
-          findings.push({
-            severity: warns ? 'warn' : 'info',
-            code: 'pacing-flags',
-            message: scenePacing.pacingFlags.length + ' pacing flag(s) raised on the script, ' + warns + ' of them warnings. See the narrative arc report for the per-scene detail.',
-          });
-        }
-      } else if (!script) {
-        findings.push({ severity: 'info', code: 'no-script', message: 'No script was supplied, so structural findings were skipped. Only topic and outline signals are available.' });
-      }
-
-      if (sceneOutline) {
-        const beats = Array.isArray(sceneOutline.scenes) ? sceneOutline.scenes.map(function (s: any) { return s.storyBeat; }) : [];
-        conventions.requires.forEach(function (beat: string) {
-          if (beats.indexOf(beat) === -1) {
-            findings.push({ severity: 'warn', code: 'missing-beat', message: 'The generated outline does not place a ' + beat + '. ' + genre + ' features are expected to carry it.' });
-          }
-        });
-        findings.push({ severity: 'ok', code: 'outline-coverage', message: 'Outline covers ' + beats.length + ' distinct story beat(s): ' + (beats.join(', ') || 'none') + '.' });
-        if (sceneOutline.logline) {
-          findings.push({ severity: 'ok', code: 'logline-present', message: 'A logline was supplied, so the outline has a single through-line to sell.' });
-        } else {
-          findings.push({ severity: 'info', code: 'no-logline', message: 'No logline was supplied. A one-sentence logline is the first thing a buyer or reader screens on.' });
-        }
-      }
-
-      findings.push({ severity: 'info', code: 'genre-note', message: genre + ' convention applied: ' + conventions.note });
-
-      const weights: Record<string, number> = { ok: 1, info: 0.5, warn: 0 };
-      const scored = findings.filter(function (f: any) { return f.code !== 'genre-note'; });
-      const readiness = scored.length ? Math.round((scored.reduce(function (sum: number, f: any) { return sum + weights[f.severity]; }, 0) / scored.length) * 100) : 0;
-      const readinessRating = readiness >= 80 ? 'ready-to-submit' : readiness >= 55 ? 'needs-revision' : 'not-ready';
+      const findings = collectMarketFindings(results, genre, conventions, script);
+      const scoredReadiness = scoreReadiness(findings);
+      const readiness = scoredReadiness.readiness;
+      const readinessRating = scoredReadiness.readinessRating;
 
       const status = failed.length === 0 ? 'live' : 'partial';
 
@@ -277,27 +217,7 @@ export const SCRIPTWRITER_GENRE_MARKET_EVALUATOR_USER = createDeclarativeCodeSki
       };
 
       const reportLines: string[] = [];
-      reportLines.push('Genre: ' + genre + (genreFocus !== genre ? '  (focus: ' + genreFocus + ')' : ''));
-      reportLines.push('Target format: ' + targetFormat);
-      reportLines.push('Evaluation coverage: ' + marketFit.evaluationCoverage + ' (' + connected.join(', ') + ')');
-      if (failed.length) {
-        reportLines.push('Unavailable: ' + failed.map(function (d: any) { return d.toolId + ' - ' + d.error; }).join('; '));
-      }
-      reportLines.push('');
-      reportLines.push('DATA SCOPE');
-      reportLines.push('  ' + marketFit.marketDataNote);
-      reportLines.push('');
-      reportLines.push('GENRE CONVENTION');
-      reportLines.push('  Pages: ' + conventions.pages.join('-') + '   Minimum scenes: ' + conventions.minScenes);
-      reportLines.push('  Act 1 share: ' + Math.round(conventions.act1Share[0] * 100) + '-' + Math.round(conventions.act1Share[1] * 100) + '%   Act 3 share: ' + Math.round(conventions.act3Share[0] * 100) + '-' + Math.round(conventions.act3Share[1] * 100) + '%');
-      reportLines.push('  Required beats: ' + conventions.requires.join(', '));
-      reportLines.push('  ' + conventions.note);
-      reportLines.push('');
-      reportLines.push('FINDINGS (' + findings.length + ')');
-      findings.forEach(function (f: any) { reportLines.push('  [' + f.severity.toUpperCase() + '] ' + f.message); });
-      reportLines.push('');
-      reportLines.push('STRUCTURAL READINESS: ' + readiness + '% (' + readinessRating + ')');
-      reportLines.push('  ' + marketFit.structuralReadinessNote);
+      buildMarketReport(reportLines, { genre: genre, genreFocus: genreFocus, targetFormat: targetFormat, marketFit: marketFit, connected: connected, failed: failed, conventions: conventions, findings: findings, readiness: readiness, readinessRating: readinessRating });
 
       // 'any' because `storePath` is attached after the store save below.
       const evaluation: any = {

@@ -1,7 +1,7 @@
-
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
 import { careerResultSchema } from '../career-contract';
+import { serializePreamble } from '../../../adk/code-skill-factory/preamble-serializer';
 
 const CAREER_WRAPPER_CONFIG_SCHEMA: SchemaRecord = { type: 'object', properties: {} };
 
@@ -13,6 +13,102 @@ const INTERVIEW_PRACTICE_MOCK_INTERVIEWER_INPUT = {
     company: { type: 'string', description: 'Target company name', 'x-referenceSource': 'career-job-discovery-fit-ranking', 'x-referenceValueField': 'company', 'x-referenceLabel': 'your job search results' },
   },
 };
+
+function buildNotConnectedLines(role: string, company: string, stage: string) {
+  return [
+    'Mock Interview Preparation (limited guidance)',
+    '===================================',
+    '',
+    'Role: ' + (role || '(not specified)'),
+    'Company: ' + (company || '(not specified)'),
+    'Stage: ' + (stage || 'general'),
+    '',
+    'The AI interview prep assistant is not available. Below is a list of topics to review:',
+    '- Company research: mission, values, recent news',
+    '- Role responsibilities: match your experience to key requirements',
+    '- Behavioral questions: use the STAR format (Situation, Task, Action, Result)',
+    '- Technical questions: review core concepts for the role',
+    '- Questions to ask: prepare 2-3 thoughtful questions about the team and role',
+  ];
+}
+
+async function tryGetPipelineRole(ctx: any, skillBudgetMs: number): Promise<string> {
+  let pipelineTimer: any = null;
+  const timeout = new Promise((r) => { pipelineTimer = setTimeout(() => r(null), skillBudgetMs / 2); });
+  try {
+    const pipeline: any = await Promise.race([ctx.delegate('career-pipeline-report', {}), timeout]);
+    if (pipeline && typeof pipeline === 'object' && pipeline.success && pipeline.data) {
+      const pipelineData = pipeline.data;
+      if (Array.isArray(pipelineData.tracking) && pipelineData.tracking.length) {
+        const entry = pipelineData.tracking[0];
+        return entry.title || entry.role || '';
+      }
+    }
+  } catch (error) {
+    console.warn('Unable to retrieve a role from the career pipeline:', error);
+  } finally {
+    if (pipelineTimer) clearTimeout(pipelineTimer);
+  }
+  return '';
+}
+
+async function tryGetInterviewPrep(ctx: any, effectiveRole: string, company: string, stage: string | undefined, skillBudgetMs: number): Promise<any> {
+  let prepTimer: any = null;
+  try {
+    const timeout = new Promise((r) => { prepTimer = setTimeout(() => r(null), skillBudgetMs); });
+    return await Promise.race([
+      ctx.delegate('career-interview-prep', { targetRole: effectiveRole, company: company, stage: stage }),
+      timeout,
+    ]);
+  } catch (e) {
+    return null;
+  } finally {
+    if (prepTimer) clearTimeout(prepTimer);
+  }
+}
+
+function buildNotConnectedResult(ctx: any, role: string, company: string, stage: string, errorMsg: string) {
+  return {
+    success: false,
+    status: 'not-connected',
+    data: null,
+    error: errorMsg + ' — interview preparation assistant is not configured',
+    present: [ctx.render.text('session', 'Mock Interview Session', buildNotConnectedLines(role, company, stage))],
+  };
+}
+
+function buildNoPracticeDataResult(ctx: any, role: string) {
+  return {
+    success: false,
+    status: 'not-connected',
+    data: null,
+    error: 'Interview preparation returned no usable practice data',
+    present: [ctx.render.text('error', 'No Practice Data', 'The interview prep tool returned no practice material for ' + (role || 'the requested role') + '.')],
+  };
+}
+
+function buildSessionBody(role: string, company: string, stage: string, summary: string, questions: any) {
+  const body: string[] = [
+    'Mock Interview Prep',
+    '================',
+    '',
+    'Role: ' + (role || '(not specified)'),
+    'Company: ' + (company || '(not specified)'),
+    'Stage: ' + (stage || 'general'),
+    '',
+  ];
+  if (summary) body.push(summary);
+  if (questions) {
+    body.push('');
+    body.push('Key Questions to Practice:');
+    if (Array.isArray(questions)) {
+      questions.forEach(function (q: any) { body.push('- ' + q); });
+    } else {
+      body.push(String(questions));
+    }
+  }
+  return body;
+}
 
 const INTERVIEW_PRACTICE_MOCK_INTERVIEWER = createDeclarativeCodeSkill({
   id: 'career-interview-practice-mock-interviewer',
@@ -31,100 +127,40 @@ const INTERVIEW_PRACTICE_MOCK_INTERVIEWER = createDeclarativeCodeSkill({
   ],
   domainKnowledge: 'Career coaching, job search strategy, resume and cover letter optimization, interview preparation, compensation negotiation',
   isSkill: true,
+  preamble: serializePreamble([
+    buildNotConnectedLines,
+    tryGetPipelineRole,
+    tryGetInterviewPrep,
+    buildNotConnectedResult,
+    buildNoPracticeDataResult,
+    buildSessionBody,
+  ]),
   handler: async function (input, ctx) {
     const role = input.targetRole || '';
     const company = input.company || '';
     const NL = '\n';
     const SKILL_BUDGET_MS = 30000;
-    const notConnectedLines = [
-      'Mock Interview Preparation (limited guidance)',
-      '===================================',
-      '',
-      'Role: ' + (role || '(not specified)'),
-      'Company: ' + (company || '(not specified)'),
-      'Stage: ' + (input.stage || 'general'),
-      '',
-      'The AI interview prep assistant is not available. Below is a list of topics to review:',
-      '- Company research: mission, values, recent news',
-      '- Role responsibilities: match your experience to key requirements',
-      '- Behavioral questions: use the STAR format (Situation, Task, Action, Result)',
-      '- Technical questions: review core concepts for the role',
-      '- Questions to ask: prepare 2-3 thoughtful questions about the team and role',
-    ];
+
     let pipelineJobTitle = '';
     if (!role) {
-      try {
-        let pipelineTimer: any = null;
-        const timeout = new Promise((r) => { pipelineTimer = setTimeout(() => r(null), SKILL_BUDGET_MS / 2); });
-        try {
-          const pipeline: any = await Promise.race([ctx.delegate('career-pipeline-report', {}), timeout]);
-          if (pipeline && typeof pipeline === 'object' && pipeline.success && pipeline.data) {
-            const pipelineData = pipeline.data;
-            if (Array.isArray(pipelineData.tracking) && pipelineData.tracking.length) {
-              const entry = pipelineData.tracking[0];
-              pipelineJobTitle = entry.title || entry.role || '';
-            }
-          }
-        } finally {
-          if (pipelineTimer) clearTimeout(pipelineTimer);
-        }
-      } catch (e) {
-        // Pipeline not available — continue with empty role
-      }
+      pipelineJobTitle = await tryGetPipelineRole(ctx, SKILL_BUDGET_MS);
     }
     const effectiveRole = role || pipelineJobTitle || '';
-    let result: any;
-    let prepTimer: any = null;
-    try {
-      const timeout = new Promise((r) => { prepTimer = setTimeout(() => r(null), SKILL_BUDGET_MS); });
-      result = await Promise.race([
-        ctx.delegate('career-interview-prep', { targetRole: effectiveRole, company: company, stage: input.stage }),
-        timeout,
-      ]);
-    } catch (e) {
-      result = null;
-    } finally {
-      if (prepTimer) clearTimeout(prepTimer);
-    }
+
+    const result = await tryGetInterviewPrep(ctx, effectiveRole, company, input.stage, SKILL_BUDGET_MS);
+
     if (!result || result.success === false || result.error) {
-      return {
-        success: false,
-        status: 'not-connected',
-        data: null,
-        error: result && result.error ? (result.error + ' — interview preparation assistant is not configured') : 'Interview preparation assistant is not configured',
-        present: [ctx.render.text('session', 'Mock Interview Session', notConnectedLines)],
-      };
+      return buildNotConnectedResult(ctx, role, company, input.stage || 'general', result && result.error ? String(result.error) : 'Interview preparation assistant is not configured');
     }
+
     const practiceData = result.data && typeof result.data === 'object' ? result.data : result;
     if (!practiceData || (!practiceData.summary && !practiceData.questions && !practiceData.answers && !practiceData.script && !practiceData.rationale)) {
-      return {
-        success: false,
-        status: 'not-connected',
-        data: null,
-        error: 'Interview preparation returned no usable practice data',
-        present: [ctx.render.text('error', 'No Practice Data', 'The interview prep tool returned no practice material for ' + (role || 'the requested role') + '.')],
-      };
+      return buildNoPracticeDataResult(ctx, role);
     }
+
     const summary = practiceData.summary || (Array.isArray(practiceData.questions) ? practiceData.questions.join(NL) : '');
-    const body: string[] = [
-      'Mock Interview Prep',
-      '================',
-      '',
-      'Role: ' + (role || '(not specified)'),
-      'Company: ' + (company || '(not specified)'),
-      'Stage: ' + (input.stage || 'general'),
-      '',
-    ];
-    if (summary) body.push(summary);
-    if (practiceData.questions) {
-      body.push('');
-      body.push('Key Questions to Practice:');
-      if (Array.isArray(practiceData.questions)) {
-        practiceData.questions.forEach(function (q: any) { body.push('- ' + q); });
-      } else {
-        body.push(String(practiceData.questions));
-      }
-    }
+    const body = buildSessionBody(role, company, input.stage || 'general', summary, practiceData.questions);
+
     return {
       success: true,
       status: 'ok',

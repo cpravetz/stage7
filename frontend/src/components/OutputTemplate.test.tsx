@@ -21,6 +21,20 @@ const posting = {
   ],
 };
 
+describe('OutputTemplate field fallbacks', () => {
+  it('renders generic fields when the schema has no matching fields', () => {
+    const { container } = render(
+      <OutputTemplate outputSchema={{ properties: { other: { type: 'string' } } }} result={{ success: true, summary: 'Positioning: enterprise reliability.' }} />,
+    );
+    expect(container.textContent).toContain('Positioning: enterprise reliability.');
+  });
+
+  it('renders a completion message when there are no displayable fields', () => {
+    const { container } = render(<OutputTemplate outputSchema={undefined} result={{ success: true }} />);
+    expect(container.textContent).toContain('Operation completed successfully');
+  });
+});
+
 describe('OutputTemplate presentation links', () => {
   it('renders every posting attached to a block as its own link', () => {
     const { container } = render(<OutputTemplate outputSchema={undefined} result={posting} />);

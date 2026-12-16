@@ -184,82 +184,215 @@ export function compactBrainRequest(input: {
     const body = buildRequestBody(sp, h, input.base, suffix)
     return { body, bytes: byteLength(body) }
   }
+  const done = (body: string, sp: string, h: ChatMessage[]) => ({ requestBody: body, systemPrompt: sp, history: h })
 
   let attempt = tryBuild(systemPrompt, history)
-  if (attempt.bytes <= maxBytes) return { requestBody: attempt.body, systemPrompt, history }
+  if (attempt.bytes <= maxBytes) return done(attempt.body, systemPrompt, history)
 
   // Prefer dropping old optional turns to truncating the task or recent evidence.
-  for (const keepOptional of [8, 4, 2, 1, 0]) {
-    const candidate = compactDroppingOptional(history, req, keepOptional)
-    attempt = tryBuild(systemPrompt, candidate)
-    if (attempt.bytes <= maxBytes) return { requestBody: attempt.body, systemPrompt, history: candidate }
-  }
+  const dropped = dropOptionalTurns(history, req, systemPrompt, input.base, maxBytes, tryBuild)
+  if (dropped) return done(dropped.body, systemPrompt, dropped.history)
 
   // 1) cap individual messages (preserve more for required messages early)
-  for (const cap of [DEFAULT_MESSAGE_CHAR_CAP, 12_000, 8_000, 4_000, 2_000, 1200, MIN_MESSAGE_CHAR_CAP]) {
-    history = capMessageContents(history, cap, req, Math.max(cap, 1500))
-    attempt = tryBuild(systemPrompt, history)
-    if (attempt.bytes <= maxBytes) return { requestBody: attempt.body, systemPrompt, history }
-  }
+  const state: { systemPrompt: string; history: ChatMessage[] } = { systemPrompt, history };
+  const capped = capMessagesUntilFits({ history, req, systemPrompt, base: input.base, maxBytes, tryBuild, state })
+  if (capped) return done(capped.body, state.systemPrompt, capped.history)
+  history = state.history
 
   // 2) drop optional middle turns/placeholders, preserve required
-  let compactedHistory = history
-  for (const keepOptional of [8, 4, 2, 1, 0]) {
-    let h = compactDroppingOptional(history, req, keepOptional)
-    const candidateRequired = requiredIndexes(h)
-    for (const cap of [4_000, 2_000, 1200, MIN_MESSAGE_CHAR_CAP]) {
-      h = capMessageContents(h, cap, candidateRequired, Math.max(cap, 1200))
-      attempt = tryBuild(systemPrompt, h)
-      if (attempt.bytes <= maxBytes) return { requestBody: attempt.body, systemPrompt, history: h }
-    }
-    compactedHistory = h
-  }
-  history = compactedHistory
+  const compacted = compactAndCapUntilFits({ history, systemPrompt: state.systemPrompt, base: input.base, maxBytes, tryBuild, state })
+  if (compacted) return done(compacted.body, state.systemPrompt, compacted.history)
+  history = state.history
   req = requiredIndexes(history)
+  const finalStage = trimShrinkAndSplit({
+    history, req, input, maxBytes, tryBuild, state,
+  })
+  if (finalStage) return done(finalStage.body, finalStage.systemPrompt ?? state.systemPrompt, finalStage.history)
+  throwIrreducible(state.systemPrompt, state.history, attempt.bytes, maxBytes)
+}
 
-  // 3) trim system prompt/transcript scaffolding
-  for (const suffix of [MIN_TRANSCRIPT_SUFFIX, SHORT_SUFFIX, '\n\nReply.']) {
-    for (const spTarget of [24_000, 12_000, 8_000, 4_000, 2_000, 1200, MIN_SYSTEM_PROMPT_CHARS]) {
-      systemPrompt = shrinkTextToBytes(input.systemPrompt, spTarget, 'System prompt', MIN_SYSTEM_PROMPT_CHARS)
-      history = capMessageContents(history, 800, req, 1200)
-      attempt = tryBuild(systemPrompt, history, suffix)
-      if (attempt.bytes <= maxBytes) return { requestBody: attempt.body, systemPrompt, history }
-    }
-  }
-
-  // 4) best-effort shrink of required fields down to floor (never throw while shrinkable above floor logic except true irreducible)
+function trimShrinkAndSplit(args: {
+  history: ChatMessage[]
+  req: Set<number>
+  input: { systemPrompt: string; base: Record<string, unknown> }
+  maxBytes: number
+  tryBuild: TryBuild
+  state: { systemPrompt: string; history: ChatMessage[] }
+}): FitResult | null {
+  const { req, input, maxBytes, tryBuild, state } = args
+  let history = args.history
+  const trimmed = trimSystemPromptUntilFits({ history, req, input, maxBytes, tryBuild, state })
+  if (trimmed) return trimmed
+  history = state.history
   const preservedOnly = history.filter((_, i) => req.has(i))
   history = preservedOnly.length ? preservedOnly : [history[0]!]
-  const preservedReq = new Set(history.map((_, i) => i)) // all preserved now required
-  for (const spTarget of [4_000, 2_000, 1200, 600, 300, 160]) {
-    systemPrompt = shrinkTextToBytes(input.systemPrompt, spTarget, 'System prompt', 120)
-    for (const msgCap of [1200, 800, 500, 300, MIN_REQUIRED_MESSAGE_CHARS]) {
-      history = capMessageContents(history, msgCap, preservedReq, msgCap)
-      attempt = tryBuild(systemPrompt, history, '\n\nReply.')
-      if (attempt.bytes <= maxBytes) return { requestBody: attempt.body, systemPrompt, history }
-    }
-  }
+  const preservedReq = new Set(history.map((_, i) => i))
+  state.history = history
+  const shrunkRequired = shrinkRequiredUntilFits({ history, preservedReq, input, maxBytes, tryBuild, state })
+  if (shrunkRequired) return shrunkRequired
+  history = state.history
+  const split = splitBudgetLastResort({ systemPrompt: state.systemPrompt, history, input, maxBytes, tryBuild, state })
+  return split
+}
 
-  const baseBytes = byteLength(JSON.stringify({ ...input.base, prompt: '', systemPrompt: '' })) + byteLength('\n\nReply.')
-  const available = maxBytes - baseBytes - 64
-  if (available > 0) {
-    systemPrompt = shrinkTextToBytes(systemPrompt, Math.max(80, Math.floor(available * 0.3)), 'System prompt', 80)
-    let remaining = Math.max(0, available - byteLength(systemPrompt))
-    const per = Math.max(60, Math.floor(remaining / Math.max(1, history.length)))
-    history = history.map((m, idx) => ({ ...m, content: shrinkTextToBytes(m.content, per, idx === 0 ? 'Task context' : 'Context', 60) }))
-    attempt = tryBuild(systemPrompt, history, '\n\nReply.')
-    if (attempt.bytes <= maxBytes) return { requestBody: attempt.body, systemPrompt, history }
-  }
-
+function throwIrreducible(
+  systemPrompt: string,
+  history: ChatMessage[],
+  requestBytes: number,
+  maxBytes: number,
+): never {
   const irreducible: BrainRequestIrreducibleParts = {
     systemPromptBytes: byteLength(systemPrompt),
     transcriptBytes: byteLength(renderBrainTranscriptWithSuffix(history, '\n\nReply.')),
     preservedMessageIndexes: history.map((_, i) => i),
-    requestBytes: attempt.bytes,
+    requestBytes,
     limitBytes: maxBytes,
   }
   throw new BrainRequestIrreducibleError(
     `Brain request cannot be reduced below ${maxBytes} bytes: irreducible preserved context (system prompt ${irreducible.systemPromptBytes} bytes; ${history.length} required message(s), transcript ${irreducible.transcriptBytes} bytes; request ${irreducible.requestBytes} bytes). Reduce task goal, required inputs, latest action result, or request metadata.`,
     irreducible,
   )
+}
+
+
+
+interface Attempt { body: string; bytes: number }
+interface FitResult { body: string; history: ChatMessage[]; systemPrompt?: string }
+type TryBuild = (sp: string, h: ChatMessage[], suffix?: string) => Attempt
+
+/** Stage 0: drop old optional turns at a series of keep-tails before touching content. */
+function dropOptionalTurns(
+  history: ChatMessage[],
+  req: Set<number>,
+  systemPrompt: string,
+  base: Record<string, unknown>,
+  maxBytes: number,
+  tryBuild: TryBuild,
+): FitResult | null {
+  for (const keepOptional of [8, 4, 2, 1, 0]) {
+    const candidate = compactDroppingOptional(history, req, keepOptional)
+    const attempt = tryBuild(systemPrompt, candidate)
+    if (attempt.bytes <= maxBytes) return { body: attempt.body, history: candidate }
+  }
+  return null
+}
+
+/** Stage 1: cap individual message contents at progressively smaller caps. */
+function capMessagesUntilFits(args: {
+  history: ChatMessage[];
+  req: Set<number>;
+  systemPrompt: string;
+  base: Record<string, unknown>;
+  maxBytes: number;
+  tryBuild: TryBuild;
+  state: { history: ChatMessage[] };
+}): FitResult | null {
+  const { req, systemPrompt, maxBytes, tryBuild, state } = args;
+  let history = state.history;
+  for (const cap of [DEFAULT_MESSAGE_CHAR_CAP, 12_000, 8_000, 4_000, 2_000, 1200, MIN_MESSAGE_CHAR_CAP]) {
+    history = capMessageContents(history, cap, req, Math.max(cap, 1500));
+    const attempt = tryBuild(systemPrompt, history);
+    if (attempt.bytes <= maxBytes) return { body: attempt.body, history };
+  }
+  state.history = history;
+  return null;
+}
+
+/** Stage 2: drop optional middle turns, then cap at smaller values. */
+function compactAndCapUntilFits(args: {
+  history: ChatMessage[];
+  systemPrompt: string;
+  base: Record<string, unknown>;
+  maxBytes: number;
+  tryBuild: TryBuild;
+  state: { history: ChatMessage[] };
+}): FitResult | null {
+  const { history, systemPrompt, maxBytes, tryBuild, state } = args;
+  let compactedHistory = history;
+  for (const keepOptional of [8, 4, 2, 1, 0]) {
+    let h = compactDroppingOptional(history, requiredIndexes(history), keepOptional);
+    const candidateRequired = requiredIndexes(h);
+    for (const cap of [4_000, 2_000, 1200, MIN_MESSAGE_CHAR_CAP]) {
+      h = capMessageContents(h, cap, candidateRequired, Math.max(cap, 1200));
+      const attempt = tryBuild(systemPrompt, h);
+      if (attempt.bytes <= maxBytes) return { body: attempt.body, history: h };
+    }
+    compactedHistory = h;
+  }
+  state.history = compactedHistory;
+  return null;
+}
+
+/** Stage 3: shrink the system prompt and use shorter transcript suffixes. */
+function trimSystemPromptUntilFits(args: {
+  history: ChatMessage[];
+  req: Set<number>;
+  input: { systemPrompt: string };
+  maxBytes: number;
+  tryBuild: TryBuild;
+  state: { systemPrompt: string; history: ChatMessage[] };
+}): FitResult | null {
+  const { history, req, input, maxBytes, tryBuild, state } = args;
+  let sp = state.systemPrompt;
+  let h = history;
+  for (const suffix of [MIN_TRANSCRIPT_SUFFIX, SHORT_SUFFIX, '\n\nReply.']) {
+    for (const spTarget of [24_000, 12_000, 8_000, 4_000, 2_000, 1200, MIN_SYSTEM_PROMPT_CHARS]) {
+      sp = shrinkTextToBytes(input.systemPrompt, spTarget, 'System prompt', MIN_SYSTEM_PROMPT_CHARS);
+      h = capMessageContents(h, 800, req, 1200);
+      const attempt = tryBuild(sp, h, suffix);
+      if (attempt.bytes <= maxBytes) return { body: attempt.body, systemPrompt: sp, history: h };
+    }
+  }
+  state.systemPrompt = sp;
+  state.history = h;
+  return null;
+}
+
+/** Stage 4: shrink the preserved-required fields down to their floor. */
+function shrinkRequiredUntilFits(args: {
+  history: ChatMessage[];
+  preservedReq: Set<number>;
+  input: { systemPrompt: string };
+  maxBytes: number;
+  tryBuild: TryBuild;
+  state: { systemPrompt: string; history: ChatMessage[] };
+}): FitResult | null {
+  const { preservedReq, input, maxBytes, tryBuild, state } = args;
+  let sp = state.systemPrompt;
+  let h = state.history;
+  for (const spTarget of [4_000, 2_000, 1200, 600, 300, 160]) {
+    sp = shrinkTextToBytes(input.systemPrompt, spTarget, 'System prompt', 120);
+    for (const msgCap of [1200, 800, 500, 300, MIN_REQUIRED_MESSAGE_CHARS]) {
+      h = capMessageContents(h, msgCap, preservedReq, msgCap);
+      const attempt = tryBuild(sp, h, '\n\nReply.');
+      if (attempt.bytes <= maxBytes) return { body: attempt.body, systemPrompt: sp, history: h };
+    }
+  }
+  state.systemPrompt = sp;
+  state.history = h;
+  return null;
+}
+
+/** Stage 5: split whatever budget remains between the system prompt and messages. */
+function splitBudgetLastResort(args: {
+  systemPrompt: string;
+  history: ChatMessage[];
+  input: { base: Record<string, unknown> };
+  maxBytes: number;
+  tryBuild: TryBuild;
+  state: { systemPrompt: string; history: ChatMessage[] };
+}): FitResult | null {
+  const { history, input, maxBytes, tryBuild, state } = args;
+  const baseBytes = byteLength(JSON.stringify({ ...input.base, prompt: '', systemPrompt: '' })) + byteLength('\n\nReply.');
+  const available = maxBytes - baseBytes - 64;
+  if (available <= 0) return null;
+  const systemPrompt = shrinkTextToBytes(args.systemPrompt, Math.max(80, Math.floor(available * 0.3)), 'System prompt', 80);
+  const remaining = Math.max(0, available - byteLength(systemPrompt));
+  const per = Math.max(60, Math.floor(remaining / Math.max(1, history.length)));
+  const splitHistory = history.map((m, idx) => ({ ...m, content: shrinkTextToBytes(m.content, per, idx === 0 ? 'Task context' : 'Context', 60) }));
+  const attempt = tryBuild(systemPrompt, splitHistory, '\n\nReply.');
+  if (attempt.bytes <= maxBytes) return { body: attempt.body, systemPrompt, history: splitHistory };
+  state.systemPrompt = systemPrompt;
+  state.history = splitHistory;
+  return null;
 }

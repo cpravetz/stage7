@@ -64,7 +64,7 @@ export function createTestArtifactsService(): ArtifactsService {
   });
   jest.spyOn(artifacts, 'getVector').mockImplementation(async (id) => {
     for (const entry of vectors.values()) {
-      if (entry.id === id) return { vector: entry.vector, ...entry };
+      if (entry.id === id) return { ...entry };
     }
     return undefined;
   });

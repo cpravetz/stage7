@@ -44,6 +44,19 @@ export {
   CAREER_OUTCOME,
 };
 
+// Focused modules behind career-job-discovery (see
+// tools/career-job-discovery.ts for how they reach the sandbox).
+export * from './tools/career-helpers';
+export * from './tools/career-http';
+export * from './tools/career-job-normalizer';
+export * from './tools/career-ats-providers';
+export * from './tools/career-feed-providers';
+export * from './tools/career-portal-config';
+export * from './tools/career-targeting';
+export * from './tools/career-collector';
+export * from './tools/career-general-boards';
+export * from './tools/career-orchestrator';
+
 export const careerCanonicalSkills: Tool[] = [
   // Panel order for the Career Assistant, in the sequence a candidate actually
   // works in: shape the profile, then manage resume and templates, then search,

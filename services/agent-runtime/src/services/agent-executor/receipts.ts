@@ -91,26 +91,7 @@ export function parseActionReceipts(value: unknown): AgentActionReceipt[] {
   }
   return value.map((candidate) => {
     const receipt = asRecord(candidate)
-    if (
-      !receipt
-      || typeof receipt.toolId !== 'string'
-      || !receipt.toolId.trim()
-      || typeof receipt.isError !== 'boolean'
-      || typeof receipt.content !== 'string'
-      || (receipt.actionKey !== undefined && (typeof receipt.actionKey !== 'string' || !/^[a-f0-9]{64}$/i.test(receipt.actionKey)))
-      || (receipt.fallbackForToolId !== undefined && (typeof receipt.fallbackForToolId !== 'string' || !receipt.fallbackForToolId.trim()))
-      || (receipt.resolvedToolId !== undefined && (typeof receipt.resolvedToolId !== 'string' || !receipt.resolvedToolId.trim()))
-      || (receipt.executionId !== undefined && (typeof receipt.executionId !== 'string' || !receipt.executionId.trim()))
-      || (receipt.operation !== undefined && (typeof receipt.operation !== 'string' || !receipt.operation.trim()))
-      || (receipt.providerRequestId !== undefined && (typeof receipt.providerRequestId !== 'string' || !receipt.providerRequestId.trim()))
-      || (receipt.outcomeKnown !== undefined && typeof receipt.outcomeKnown !== 'boolean')
-      || (receipt.reconciliation !== undefined && (typeof receipt.reconciliation !== 'object' || !receipt.reconciliation || Array.isArray(receipt.reconciliation)))
-      || (receipt.binding !== undefined && (typeof receipt.binding !== 'object' || !receipt.binding || Array.isArray(receipt.binding)))
-      || (receipt.outcome !== undefined && !OUTCOMES.includes(String(receipt.outcome)))
-      || (receipt.effectId !== undefined && (typeof receipt.effectId !== 'string' || !receipt.effectId.trim()))
-      || (receipt.effectStatus !== undefined && !['claimed', 'completed', 'uncertain', 'approval_pending'].includes(String(receipt.effectStatus)))
-      || (receipt.canonicalArgs !== undefined && (typeof receipt.canonicalArgs !== 'object' || !receipt.canonicalArgs || Array.isArray(receipt.canonicalArgs)))
-    ) {
+    if (!isValidReceiptCandidate(receipt)) {
       throw new Error('The saved progress for this task includes an invalid step record')
     }
     const semanticFailure = isToolFailurePayload(receipt.content)
@@ -150,4 +131,74 @@ export function parseActionReceipts(value: unknown): AgentActionReceipt[] {
       ...(Object.keys(binding).length > 0 ? { binding } : {}),
     }
   })
+}
+
+const OPTIONAL_RECEIPT_STRING_FIELDS = [
+  'fallbackForToolId',
+  'resolvedToolId',
+  'executionId',
+  'operation',
+  'providerRequestId',
+  'effectId',
+] as const
+
+const OPTIONAL_RECEIPT_OBJECT_FIELDS = [
+  'reconciliation',
+  'binding',
+  'canonicalArgs',
+] as const
+
+interface ValidReceiptCandidate extends Record<string, unknown> {
+  toolId: string
+  isError: boolean
+  content: string
+  actionKey?: string
+  fallbackForToolId?: string
+  resolvedToolId?: string
+  executionId?: string
+  operation?: string
+  providerRequestId?: string
+  outcomeKnown?: boolean
+  reconciliation?: Record<string, unknown>
+  binding?: Record<string, unknown>
+  outcome?: AgentActionOutcome
+  effectId?: string
+  effectStatus?: string
+  canonicalArgs?: Record<string, unknown>
+}
+
+/** Validates the shape of one persisted receipt candidate. */
+function isValidReceiptCandidate(receipt: Record<string, unknown> | undefined): receipt is ValidReceiptCandidate {
+  if (
+    !receipt
+    || typeof receipt.toolId !== 'string'
+    || !receipt.toolId.trim()
+    || typeof receipt.isError !== 'boolean'
+    || typeof receipt.content !== 'string'
+  ) {
+    return false
+  }
+  if (
+    receipt.actionKey !== undefined
+    && (typeof receipt.actionKey !== 'string' || !/^[a-f0-9]{64}$/i.test(receipt.actionKey))
+  ) {
+    return false
+  }
+  for (const field of OPTIONAL_RECEIPT_STRING_FIELDS) {
+    const value = receipt[field]
+    if (value !== undefined && (typeof value !== 'string' || !value.trim())) return false
+  }
+  if (receipt.outcomeKnown !== undefined && typeof receipt.outcomeKnown !== 'boolean') return false
+  for (const field of OPTIONAL_RECEIPT_OBJECT_FIELDS) {
+    const value = receipt[field]
+    if (value !== undefined && (typeof value !== 'object' || !value || Array.isArray(value))) return false
+  }
+  if (receipt.outcome !== undefined && !OUTCOMES.includes(String(receipt.outcome))) return false
+  if (
+    receipt.effectStatus !== undefined
+    && !['claimed', 'completed', 'uncertain', 'approval_pending'].includes(String(receipt.effectStatus))
+  ) {
+    return false
+  }
+  return true
 }

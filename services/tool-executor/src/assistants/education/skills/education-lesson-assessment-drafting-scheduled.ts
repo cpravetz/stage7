@@ -1,4 +1,6 @@
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
+import { serializePreamble } from '../../../adk/code-skill-factory/preamble-serializer';
+import { parseScheduledInput, buildDraftRecord, processCourse, buildSummary } from './education-lesson-assessment-drafting-scheduled-helpers';
 
 /**
  * Scheduled half of the education-lesson-assessment-drafting split.
@@ -45,74 +47,30 @@ export const LESSON_ASSESSMENT_DRAFTING_SCHEDULED = createDeclarativeCodeSkill({
     { kind: 'schedule', cron: '0 5 * * 1' },
   ],
   manifest: {},
+  preamble: serializePreamble([parseScheduledInput, buildDraftRecord, processCourse, buildSummary]),
   handler: async function handler(input, ctx) {
-    const courseIds = Array.isArray(ctx.config?.courseId) ? (ctx.config!.courseId as unknown[]).map(String) : [];
-    const gradeLevels = Array.isArray(ctx.config?.gradeLevels) ? (ctx.config!.gradeLevels as unknown[]).map(String) : [];
-    const cadence = typeof ctx.config?.cadence === 'string' ? ctx.config.cadence : null;
-    const runReason = typeof input?.runReason === 'string' ? input.runReason : 'schedule';
-
+    const { courseIds, gradeLevels, cadence, runReason } = parseScheduledInput(ctx, input);
     const drafts: Array<Record<string, any>> = ctx.store.load('drafts', []);
     const existingCourseIds = new Set(
       (drafts as Array<Record<string, any>>)
         .filter((d: Record<string, any>) => d?.courseId)
         .map((d: Record<string, any>) => String(d.courseId)),
     );
-
     const inScope: string[] = [];
     const outOfScope: string[] = [];
     const alreadyCovered: string[] = [];
     const gaps: string[] = [];
     const drafted: Array<Record<string, unknown>> = [];
-
     for (const courseId of courseIds) {
-      const course = ctx.store.load(courseId, null);
-      if (!course) {
-        outOfScope.push(courseId);
-        continue;
-      }
-      const grade = String(course.grade ?? course.gradeLevel ?? '');
-      if (gradeLevels.length && grade && !gradeLevels.includes(grade)) {
-        outOfScope.push(courseId);
-        continue;
-      }
+      const outcome = processCourse(courseId, ctx, existingCourseIds, gradeLevels, runReason, drafts);
+      if (outcome.kind === 'outOfScope') { outOfScope.push(courseId); continue; }
+      if (outcome.kind === 'alreadyCovered') { alreadyCovered.push(courseId); continue; }
       inScope.push(courseId);
-      if (existingCourseIds.has(courseId)) {
-        alreadyCovered.push(courseId);
-        continue;
-      }
       gaps.push(courseId);
-      const record = {
-        id: `draft_${courseId}_${Date.now()}`,
-        courseId,
-        task: 'quiz',
-        subject: course.subject ?? '',
-        grade,
-        topic: course.topic ?? course.title ?? '',
-        source: 'scheduled-sweep',
-        runReason,
-        createdAt: new Date().toISOString(),
-        // Flagged rather than implied: this draft is a placeholder outline from
-        // course metadata, not a teacher-reviewed assessment.
-        requiresTeacherReview: true,
-      };
-      drafts.push(record);
-      drafted.push({ courseId, draftId: record.id });
+      drafted.push({ courseId, draftId: outcome.draftId });
     }
-
     ctx.store.save('drafts', drafts);
-
-    const summary = {
-      runReason,
-      cadence,
-      gradeLevels,
-      configuredCourses: courseIds.length,
-      inScope: inScope.length,
-      outOfScope,
-      alreadyCovered,
-      gapsFilled: drafted.length,
-      drafted,
-    };
-
+    const summary = buildSummary(runReason, cadence, gradeLevels, courseIds, inScope, outOfScope, alreadyCovered, drafted);
     return {
       success: true,
       data: summary,

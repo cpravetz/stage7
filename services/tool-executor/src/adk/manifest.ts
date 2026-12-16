@@ -43,6 +43,73 @@ function requireString(
   return value;
 }
 
+function validateReservedKeys(raw: Record<string, unknown>, path: string, issues: ManifestIssue[]): void {
+  for (const key of RESERVED_MANIFEST_KEYS) {
+    if (key in raw) {
+      issues.push({
+        path: `${path}.${key}`,
+        message:
+          'approval and knowledge-delivery behaviour is not configurable here; the gate is derived from each Skill\'s confirmBeforeSend and static knowledge is always seeded into the Vector Knowledge Store',
+      });
+    }
+  }
+}
+
+function extractRequiredStrings(
+  raw: Record<string, unknown>,
+  path: string,
+  issues: ManifestIssue[],
+): { id?: string; name?: string; description?: string; version?: string } {
+  const id = requireString(raw, 'id', path, issues);
+  const name = requireString(raw, 'name', path, issues);
+  const description = requireString(raw, 'description', path, issues);
+  const version = requireString(raw, 'version', path, issues);
+  return { id, name, description, version };
+}
+
+function validateVersion(version: string | undefined, path: string, issues: ManifestIssue[]): void {
+  if (version !== undefined && !SEMVER.test(version)) {
+    issues.push({ path: `${path}.version`, message: `must be a semantic version, got "${version}"` });
+  }
+}
+
+function validateIdFormat(id: string | undefined, path: string, issues: ManifestIssue[]): void {
+  if (id !== undefined && !/^[a-z][a-z0-9-]*$/.test(id)) {
+    issues.push({ path: `${path}.id`, message: 'must be a lowercase kebab-case identifier matching its folder name' });
+  }
+}
+
+function validateDomainKnowledgeFiles(raw: Record<string, unknown>, path: string, issues: ManifestIssue[]): string[] | undefined {
+  const domainKnowledgeFilesRaw = raw.domainKnowledgeFiles;
+  if (!Array.isArray(domainKnowledgeFilesRaw) || domainKnowledgeFilesRaw.length === 0) {
+    issues.push({ path: `${path}.domainKnowledgeFiles`, message: 'must be a non-empty array of knowledge/ paths' });
+    return undefined;
+  }
+  const validFiles: string[] = [];
+  for (const entry of domainKnowledgeFilesRaw) {
+    if (typeof entry !== 'string' || entry.trim() === '') {
+      issues.push({ path: `${path}.domainKnowledgeFiles`, message: 'every entry must be a non-empty path string' });
+      continue;
+    }
+    if (entry.startsWith('/') || entry.includes('..') || !entry.startsWith(`${KNOWLEDGE_DIRNAME}/`)) {
+      issues.push({
+        path: `${path}.domainKnowledgeFiles`,
+        message: `"${entry}" must be a folder-relative path inside ${KNOWLEDGE_DIRNAME}/`,
+      });
+    }
+    validFiles.push(entry);
+  }
+  return validFiles;
+}
+
+function validatePolicies(raw: Record<string, unknown>, path: string, issues: ManifestIssue[]): Record<string, unknown> | undefined {
+  if ('policies' in raw && !isPlainObject(raw.policies)) {
+    issues.push({ path: `${path}.policies`, message: 'must be an object when present' });
+    return undefined;
+  }
+  return isPlainObject(raw.policies) ? raw.policies : undefined;
+}
+
 /**
  * Validates a parsed manifest and returns the typed shape, or `null` when the
  * manifest cannot be used.
@@ -58,50 +125,12 @@ export function parseManifest(raw: unknown, path = MANIFEST_FILENAME): { manifes
     return { issues: [{ path, message: 'assistant.json must contain a JSON object' }] };
   }
 
-  for (const key of RESERVED_MANIFEST_KEYS) {
-    if (key in raw) {
-      issues.push({
-        path: `${path}.${key}`,
-        message:
-          'approval and knowledge-delivery behaviour is not configurable here; the gate is derived from each Skill’s confirmBeforeSend and static knowledge is always seeded into the Vector Knowledge Store',
-      });
-    }
-  }
-
-  const id = requireString(raw, 'id', path, issues);
-  const name = requireString(raw, 'name', path, issues);
-  const description = requireString(raw, 'description', path, issues);
-  const version = requireString(raw, 'version', path, issues);
-
-  if (version !== undefined && !SEMVER.test(version)) {
-    issues.push({ path: `${path}.version`, message: `must be a semantic version, got "${version}"` });
-  }
-
-  if (id !== undefined && !/^[a-z][a-z0-9-]*$/.test(id)) {
-    issues.push({ path: `${path}.id`, message: 'must be a lowercase kebab-case identifier matching its folder name' });
-  }
-
-  const domainKnowledgeFilesRaw = raw.domainKnowledgeFiles;
-  if (!Array.isArray(domainKnowledgeFilesRaw) || domainKnowledgeFilesRaw.length === 0) {
-    issues.push({ path: `${path}.domainKnowledgeFiles`, message: 'must be a non-empty array of knowledge/ paths' });
-  } else {
-    for (const entry of domainKnowledgeFilesRaw) {
-      if (typeof entry !== 'string' || entry.trim() === '') {
-        issues.push({ path: `${path}.domainKnowledgeFiles`, message: 'every entry must be a non-empty path string' });
-        continue;
-      }
-      if (entry.startsWith('/') || entry.includes('..') || !entry.startsWith(`${KNOWLEDGE_DIRNAME}/`)) {
-        issues.push({
-          path: `${path}.domainKnowledgeFiles`,
-          message: `"${entry}" must be a folder-relative path inside ${KNOWLEDGE_DIRNAME}/`,
-        });
-      }
-    }
-  }
-
-  if ('policies' in raw && !isPlainObject(raw.policies)) {
-    issues.push({ path: `${path}.policies`, message: 'must be an object when present' });
-  }
+  validateReservedKeys(raw, path, issues);
+  const { id, name, description, version } = extractRequiredStrings(raw, path, issues);
+  validateVersion(version, path, issues);
+  validateIdFormat(id, path, issues);
+  const domainKnowledgeFiles = validateDomainKnowledgeFiles(raw, path, issues);
+  const policies = validatePolicies(raw, path, issues);
 
   if (issues.length > 0) return { issues };
 
@@ -112,8 +141,8 @@ export function parseManifest(raw: unknown, path = MANIFEST_FILENAME): { manifes
       name: name as string,
       description: description as string,
       version: version as string,
-      domainKnowledgeFiles: [...(domainKnowledgeFilesRaw as string[])],
-      ...(isPlainObject(raw.policies) ? { policies: raw.policies } : {}),
+      domainKnowledgeFiles: [...(domainKnowledgeFiles as string[])],
+      ...(policies ? { policies } : {}),
     },
   };
 }

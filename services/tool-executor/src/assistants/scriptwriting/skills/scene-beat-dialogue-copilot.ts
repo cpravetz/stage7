@@ -1,6 +1,17 @@
 import { SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
 import { extractJsonObject } from '../../../adk/resilience';
+import { SCENE_BEAT_PREAMBLE } from './scene-beat-dialogue/preamble';
+
+// Preamble-injected helpers (sandbox IIFE scope).
+declare function unwrapDelegated(res: any): any;
+declare function withDeadline(promise: any, ms: number): Promise<any>;
+declare function scenesFromPayload(payload: any, extractJsonObject: (text: string) => any): any;
+declare function renderScreenplay(list: any[]): string;
+declare function outlineText(list: any[], ctx: { topic: string; logline: string; place: string; cast: string[] }): string;
+declare function countSceneWords(scenes: any[]): number;
+declare function buildActBreakdown(scenes: any[], estimatedPages: number): any[];
+declare function actBreakdownText(acts: any[], sceneCount: number, estimatedPages: number, estimatedRuntime: number): string;
 
 const SCENE_BEAT_DIALOGUE_INPUT = {
   type: 'object',
@@ -68,6 +79,7 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
   ],
   domainKnowledge: 'Screenwriting craft, scene structure, dialogue writing, beat sheets',
   isSkill: true,
+  preamble: SCENE_BEAT_PREAMBLE,
   manifest: {
     lowerOrderTools: ['scriptwriting-scene-beat-generator'],
     actionLabel: 'Generate scene & beat outline',
@@ -148,65 +160,6 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
       return rosterPath;
     }
 
-    function unwrapDelegated(res: any) {
-      if (!res || typeof res !== 'object') return null;
-      if (res.status === 'failed') return null;
-      if (res.success === false) return null;
-      if (res.success === true) {
-        const data = res.data;
-        if (data && typeof data === 'object') return data;
-        return data != null ? { summary: data } : null;
-      }
-      if (res.status === 'completed') {
-        const out = res.output;
-        if (out && typeof out === 'object') {
-          if (out.success === false) return null;
-          return (out.data && typeof out.data === 'object') ? out.data : out;
-        }
-        if (typeof out === 'string' && out.trim()) return { summary: out };
-      }
-      return null;
-    }
-
-    function delegatedText(payload: any) {
-      if (!payload) return null;
-      if (typeof payload === 'string') return cleanDelegatedText(payload);
-      if (typeof payload !== 'object') return null;
-      if (typeof payload.summary === 'string' && payload.summary.trim()) return cleanDelegatedText(payload.summary);
-      if (typeof payload._raw === 'string' && payload._raw.trim()) return cleanDelegatedText(payload._raw);
-      return null;
-    }
-
-    function cleanDelegatedText(text: string) {
-      if (!text) return null;
-      let body = text;
-      const thinkingIdx = body.indexOf('Thinking Process:');
-      if (thinkingIdx >= 0) {
-        const nextSection = body.indexOf('\n\n', thinkingIdx);
-        if (nextSection < 0) return null;
-        body = body.slice(nextSection + 2);
-      }
-      const selfCheckIdx = body.indexOf('Self-Check:');
-      if (selfCheckIdx >= 0) body = body.slice(0, selfCheckIdx);
-      const hallucinationIdx = body.indexOf('Hallucination');
-      if (hallucinationIdx >= 0 && /hallucinat/i.test(body.slice(hallucinationIdx))) {
-        body = body.slice(0, hallucinationIdx);
-      }
-      body = body.trim();
-      return body ? body : null;
-    }
-
-    function withDeadline(promise: any, ms: number) {
-      return new Promise(function (resolve) {
-        let done = false;
-        const timer = setTimeout(function () { if (!done) { done = true; resolve(null); } }, ms);
-        Promise.resolve(promise).then(
-          function (v) { if (!done) { done = true; clearTimeout(timer); resolve(v); } },
-          function () { if (!done) { done = true; clearTimeout(timer); resolve(null); } }
-        );
-      });
-    }
-
     function brainBaseUrl() {
       return String(ctx.config?.brainEndpoint || 'http://brain:3100').trim();
     }
@@ -230,15 +183,6 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
       } catch (e) {
         return null;
       }
-    }
-
-    function scenesFromPayload(payload: any) {
-      if (!payload || typeof payload !== 'object') return null;
-      if (Array.isArray(payload.scenes) && payload.scenes.length > 0) return payload.scenes;
-      const text = delegatedText(payload);
-      if (!text) return null;
-      const parsed = extractJsonObject(text);
-      return parsed && Array.isArray(parsed.scenes) && parsed.scenes.length > 0 ? parsed.scenes : null;
     }
 
     const SKILL_BUDGET_MS = Number(ctx.config?.skillBudgetMs) > 0
@@ -278,7 +222,7 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
       try {
         const raw = await withDeadline(ctx.delegate('scriptwriting-scene-beat-generator', toolInput), DELEGATED_TIMEOUT_MS);
         const payload = unwrapDelegated(raw);
-        scenes = scenesFromPayload(payload);
+        scenes = scenesFromPayload(payload, extractJsonObject);
         if (scenes) delegatedTo.push('scriptwriting-scene-beat-generator');
       } catch (e) {
         scenes = null;
@@ -286,7 +230,7 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
 
       if (!scenes || !scenes.length) {
         const direct = await callBrain(brainPrompt);
-        scenes = scenesFromPayload({ summary: direct });
+        scenes = scenesFromPayload({ summary: direct }, extractJsonObject);
         if (scenes) brainBacked.push('scene-beat-generator');
       }
 
@@ -336,83 +280,15 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
         missing.push('Generated via direct brain call (' + brainBacked.join(', ') + ').');
       }
 
-      function renderScreenplay(list: any) {
-        return list.map(function (scene: any) {
-          const parts = [scene.slug || '', '', scene.action || '', ''];
-          (scene.dialogue || []).forEach(function (d: any) {
-            if (d.parenthetical) {
-              parts.push(d.parenthetical);
-              parts.push(d.line);
-            } else {
-              parts.push(d.character || '');
-              parts.push(d.line);
-            }
-            parts.push('');
-          });
-          if (scene.transition) {
-            parts.push(scene.transition);
-            parts.push('');
-          }
-          return parts.join('\n');
-        }).join('\n');
-      }
-
       const formattedScreenplay = renderScreenplay(scenes);
 
-      function outlineText(list: any) {
-        const lines: string[] = [];
-        lines.push('Topic: ' + topic);
-        if (logline) lines.push('Logline: ' + logline);
-        lines.push('Setting: ' + place + '   Cast: ' + cast.join(', '));
-        lines.push('Scenes: ' + list.length);
-        lines.push('');
-        list.forEach(function (scene: any) {
-          lines.push('SCENE ' + scene.number + ' - Act ' + scene.act + ' - ' + String(scene.storyBeat || '').toUpperCase() + ' - ' + (scene.pacing || ''));
-          lines.push('  ' + (scene.slug || ''));
-          lines.push('  Purpose: ' + (scene.purpose || ''));
-          lines.push('  Beats:');
-          (scene.beats || []).forEach(function (b: any, i: number) { lines.push('    ' + (i + 1) + '. ' + b); });
-          lines.push('  Dialogue:');
-          (scene.dialogue || []).forEach(function (d: any) {
-            lines.push('    ' + (d.character || '') + (d.parenthetical ? ' ' + d.parenthetical : ''));
-            lines.push('      ' + d.line);
-          });
-          lines.push('  ' + (scene.transition || ''));
-          lines.push('');
-        });
-        return lines.join('\n');
-      }
-      const outlineBody = outlineText(scenes);
+      const outlineBody = outlineText(scenes, { topic: topic, logline: logline, place: place, cast: cast });
 
-      const totalWords = scenes.reduce(function (sum: number, s: any) {
-        const words = (s.action || '').split(/\s+/).filter(Boolean).length
-          + (s.dialogue || []).reduce(function (s2: number, d: any) { return s2 + (d.line || '').split(/\s+/).filter(Boolean).length; }, 0);
-        return sum + words;
-      }, 0);
+      const totalWords = countSceneWords(scenes);
       const estimatedPages = Math.round((totalWords / 180) * 100) / 100;
       const estimatedRuntime = Math.round(estimatedPages * 8 * 10) / 10;
 
-      const actBreakdown = [1, 2, 3].map(function (act: number) {
-        const inAct = scenes.filter(function (s: any) { return s.act === act; });
-        return {
-          act: act,
-          sceneNumbers: inAct.map(function (s: any) { return s.number; }),
-          sceneCount: inAct.length,
-          pageShare: estimatedPages > 0
-            ? Math.round((inAct.reduce(function (sum: number, s: any) { return sum + ((s.action || '').length / 180); }, 0) / estimatedPages) * 100)
-            : 0,
-        };
-      }).filter(function (a: any) { return a.sceneCount > 0; });
-
-      function actBreakdownText(acts: any) {
-        const lines: string[] = [];
-        lines.push('Act breakdown across ' + scenes.length + ' scenes (~' + estimatedPages + ' pages, ~' + estimatedRuntime + ' min runtime):');
-        lines.push('');
-        acts.forEach(function (a: any) {
-          lines.push('Act ' + a.act + ': scenes ' + a.sceneNumbers.join(', ') + ' (' + a.sceneCount + ' scenes, ' + a.pageShare + '% of pages)');
-        });
-        return lines.join('\n');
-      }
+      const actBreakdown = buildActBreakdown(scenes, estimatedPages);
 
       const notes: string[] = [];
       if (!logline) {
@@ -451,7 +327,7 @@ export const SCENE_BEAT_DIALOGUE_COPILOT = createDeclarativeCodeSkill({
       const present = [];
       present.push({ id: 'screenplay', title: 'Formatted Screenplay', kind: 'text', body: formattedScreenplay || '(No screenplay available.)' });
       present.push({ id: 'scene-outline', title: 'Scene & Beat Outline', kind: 'text', body: outlineBody || '(No outline available.)' });
-      present.push({ id: 'act-breakdown', title: 'Act Breakdown', kind: 'text', body: actBreakdownText(actBreakdown) || '(No act breakdown available.)' });
+      present.push({ id: 'act-breakdown', title: 'Act Breakdown', kind: 'text', body: actBreakdownText(actBreakdown, scenes.length, estimatedPages, estimatedRuntime) || '(No act breakdown available.)' });
 
       return { success: true, status: 'ok', data: result, error: null, present: present };
     })();

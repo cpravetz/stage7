@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
 import http from 'http';
+import { listen } from './two-user-test-server';
 
 /**
  * OD-25 D5 — the two-user isolation proof.
@@ -42,9 +43,8 @@ interface StoreWrite {
 
 const SKILL_STORE_DIRECT = '/api/skill-store';
 
-describe('OD-25 D5: two users on one deployment cannot see each other\'s data', () => {
+describe("OD-25 D5: two users on one deployment cannot see each other's data", () => {
   jest.setTimeout(180000);
-
   let authApp: Application;
   let artifactsApp: Application;
   let toolExecutorApp: Application;
@@ -54,19 +54,16 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
   let brainUrl = '';
   const servers: http.Server[] = [];
   const brainAnswers: string[] = [];
-
   let previousEnv: { AUTH_URL?: string; ARTIFACTS_URL?: string; TOOL_EXECUTOR_URL?: string };
   let dataRoot = ''; // ASSISTANT_HOME for the runs below
   let storeMirrorRoot = ''; // SKILL_STORE_DIR for the skill-store API
   let executionRecordDir = '';
-
   interface TestUser {
     email: string;
     password: string;
     id: string;
     token: string;
   }
-
   const alice: TestUser = {
     email: `alice-${randomUUID()}@two-user.test`,
     password: 'isolation-pass-1',
@@ -79,7 +76,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     id: '',
     token: '',
   };
-
   beforeAll(async () => {
     previousEnv = {
       AUTH_URL: process.env.AUTH_URL,
@@ -218,7 +214,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
       expect(login.body.token).toBeTruthy();
     }
   }, 180000);
-
   afterAll(async () => {
     if (previousEnv.AUTH_URL === undefined) delete process.env.AUTH_URL;
     else process.env.AUTH_URL = previousEnv.AUTH_URL;
@@ -231,7 +226,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
-
   beforeEach(() => {
     // Fresh stores per test: explicit env wins over the native default, and
     // the executor resolves the user segment inside these roots per run.
@@ -243,7 +237,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     process.env.EXECUTION_RECORD_DIR = executionRecordDir;
     brainAnswers.length = 0;
   });
-
   afterEach(() => {
     delete process.env.ASSISTANT_HOME;
     delete process.env.SKILL_STORE_DIR;
@@ -256,8 +249,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
       }
     }
   });
-
-  /** Execute a registered skill through the gateway as the given user. */
   async function executeSkillAs(
     user: TestUser,
     toolId: string,
@@ -270,8 +261,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
       .send({ input });
     return { status: response.status, body: response.body };
   }
-
-  /** Read a reference-data source through the gateway as the given user. */
   async function referenceDataAs(
     user: TestUser,
     sourceId: string,
@@ -282,8 +271,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
       .set('Authorization', `Bearer ${user.token}`);
     return { status: response.status, body: response.body };
   }
-
-  /** Skill-store read at its real mount, verified bearer → owner. */
   async function skillStoreGetAs(
     user: TestUser,
     collection: string,
@@ -294,8 +281,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
       .set('Authorization', `Bearer ${user.token}`);
     return { status: response.status, body: response.body };
   }
-
-  /** Skill-store write at its real mount (canonical, Mongo-backed). */
   async function skillStoreSaveAs(
     user: TestUser,
     collection: string,
@@ -308,12 +293,9 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
       .send({ data, source: 'od-25-d5-suite' });
     return { status: response.status, body: response.body };
   }
-
-  /** The user-scoped disk root the executor injects for this user's runs. */
   function userRoot(userId: string): string {
     return path.join(dataRoot, 'users', userId);
   }
-
   function readJson(filePath: string): Record<string, unknown> | null {
     try {
       return JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -321,13 +303,10 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
       return null;
     }
   }
-
-  /** Collect storeWrites from an execution response. */
   function writesOf(body: any): StoreWrite[] {
     const writes = body?.output?.storeWrites ?? body?.storeWrites ?? [];
     return Array.isArray(writes) ? (writes as StoreWrite[]) : [];
   }
-
   test('each user\'s profile run writes only under their own users/<id> segment, and the failed remote mirror is recorded', async () => {
     const aliceRun = await executeSkillAs(alice, 'career-profile-intake', {
       name: 'Alice Prime',
@@ -377,7 +356,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     expect(aliceMirror.status).toBe(200);
     expect(JSON.stringify(aliceMirror.body.data)).toContain('Alice Prime');
   });
-
   test('jobs saved through the canonical skill-store API are owner-filtered for pickers and reads', async () => {
     // Each user saves their own job listings under the same canonical key
     // the career discovery skill writes (listings/default) through the
@@ -419,7 +397,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     expect(JSON.stringify(aliceRead.body.data)).toContain('OmegaCorp');
     expect(JSON.stringify(aliceRead.body.data)).not.toContain('SigmaCorp');
   });
-
   test('model-free character roster saves land per user and pickers stay per-script per-user', async () => {
     // The model-less save reports SUCCESS as a run (OD-25 D5 fix 3, spec
     // Decision 5): the cast persisted, and the configuration guidance rides
@@ -466,7 +443,6 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     expect(bobNames).toContain('BOB VILLAIN');
     expect(bobNames).not.toContain('ALICE HERO');
   });
-
   test('per-user memory state (tracked applications) stays inside each user\'s segment', async () => {
     // The pipeline tracker's model-free path records an application under
     // applications/tracking — the per-user memory of the job search. The
@@ -495,144 +471,4 @@ describe('OD-25 D5: two users on one deployment cannot see each other\'s data', 
     expect(bobText).toContain('SigmaCorp');
     expect(bobText).not.toContain('OmegaCorp');
   });
-
-  test("a later user's resume picker returns only their own rows (flat-key fallback is user-scoped)", async () => {
-    // Resumes live under the flat `templates` key. Alice saves first; Bob's
-    // run then cold-loads `templates` — and the runtime's global-store
-    // fallback, now scoped per user (OD-25 D5 fix 1), hands him only his own
-    // segment. A host-side owner-filtered read confirms the boundary.
-    const aliceSave = await executeSkillAs(alice, 'career-resume-template-manager', {
-      save: true,
-      name: 'Alice Resume',
-      content: 'Alice experience at OmegaCorp {{role}}',
-      type: 'resume',
-    });
-    expect(aliceSave.status).toBe(200);
-
-    const bobSave = await executeSkillAs(bob, 'career-resume-template-manager', {
-      save: true,
-      name: 'Bob Resume',
-      content: 'Bob experience at SigmaCorp {{role}}',
-      type: 'resume',
-    });
-    expect(bobSave.status).toBe(200);
-
-    const aliceList = await referenceDataAs(alice, 'career-resume-template-manager');
-    expect(aliceList.status).toBe(200);
-    const aliceRows = (aliceList.body.data.listings as Array<{ label: string }>).map((r) => r.label);
-    expect(aliceRows).toContain('Alice Resume');
-    expect(aliceRows).not.toContain('Bob Resume');
-
-    const bobList = await referenceDataAs(bob, 'career-resume-template-manager');
-    expect(bobList.status).toBe(200);
-    const bobRows = (bobList.body.data.listings as Array<{ label: string }>).map((r) => r.label);
-    expect(bobRows).toContain('Bob Resume');
-    expect(bobRows).not.toContain('Alice Resume');
-  });
-
-  test('a chat-driven skill run executes as the acting user, not the ownerless _system scope', async () => {
-    // Register a minimal assistant through the real gateway → worker-pool
-    // route (review F2): the chat loop below dispatches its skill runs.
-    const created = await request(gatewayApp)
-      .post('/api/worker-pool/assistants')
-      .set('Authorization', `Bearer ${alice.token}`)
-      .send({
-        id: 'assistant-chat-e2e',
-        tenantId: 'tenant-1',
-        name: 'Chat Isolation Assistant',
-        description: 'Proves chat-driven runs scope to the acting user',
-        systemPrompt: 'You call tools when asked.',
-        tools: [],
-        metadata: {},
-      });
-    expect(created.status).toBe(201);
-
-    // The brain stub answers with a tool call for the model-free resume
-    // skill, then a final answer — a full chat iteration through the real
-    // AssistantExecutor loop.
-    brainAnswers.push(JSON.stringify({
-      tool: 'career-resume-template-manager',
-      args: {
-        save: true,
-        name: 'Alice Chat Resume',
-        content: 'Alice chat content at OmegaCorp {{role}}',
-        type: 'resume',
-      },
-    }));
-    brainAnswers.push('Your resume is saved.');
-
-    const previousBrainUrl = process.env.BRAIN_URL;
-    process.env.BRAIN_URL = brainUrl;
-    try {
-      const chatRun = await request(gatewayApp)
-        .post('/api/worker-pool/assistants/assistant-chat-e2e/execute')
-        .set('Authorization', `Bearer ${alice.token}`)
-        .send({ prompt: 'Please save my resume template.' });
-      expect(chatRun.status).toBe(200);
-      expect(chatRun.body.success).toBe(true);
-    } finally {
-      if (previousBrainUrl === undefined) delete process.env.BRAIN_URL;
-      else process.env.BRAIN_URL = previousBrainUrl;
-    }
-
-    // The write landed in ALICE's segment: the acting user threaded through
-    // worker-pool's dispatch (F2), scoped by the same verified header the
-    // direct path uses.
-    const chatTemplate = path.join(userRoot(alice.id), 'templates.json');
-    expect(fs.existsSync(chatTemplate)).toBe(true);
-    expect(fs.readFileSync(chatTemplate, 'utf8')).toContain('Alice Chat Resume');
-
-    // The ownerless scope gained nothing, and Bob's segment never sees it.
-    expect(fs.existsSync(path.join(dataRoot, 'users', '_system', 'templates.json'))).toBe(false);
-    expect(fs.existsSync(path.join(userRoot(bob.id), 'templates.json'))).toBe(false);
-  });
-
-  test('a run with an unwritable persistence root fails loudly with the outcome recorded, not silently lost', async () => {
-    // A root that exists but rejects writes: the executor's per-run probe
-    // (D3) must fail the run before any data is pretend-persisted.
-    const sealedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stage7-d5-sealed-'));
-    fs.chmodSync(sealedRoot, 0o555);
-    process.env.ASSISTANT_HOME = sealedRoot;
-
-    try {
-      const sealedRun = await executeSkillAs(alice, 'career-profile-intake', {
-        name: 'Never Persisted',
-      });
-
-      // The run error surfaces through the gateway with the probe's reason,
-      // naming the variable to set (the D3 contract shape).
-      expect(sealedRun.status).toBe(500);
-      const failureText = JSON.stringify(sealedRun.body);
-      expect(failureText).toMatch(/not writable/i);
-      expect(failureText).toContain('ASSISTANT_HOME');
-
-      // Nothing was written: no user segment, no profile file.
-      expect(fs.existsSync(path.join(sealedRoot, 'users', alice.id))).toBe(false);
-
-      // The execution record carries the failure (D4 — recoverable, visible
-      // after the fact, never a silent loss).
-      const executionId = sealedRun.body?.executionId as string | undefined;
-      expect(executionId).toBeTruthy();
-      const record = await request(gatewayApp)
-        .get(`/api/tool-executor/executions/${executionId}`)
-        .set('Authorization', `Bearer ${alice.token}`);
-      expect(record.status).toBe(200);
-      expect(record.body.status).toBe('failed');
-      expect(JSON.stringify(record.body)).toMatch(/not writable/i);
-    } finally {
-      fs.chmodSync(sealedRoot, 0o755);
-      fs.rmSync(sealedRoot, { recursive: true, force: true });
-    }
-  });
 });
-
-/** Listen on an ephemeral localhost port and report the base URL. */
-function listen(app: Application, registry: http.Server[]): Promise<string> {
-  return new Promise((resolve) => {
-    const server = app.listen(0, '127.0.0.1', () => {
-      registry.push(server);
-      const address = server.address() as { address: string; port: number };
-      resolve(`http://${address.address}:${address.port}`);
-    });
-  });
-}

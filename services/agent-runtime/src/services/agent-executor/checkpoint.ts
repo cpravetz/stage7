@@ -4,11 +4,34 @@ import { compactReceiptForPersistence, parseActionReceipts } from './receipts'
 import type { AgentExecutionCheckpoint } from './types'
 import { asRecord } from './util'
 
-export function parseAgentExecutionCheckpoint(value: unknown): AgentExecutionCheckpoint | undefined {
-  if (value === undefined || value === null) return undefined
-  const checkpoint = asRecord(value)
-  const isCount = (candidate: unknown): candidate is number =>
-    typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0
+const isCount = (candidate: unknown): candidate is number =>
+  typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0
+
+interface CheckpointHeader {
+  version: 1 | 2 | 3
+  history: unknown[]
+  tokensUsed: number
+  toolCalls: number
+  brainCalls: number
+  completionTokensReserved: number
+  delegations: number
+  repeatedActionCount: number
+  lastAction: string
+  actionReceipts?: unknown
+  pendingAction?: unknown
+  finalOutput?: unknown
+  incompleteReason?: unknown
+  lastRequestId?: unknown
+  tainted?: unknown
+  taintReasons?: unknown
+  effectLedger?: unknown
+  pendingActionRequest?: unknown
+  runMetrics?: unknown
+  [key: string]: unknown
+}
+
+/** Validates the checkpoint header (version, counters, lastAction). */
+function assertCheckpointHeader(checkpoint: Record<string, unknown> | undefined): asserts checkpoint is CheckpointHeader {
   if (
     (checkpoint?.version !== 1 && checkpoint?.version !== 2 && checkpoint?.version !== 3)
     || !Array.isArray(checkpoint.history)
@@ -22,19 +45,23 @@ export function parseAgentExecutionCheckpoint(value: unknown): AgentExecutionChe
   ) {
     throw new Error('The saved progress for this task is not supported or could not be read')
   }
+}
 
-  const history: AgentExecutionCheckpoint['history'] = checkpoint.history.map((message) => {
+/** Validates and normalizes the persisted conversation history. */
+function parseCheckpointHistory(raw: unknown[]): AgentExecutionCheckpoint['history'] {
+  return raw.map((message) => {
     const item = asRecord(message)
     const role = item?.role
     const content = item?.content
-    if (
-      (role !== 'user' && role !== 'assistant')
-      || typeof content !== 'string'
-    ) {
+    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') {
       throw new Error('The saved progress for this task includes an invalid conversation entry')
     }
     return { role, content }
   })
+}
+
+/** Validates the optional string fields of a checkpoint. */
+function assertOptionalStrings(checkpoint: Record<string, unknown>): void {
   if (checkpoint.pendingAction !== undefined && typeof checkpoint.pendingAction !== 'string') {
     throw new Error('The saved progress for this task includes an invalid pending action')
   }
@@ -44,6 +71,14 @@ export function parseAgentExecutionCheckpoint(value: unknown): AgentExecutionChe
   if (checkpoint.incompleteReason !== undefined && typeof checkpoint.incompleteReason !== 'string') {
     throw new Error('The saved progress for this task includes an invalid incomplete reason')
   }
+}
+
+export function parseAgentExecutionCheckpoint(value: unknown): AgentExecutionCheckpoint | undefined {
+  if (value === undefined || value === null) return undefined
+  const checkpoint = asRecord(value)
+  assertCheckpointHeader(checkpoint)
+  const history = parseCheckpointHistory(checkpoint.history)
+  assertOptionalStrings(checkpoint)
 
   return {
     version: checkpoint.version,

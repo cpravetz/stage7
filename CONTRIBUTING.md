@@ -99,7 +99,10 @@ npm run lint:md
 
 The full root test suite may require Docker, Redis, MongoDB, Bubblewrap, or provider configuration
 depending on the tests selected. If a test is environment-dependent, document that requirement in
-the pull request.
+the pull request. The root test scripts enable Node's experimental VM modules for the MongoDB
+driver. When running a workspace's Jest script directly, set
+`NODE_OPTIONS=--experimental-vm-modules` (on Windows PowerShell, use
+`$env:NODE_OPTIONS = '--experimental-vm-modules'`) before invoking it.
 
 ### Assistant and skill changes
 
