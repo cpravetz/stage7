@@ -10,14 +10,15 @@ import { outputRenderValue } from './valueRenderer';
 interface SchemaFieldsProps {
   data: Record<string, unknown>;
   outputSchema: Record<string, unknown> | undefined;
+  fallback: ReactNode;
 }
 
-export const SchemaFields = ({ data, outputSchema }: SchemaFieldsProps): ReactNode => {
+export const SchemaFields = ({ data, outputSchema, fallback }: SchemaFieldsProps): ReactNode => {
   const properties = outputGetSchemaProperties(outputSchema);
   const schemaKeys = Object.keys(properties).filter(
     (k) => !k.startsWith('_') && !ENVELOPE_KEYS.has(k) && data[k] !== undefined,
   );
-  if (schemaKeys.length === 0) return null;
+  if (schemaKeys.length === 0) return fallback;
   return (
     <div className="skill-result success">
       {schemaKeys.map((key) => {

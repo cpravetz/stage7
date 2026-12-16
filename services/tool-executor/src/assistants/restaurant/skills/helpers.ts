@@ -24,10 +24,24 @@ export function buildFailResponse(status: string, message: string, title: string
   };
 }
 
-export function buildDoneResponse(success: boolean, status: string, bodyLines: string[], dataExtra: any = {}) {
+export function buildDoneResponse(
+  success: boolean,
+  status: string,
+  bodyLines: string[],
+  steps: { stepsAttempted: string[]; stepsSucceeded: string[]; stepsFailed: string[]; stepsUnavailable: string[]; stepStatus: Record<string, string> },
+  dataExtra: any = {}
+) {
   const body = bodyLines.join(NL);
   const data = Object.assign(
-    { stepsAttempted: [], stepsSucceeded: [], stepsFailed: [], stepsUnavailable: [], stepStatus: {}, coverage: { attempted: 0, succeeded: 0, failed: 0, unavailable: 0 } },
+    {
+      ...steps,
+      coverage: {
+        attempted: steps.stepsAttempted.length,
+        succeeded: steps.stepsSucceeded.length,
+        failed: steps.stepsFailed.length,
+        unavailable: steps.stepsUnavailable.length,
+      },
+    },
     dataExtra
   );
   return {

@@ -11,7 +11,7 @@ import {
   ModelCooldownManager,
 } from '../ModelCooldownManager';
 import { withProviderTimeout } from './timeouts';
-import type { CompletionOptions, CompletionResult } from '../../BrainService';
+import type { CompletionResult } from '../../BrainService';
 import type { CompletionRequest, CompletionResponse } from '../../../providers/Provider';
 import type { ModelRouter } from '../../ModelRouter';
 import type { ProviderManager } from '../ProviderManager';
@@ -22,18 +22,8 @@ import type { Candidate, CompletionAttemptContext } from './CompletionAttemptCon
 import { buildCompletionRequest } from './request-building';
 import { buildResult, estimateCost, processSuccess } from './response-processing';
 import { classifyError, handleNoCandidates, throwFinalError } from './error-handling';
-import { enforceSpendLimit, refundSpend } from './spend-usage';
 
 export interface ProviderRouterRunServices {
-  spendLimiter: {
-    enforceSpendLimit(
-      prompt: string,
-      options: CompletionOptions,
-      startTime: number,
-      promptPreview: string,
-      router: ModelRouter,
-    ): Promise<SpendReservation | null>;
-  };
   spendGate: {
     refund(reservation: SpendReservation): void;
     reconcile(reservation: SpendReservation, estimatedCost: number | undefined): void;
@@ -89,8 +79,6 @@ export class ProviderRouter {
         brainLogService: services.brainLogService,
       });
     }
-
-    await enforceSpendLimit(ctx, { spendLimiter: services.spendLimiter, brainLogService: services.brainLogService }, this.router);
 
     for (const candidate of ctx.candidates) {
       if (Date.now() >= ctx.completionDeadline) {

@@ -1,5 +1,5 @@
 import { getSpendGate, SpendLimitReachedError } from '../services/SpendGate';
-import { brainInstance } from '../utils/sharedInstance';
+import { BrainService } from '../services/BrainService';
 import { spendLimitsSettings } from '@stage7/shared';
 import { dropTestDb, useSpendTestDb } from './spend-test-support';
 import type { LLMProvider, CompletionRequest, CompletionResponse } from '../providers/Provider';
@@ -43,19 +43,13 @@ function fakeProvider(): LLMProvider {
   } as unknown as LLMProvider;
 }
 
-function stubRouter(provider: LLMProvider): void {
-  const router = {
-    getCandidates: jest.fn().mockReturnValue([{ model: MODEL }]),
-    setPerformanceMetrics: jest.fn(),
-    listModels: jest.fn().mockReturnValue([MODEL]),
-    updateProviderHealth: jest.fn(),
-    registerModels: jest.fn(),
-    registerModel: jest.fn(),
-  };
+function stubRouter(brain: BrainService, provider: LLMProvider): void {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (brainInstance as any).router = router;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (brainInstance as any).providers = [provider];
+  const { router, providerManager } = (brain as any).facade;
+  jest.spyOn(router, 'getCandidates').mockReturnValue([{ model: MODEL, score: 1 }]);
+  jest.spyOn(router, 'listModels').mockReturnValue([MODEL]);
+  jest.spyOn(providerManager, 'getModelCatalogReady').mockResolvedValue(undefined);
+  jest.spyOn(providerManager, 'findProviderById').mockReturnValue(provider);
 }
 
 const uniquePrompt = (label: string): string => `${label} ${Date.now()}_${Math.random()}`;
@@ -76,10 +70,12 @@ describe('Operator spendLimits.system default wiring (OD-5 finding A)', () => {
     await dropTestDb(dbName);
   });
 
+  afterEach(() => jest.restoreAllMocks());
+
   it('caps the system bucket from the settings document through the production gate', async () => {
     const gate = getSpendGate();
     // Production refreshes the source on the completion path
-    // (BrainService.enforceSpendLimit); mirror that before reading.
+    // (SpendLimiter.enforceSpendLimit); mirror that before reading.
     await spendLimitsSettings.refresh();
     await expect(gate.limitFor('system')).resolves.toEqual({ limit: 0.5, period: 'month' });
   });
@@ -91,13 +87,25 @@ describe('Operator spendLimits.system default wiring (OD-5 finding A)', () => {
 
   it('refuses system-attributed completions at the operator cap (end to end)', async () => {
     const provider = fakeProvider();
-    stubRouter(provider);
-    const brain = brainInstance;
+    const brain = new BrainService();
+    stubRouter(brain, provider);
+    const gate = getSpendGate();
+    const enforce = jest.spyOn(gate, 'enforce');
 
     // First identity-less completion: the system bucket starts at 0, so the
     // reservation passes and the provider call happens.
     await expect(brain.complete(uniquePrompt('system-once'), {})).resolves.toMatchObject({ cached: false });
     expect(provider.complete).toHaveBeenCalledTimes(1);
+    expect(enforce).toHaveBeenCalledTimes(1);
+
+    // Reconciliation is fire-and-forget and uses a real Mongo write.
+    const deadline = Date.now() + 5_000;
+    let usage = await gate.usage('system');
+    while (usage?.spent !== 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      usage = await gate.usage('system');
+    }
+    expect(usage?.spent).toBeCloseTo(2);
 
     // Second one is refused at the operator's cap, with the exact contract.
     let refusal: SpendLimitReachedError | undefined;
@@ -112,8 +120,10 @@ describe('Operator spendLimits.system default wiring (OD-5 finding A)', () => {
       userId: 'system',
       period: 'month',
       limit: 0.5,
+      spent: 2,
     });
     // The provider was never reached again.
     expect(provider.complete).toHaveBeenCalledTimes(1);
+    expect(enforce).toHaveBeenCalledTimes(2);
   });
 });

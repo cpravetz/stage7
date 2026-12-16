@@ -1,5 +1,4 @@
 import { Stage7Error } from '@stage7/shared';
-import { brainInstance } from '../utils/sharedInstance';
 import { BrainService, CompletionResult } from '../services/BrainService';
 import { SpendGate, SpendLimitReachedError, periodWindow, resolveAttribution } from '../services/SpendGate';
 import { FakeSpendLedger, FakeUserLimitStore, flushAsync } from './spend-test-support';
@@ -33,23 +32,19 @@ function fakeProvider(completeImpl: (req: CompletionRequest) => Promise<Completi
 }
 
 function stubRouter(brain: BrainService, provider: LLMProvider): void {
-  const router = {
-    getCandidates: jest.fn().mockReturnValue([{ model: MODEL }]),
-    setPerformanceMetrics: jest.fn(),
-    listModels: jest.fn().mockReturnValue([MODEL]),
-    updateProviderHealth: jest.fn(),
-    registerModels: jest.fn(),
-    registerModel: jest.fn(),
-  };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (brain as any).router = router;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (brain as any).providers = [provider];
+  const { router, providerManager } = (brain as any).facade;
+  jest.spyOn(router, 'getCandidates').mockReturnValue([{ model: MODEL, score: 1 }]);
+  jest.spyOn(router, 'listModels').mockReturnValue([MODEL]);
+  jest.spyOn(providerManager, 'getModelCatalogReady').mockResolvedValue(undefined);
+  jest.spyOn(providerManager, 'findProviderById').mockReturnValue(provider);
 }
 
 function replaceGate(brain: BrainService, gate: SpendGate): SpendGate {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (brain as any).spendGate = gate;
+  const { spendLimiter, completionEngine } = (brain as any).facade;
+  spendLimiter.spendGate = gate;
+  completionEngine.spendGate = gate;
   return gate;
 }
 
@@ -167,7 +162,13 @@ describe('SpendGate (unit, fake stores)', () => {
 });
 
 describe('BrainService.complete spend gate (D2/D3)', () => {
-  const brain = brainInstance;
+  let brain: BrainService;
+
+  beforeEach(() => {
+    brain = new BrainService();
+  });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it('refuses at the cap with the exact payload and never calls the provider', async () => {
     const ledger = new FakeSpendLedger();
@@ -182,7 +183,14 @@ describe('BrainService.complete spend gate (D2/D3)', () => {
     // Fill the window to the cap before the completion runs.
     await gate.enforce('usr_capped', 5);
     await expect(brain.complete(uniquePrompt('capped'), { userId: 'usr_capped' }))
-      .rejects.toBeInstanceOf(SpendLimitReachedError);
+      .rejects.toMatchObject({
+        statusCode: 429,
+        payload: {
+          error: 'SPEND_LIMIT_REACHED', userId: 'usr_capped', period: 'month',
+          limit: 5, spent: 5, periodEnd: '2026-04-01T00:00:00.000Z',
+        },
+      });
+    expect(ledger.reserveCalls).toBe(2);
     expect(provider.complete).not.toHaveBeenCalled();
   });
 
@@ -204,6 +212,7 @@ describe('BrainService.complete spend gate (D2/D3)', () => {
     await flushAsync();
     const windowStart = new Date('2026-03-01T00:00:00Z');
     expect(ledger.spentFor('usr_ok', windowStart)).toBeCloseTo(3, 8);
+    expect(ledger.reserveCalls).toBe(1);
     expect(ledger.reconciles).toHaveLength(1);
   });
 
@@ -213,6 +222,7 @@ describe('BrainService.complete spend gate (D2/D3)', () => {
     const clock = new Date('2026-03-15T10:00:00Z');
     const gate = new SpendGate({ ledger, limits, now: () => clock });
     replaceGate(brain, gate);
+    const enforce = jest.spyOn(gate, 'enforce');
     const provider = fakeProvider(async () => ({ content: 'cached answer', model: 'm1', provider: 'fake', tokensUsed: 10 }));
     stubRouter(brain, provider);
 
@@ -226,6 +236,7 @@ describe('BrainService.complete spend gate (D2/D3)', () => {
     const second = await brain.complete(prompt, { userId: 'usr_cache' });
     expect(second.cached).toBe(true);
     expect(ledger.reserveCalls).toBe(reserveCallsBefore);
+    expect(enforce).toHaveBeenCalledTimes(1);
   });
 
   it('refunds the reservation when every provider attempt fails', async () => {
@@ -241,8 +252,48 @@ describe('BrainService.complete spend gate (D2/D3)', () => {
     await expect(brain.complete(uniquePrompt('failing'), { userId: 'usr_fail' })).rejects.toThrow('provider exploded');
     await flushAsync();
     expect(ledger.spentFor('usr_fail', new Date('2026-03-01T00:00:00Z'))).toBe(0);
+    expect(ledger.reserveCalls).toBe(1);
     // The refund is a negative reconciliation of the original reservation.
-    expect(ledger.reconciles.some((r) => r.delta < 0)).toBe(true);
+    expect(ledger.reconciles).toHaveLength(1);
+    expect(ledger.reconciles[0].delta).toBeLessThan(0);
+  });
+
+  it('refunds the reservation when there are no eligible candidates', async () => {
+    const ledger = new FakeSpendLedger();
+    const limits = new FakeUserLimitStore();
+    await limits.set('usr_no_model', 100, 'month');
+    const gate = new SpendGate({ ledger, limits, now: () => new Date('2026-03-15T10:00:00Z') });
+    replaceGate(brain, gate);
+    const provider = fakeProvider(async () => ({ content: 'unexpected', model: 'm1', provider: 'fake' }));
+    stubRouter(brain, provider);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (brain as any).facade.router.getCandidates.mockReturnValue([]);
+
+    await expect(brain.complete(uniquePrompt('no model'), { userId: 'usr_no_model' }))
+      .rejects.toThrow('No model available');
+    await flushAsync();
+    expect(provider.complete).not.toHaveBeenCalled();
+    expect(ledger.reserveCalls).toBe(1);
+    expect(ledger.reconciles).toHaveLength(1);
+    expect(ledger.spentFor('usr_no_model', new Date('2026-03-01T00:00:00Z'))).toBe(0);
+  });
+
+  it('retains the single reservation when the provider omits token usage', async () => {
+    const ledger = new FakeSpendLedger();
+    const limits = new FakeUserLimitStore();
+    await limits.set('usr_no_usage', 100, 'month');
+    const gate = new SpendGate({ ledger, limits, now: () => new Date('2026-03-15T10:00:00Z') });
+    const enforce = jest.spyOn(gate, 'enforce');
+    replaceGate(brain, gate);
+    stubRouter(brain, fakeProvider(async () => ({ content: 'ok', model: 'm1', provider: 'fake' })));
+
+    await brain.complete(uniquePrompt('no usage'), { userId: 'usr_no_usage' });
+    await flushAsync();
+    expect(enforce).toHaveBeenCalledTimes(1);
+    expect(ledger.reserveCalls).toBe(1);
+    expect(ledger.reconciles).toHaveLength(0);
+    expect(ledger.spentFor('usr_no_usage', new Date('2026-03-01T00:00:00Z')))
+      .toBeCloseTo(enforce.mock.calls[0][1]);
   });
 
   it('does not fail the completion when the ledger throws during reconcile', async () => {

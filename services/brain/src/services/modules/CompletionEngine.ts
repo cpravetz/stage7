@@ -99,7 +99,6 @@ export class CompletionEngine {
 
   private runServices() {
     return {
-      spendLimiter: this.spendLimiter,
       spendGate: this.spendGate,
       performanceMetricsService: this.performanceMetricsService,
       brainLogService: this.brainLogService,

@@ -115,16 +115,12 @@ const OutputTemplate: React.FC<OutputTemplateProps> = ({ outputSchema, result })
     }
   }
 
-  const schema = <SchemaFields data={data} outputSchema={outputSchema} />;
-  if (schema != null) return schema;
-
-  const fields = <RecordFields data={data} />;
-  if (fields != null) return fields;
-
   return (
-    <div className="skill-result success">
-      <span className="muted">Operation completed successfully</span>
-    </div>
+    <SchemaFields
+      data={data}
+      outputSchema={outputSchema}
+      fallback={<RecordFields data={data} />}
+    />
   );
 };
 

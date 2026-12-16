@@ -2,8 +2,12 @@
 
 import { Tool } from '../../../types';
 import { createDeclarativeCodeSkill, createSchemaRecord, SchemaProps } from '../../../adk/code-skill-factory';
+import { serPreambleData, serializePreamble } from '../../../adk/code-skill-factory/preamble-serializer';
 import { restaurantResultSchema, RESTAURANT_SAFETY_BOUNDARY, RESTAURANT_PRESENT_SCHEMA } from '../restaurant-contract';
 import {
+  SAFETY_BOUNDARY,
+  NL,
+  LOW_PERFORMER_THRESHOLD,
   buildFailResponse,
   buildSuccessResponse,
   analyzeItems,
@@ -54,6 +58,12 @@ export const RESTAURANT_MENU_ENGINEERING_COST_STRATEGIST = createDeclarativeCode
   manifest: {
     configSchema: RESTAURANT_MENU_ENGINEERING_COST_STRATEGIST_CONFIG
   },
+  preamble: [
+    serPreambleData('SAFETY_BOUNDARY', SAFETY_BOUNDARY),
+    serPreambleData('NL', NL),
+    serPreambleData('LOW_PERFORMER_THRESHOLD', LOW_PERFORMER_THRESHOLD),
+    serializePreamble([buildFailResponse, buildSuccessResponse, analyzeItems, computeSummary, buildReport, buildResultData]),
+  ].join('\n'),
   handler: async function handler(input, ctx) {
     const itemIds = Array.isArray(input.itemIds) ? input.itemIds : [];
     const popularity = input.popularity || {};

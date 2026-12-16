@@ -1,5 +1,6 @@
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
-import { parseScheduledInput, processCourse, buildSummary } from './education-lesson-assessment-drafting-scheduled-helpers';
+import { serializePreamble } from '../../../adk/code-skill-factory/preamble-serializer';
+import { parseScheduledInput, buildDraftRecord, processCourse, buildSummary } from './education-lesson-assessment-drafting-scheduled-helpers';
 
 /**
  * Scheduled half of the education-lesson-assessment-drafting split.
@@ -46,6 +47,7 @@ export const LESSON_ASSESSMENT_DRAFTING_SCHEDULED = createDeclarativeCodeSkill({
     { kind: 'schedule', cron: '0 5 * * 1' },
   ],
   manifest: {},
+  preamble: serializePreamble([parseScheduledInput, buildDraftRecord, processCourse, buildSummary]),
   handler: async function handler(input, ctx) {
     const { courseIds, gradeLevels, cadence, runReason } = parseScheduledInput(ctx, input);
     const drafts: Array<Record<string, any>> = ctx.store.load('drafts', []);

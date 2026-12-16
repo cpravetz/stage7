@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
 import http from 'http';
+import { listen } from './two-user-test-server';
 
 /**
  * OD-25 D5 — the two-user isolation proof.

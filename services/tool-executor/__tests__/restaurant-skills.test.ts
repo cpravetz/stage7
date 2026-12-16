@@ -1,4 +1,5 @@
 import { Tool } from '../src/types';
+import { runInNewContext } from 'vm';
 import { ToolExecutor } from '../src/services/ToolExecutor';
 import { validateAgainstOutputSchema } from '../src/utils/schemaValidator';
 import { restaurantSkills } from '../src/assistants/restaurant';
@@ -216,6 +217,21 @@ function assertPresentClean(result: SkillResult): void {
 }
 
 describe('Restaurant Operations skills emit presentation blocks', () => {
+  it('classifies low-performing items and includes the safety boundary', async () => {
+    const { result } = await run(RESTAURANT_MENU_ENGINEERING_COST_STRATEGIST, {
+      items: [{ id: 'soup', revenue: 100, cost: 40 }],
+      popularity: { soup: 20 },
+      profitability: { soup: 0.2 },
+    });
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({
+      summary: { dogs: 1, totalRevenue: 100, totalCost: 40, lowPerformers: ['soup'] },
+      lowPerformers: ['soup'],
+    });
+    expect(result.present![0].body).toContain('score < 30');
+    expect(result.present![0].body).toContain('food safety / allergen protocol');
+  });
+
   it.each(CANONICAL_SKILLS_NO_DELEGATING.map((t) => [t.id, t] as const))(
     '%s emits a present block on its success path',
     async (_id, tool) => {
@@ -290,11 +306,48 @@ const FORECAST_CONFIG = {
 };
 
 describe('Restaurant financial forecast delegation', () => {
+  it('reports missing data source or delegation in the sandbox', async () => {
+    const source = (RESTAURANT_FINANCIAL_FORECAST_EVALUATOR.manifest as any).sourceCode;
+    for (const [config, expected] of [
+      [{}, 'No restaurant data source is configured.'],
+      [{ dataSource: 'pos' }, 'No lower-order tooling is available'],
+    ] as const) {
+      let result: any;
+      const ctx = {
+        emit: {
+          success: (value: any) => { result = value; },
+          failure: (error: unknown) => { throw error; },
+        },
+      };
+      await runInNewContext(source, {
+        require: () => ({ context: () => ctx }),
+        __tool_input: {},
+        __skill_config: config,
+      });
+      expect(result.status).toBe('not-connected');
+      expect(result.data).toEqual({
+        stepsAttempted: [], stepsSucceeded: [], stepsFailed: [], stepsUnavailable: [],
+        stepStatus: { menu_engineering: 'not-attempted', supply_chain: 'not-attempted', shift_prep: 'not-attempted' },
+        coverage: { attempted: 0, succeeded: 0, failed: 0, unavailable: 0 },
+      });
+      expect(result.present[0].body).toContain(expected);
+      expect(result.safetyBoundary).toBe('food safety / allergen protocol');
+    }
+  });
+
   it('reports failure when lower-order tools are unavailable', async () => {
     const { result } = await run(RESTAURANT_FINANCIAL_FORECAST_EVALUATOR, {
       forecastHorizon: 6,
     }, [], {}, FORECAST_CONFIG);
     expect(result.success).toBe(false);
+    expect(result.status).toBe('failed');
+    expect(result.data).toMatchObject({
+      stepsAttempted: ['menu_engineering', 'supply_chain', 'shift_prep'],
+      stepsSucceeded: [], stepsFailed: ['menu_engineering', 'supply_chain', 'shift_prep'], stepsUnavailable: [],
+      stepStatus: { menu_engineering: 'failed', supply_chain: 'failed', shift_prep: 'failed' },
+      coverage: { attempted: 3, succeeded: 0, failed: 3, unavailable: 0 },
+      error: 'All delegated tools failed or were unavailable', stepResults: {},
+    });
     assertPresentClean(result);
     const body = result.present!.map((b) => b.body).join('\n');
     expect(body).toMatch(/all lower-order tools failed/i);
@@ -309,11 +362,29 @@ describe('Restaurant financial forecast delegation', () => {
     const { result } = await run(RESTAURANT_FINANCIAL_FORECAST_EVALUATOR, {
       forecastHorizon: 6,
       varianceThreshold: 0.1,
+      revenue: 10000,
+      cogs: 3000,
+      laborCost: 4000,
     }, stubs, {}, FORECAST_CONFIG);
     expect(result.success).toBe(true);
     expect(result.status).toBe('ok');
+    expect(result.data).toMatchObject({
+      stepsAttempted: ['menu_engineering', 'supply_chain', 'shift_prep'],
+      stepsSucceeded: ['menu_engineering', 'supply_chain', 'shift_prep'], stepsFailed: [], stepsUnavailable: [],
+      stepStatus: { menu_engineering: 'succeeded', supply_chain: 'succeeded', shift_prep: 'succeeded' },
+      coverage: { attempted: 3, succeeded: 3, failed: 0, unavailable: 0 },
+      menuEngineering: { summary: { stars: 8 } },
+      supplyChain: { reorderCost: 1500, itemsFlagged: 3 },
+      shiftPrep: { prepShortage: 12 },
+      forecast: [
+        { period: 1, revenue: 10000, cogs: 3000, labor: 4000, profit: 3000, variance: 0, flag: 'normal' },
+        { period: 2, revenue: 10100, cogs: 3030, labor: 4040, profit: 3030, variance: 1, flag: 'normal' },
+        expect.anything(), expect.anything(), expect.anything(), expect.anything(),
+      ],
+    });
     const body = result.present!.map((b) => b.body).join('\n');
     expect(body).toContain('succeeded');
+    expect(body).toContain('food safety / allergen protocol');
   });
 
   it('propagates lower-order tool failure and does not report success', async () => {
@@ -328,6 +399,13 @@ describe('Restaurant financial forecast delegation', () => {
     }, stubs, {}, FORECAST_CONFIG);
     expect(result.success).toBe(false);
     expect(result.status).toBe('partial');
+    expect(result.data).toMatchObject({
+      stepsAttempted: ['menu_engineering', 'supply_chain', 'shift_prep'],
+      stepsSucceeded: ['supply_chain', 'shift_prep'], stepsFailed: ['menu_engineering'], stepsUnavailable: [],
+      stepStatus: { menu_engineering: 'failed', supply_chain: 'succeeded', shift_prep: 'succeeded' },
+      coverage: { attempted: 3, succeeded: 2, failed: 1, unavailable: 0 },
+      stepErrors: { menu_engineering: 'Lower-order tool not configured' },
+    });
     assertPresentClean(result);
     const body = result.present!.map((b) => b.body).join('\n');
     expect(body).toContain('menu_engineering: failed');

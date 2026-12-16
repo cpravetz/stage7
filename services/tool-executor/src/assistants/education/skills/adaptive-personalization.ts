@@ -2,7 +2,8 @@
 
 import { Tool, SchemaRecord } from '../../../types';
 import { createDeclarativeCodeSkill, SchemaProps } from '../../../adk/code-skill-factory';
-import { parseInsight, buildAdaptations, buildRecommendations, buildAdaptationAndSummary } from './adaptive-personalization-helpers';
+import { serPreambleData, serializePreamble } from '../../../adk/code-skill-factory/preamble-serializer';
+import { STYLE_ADAPTATIONS, parseInsight, buildAdaptations, buildRecommendations, buildAdaptationAndSummary } from './adaptive-personalization-helpers';
 
 export const ADAPTIVE_PERSONALIZATION = createDeclarativeCodeSkill({
   id: 'education-adaptive-personalization',
@@ -36,6 +37,8 @@ export const ADAPTIVE_PERSONALIZATION = createDeclarativeCodeSkill({
     { kind: 'user', phrase_examples: ['Personalize a learning path for this learner', 'Adapt these materials for a struggling student', 'Build a differentiated lesson plan'] },
   ],
   manifest: {},
+  preamble: serPreambleData('STYLE_ADAPTATIONS', STYLE_ADAPTATIONS) + '\n' +
+    serializePreamble([parseInsight, buildAdaptations, buildRecommendations, buildAdaptationAndSummary]),
   handler: async function handler(input, ctx) {
     const learner = input.learner || '';
     const insightData = input.insightData || {};

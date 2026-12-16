@@ -14,7 +14,13 @@ export const RecordFields = ({ data }: RecordFieldsProps): ReactNode => {
       value !== null &&
       value !== undefined,
   );
-  if (entries.length === 0) return null;
+  if (entries.length === 0) {
+    return (
+      <div className="skill-result success">
+        <span className="muted">Operation completed successfully</span>
+      </div>
+    );
+  }
   return (
     <div className="skill-result success">
       {entries.map(([key, value]) => (

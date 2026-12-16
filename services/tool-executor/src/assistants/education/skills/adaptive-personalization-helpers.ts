@@ -1,6 +1,6 @@
 // @ts-nocheck
 
-const STYLE_ADAPTATIONS = {
+export const STYLE_ADAPTATIONS = {
   visual: { content: ['Diagrams, charts, color-coding, mind maps', 'Video demos, visual anchors'], process: ['Graphic organizers for note-taking', 'Visual schedules'], product: ['Infographics, posters, slides'] },
   auditory: { content: ['Podcasts, read-alouds, verbal explanations'], process: ['Think-pair-share, discussions', 'Audio recordings of lessons'], product: ['Oral presentations, podcasts, debates'] },
   kinesthetic: { content: ['Manipulatives, models, movement breaks'], process: ['Station rotations, labs, simulations'], product: ['Built models, acted scenarios, coded projects'] },

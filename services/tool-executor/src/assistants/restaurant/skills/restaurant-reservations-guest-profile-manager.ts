@@ -1,9 +1,10 @@
 import { Tool } from '../../../types';
 import { createDeclarativeCodeSkill, createSchemaRecord, SchemaProps } from '../../../adk/code-skill-factory';
+import { serPreambleData, serializePreamble } from '../../../adk/code-skill-factory/preamble-serializer';
 import { restaurantResultSchema, RESTAURANT_SAFETY_BOUNDARY, RESTAURANT_PRESENT_SCHEMA } from '../restaurant-contract';
 import {
   SAFETY_BOUNDARY,
-  buildFailResponse,
+  NL,
   buildPresentNotice,
   resolveUpstreamEnvelope,
   extractProfileData,
@@ -58,6 +59,14 @@ export const RESTAURANT_RESERVATIONS_GUEST_PROFILE_MANAGER = createDeclarativeCo
   manifest: {
     configSchema: RESTAURANT_RESERVATIONS_GUEST_PROFILE_MANAGER_CONFIG
   },
+  preamble: [
+    serPreambleData('SAFETY_BOUNDARY', SAFETY_BOUNDARY),
+    serPreambleData('NL', NL),
+    serializePreamble([
+      buildPresentNotice, resolveUpstreamEnvelope, extractProfileData, hasProfileData,
+      storeProfile, buildDryRunReport, buildSuccessResponse,
+    ]),
+  ].join('\n'),
   handler: async function handler(input, ctx) {
     const endpoint = String(ctx.config?.endpointUrl || '');
     const dryRun = input.dryRun !== false;

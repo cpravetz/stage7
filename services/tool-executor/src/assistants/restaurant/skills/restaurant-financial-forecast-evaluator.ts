@@ -2,11 +2,11 @@
 
 import { Tool } from '../../../types';
 import { createDeclarativeCodeSkill, createSchemaRecord, SchemaProps } from '../../../adk/code-skill-factory';
+import { serPreambleData, serializePreamble } from '../../../adk/code-skill-factory/preamble-serializer';
 import { restaurantResultSchema, RESTAURANT_SAFETY_BOUNDARY, RESTAURANT_PRESENT_SCHEMA } from '../restaurant-contract';
 import {
   SAFETY_BOUNDARY,
-  buildNotConnectedResponse,
-  buildFailResponse,
+  NL,
   buildDoneResponse,
   buildNoDataSourceReport,
   buildNoDelegateReport,
@@ -59,6 +59,15 @@ export const RESTAURANT_FINANCIAL_FORECAST_EVALUATOR = createDeclarativeCodeSkil
   manifest: {
     configSchema: FINANCIAL_FORECAST_CONFIG
   },
+  preamble: [
+    serPreambleData('SAFETY_BOUNDARY', SAFETY_BOUNDARY),
+    serPreambleData('NL', NL),
+    serializePreamble([
+      buildDoneResponse, buildNoDataSourceReport, buildNoDelegateReport, buildAllFailedReport,
+      buildForecastReport, computeForecast, parseInput, delegateToMenuEngineering,
+      delegateToSupplyChain, delegateToShiftPrep,
+    ]),
+  ].join('\n'),
   handler: async function handler(input, ctx) {
     const cfg = ctx.config || {};
     const dataSource = String(cfg.dataSource || '');
@@ -72,15 +81,16 @@ export const RESTAURANT_FINANCIAL_FORECAST_EVALUATOR = createDeclarativeCodeSkil
     const stepsSucceeded: string[] = [];
     const stepsFailed: string[] = [];
     const stepsUnavailable: string[] = [];
+    const steps = { stepsAttempted, stepsSucceeded, stepsFailed, stepsUnavailable, stepStatus };
 
     if (!dataSource) {
       const lines = buildNoDataSourceReport();
-      return buildDoneResponse(false, 'not-connected', lines, null);
+      return buildDoneResponse(false, 'not-connected', lines, steps, null);
     }
 
     if (!ctx.delegate) {
       const lines = buildNoDelegateReport();
-      return buildDoneResponse(false, 'not-connected', lines, null);
+      return buildDoneResponse(false, 'not-connected', lines, steps, null);
     }
 
     stepsAttempted.push('menu_engineering');
@@ -152,7 +162,7 @@ export const RESTAURANT_FINANCIAL_FORECAST_EVALUATOR = createDeclarativeCodeSkil
     const partial = stepsFailed.length > 0 && stepsSucceeded.length > 0;
     if (!allConnected && !partial) {
       const lines = buildAllFailedReport(stepStatus);
-      return buildDoneResponse(false, 'failed', lines, { error: 'All delegated tools failed or were unavailable', delegatedTo, stepErrors, stepResults: {} });
+      return buildDoneResponse(false, 'failed', lines, steps, { error: 'All delegated tools failed or were unavailable', delegatedTo, stepErrors, stepResults: {} });
     }
 
     const forecast = computeForecast(revenue, cogs, laborCost, forecastHorizon, varianceThreshold);
@@ -193,7 +203,7 @@ export const RESTAURANT_FINANCIAL_FORECAST_EVALUATOR = createDeclarativeCodeSkil
       cfg
     );
 
-    return buildDoneResponse(allConnected, allConnected ? 'ok' : (partial ? 'partial' : 'failed'), lines, resultData);
+    return buildDoneResponse(allConnected, allConnected ? 'ok' : (partial ? 'partial' : 'failed'), lines, steps, resultData);
   }
 });
 RESTAURANT_FINANCIAL_FORECAST_EVALUATOR.configSchema = FINANCIAL_FORECAST_CONFIG;

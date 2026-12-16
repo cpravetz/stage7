@@ -5,6 +5,7 @@ import { ToolExecutor } from '../src/services/ToolExecutor';
 import { Tool } from '../src/types';
 import { validateAgainstOutputSchema } from '../src/utils/schemaValidator';
 import { CAREER_JOB_DISCOVERY } from '../src/assistants/career';
+import { workableProvider } from '../src/assistants/career/tools/career-ats-providers/workable';
 
 /**
  * Covers career-job-discovery's per-board status ledger and its run-level outcome.
@@ -328,15 +329,14 @@ function expectSchemaValid(out: DiscoveryOutput, tool: Tool): void {
 // ----------------------------------------------------------------------- tests
 
 describe('career-job-discovery — tenancy below the skill (OD-35 D9)', () => {
-  // The one granted assistant-folder edit in this build: the Workable board
-  // slug follows the run's verified tenant from ctx.tenant instead of a
-  // hardcoded id. A regression here reintroduces a literal tenant into skill code.
   it('reads the board slug from ctx.tenant and carries no hardcoded fallback', () => {
-    const source = fs.readFileSync(
-      path.join(__dirname, '../src/assistants/career/tools/career-ats-providers.ts'),
-      'utf8',
-    );
+    const source = String(CAREER_JOB_DISCOVERY.manifest?.sourceCode);
     expect(source).not.toMatch(/token \|\| 'stage7'/);
     expect(source).toMatch(/ctx\.tenant\.tenantId/);
+    expect(workableProvider.listUrl({ api: 'https://apply.workable.com' }, { tenant: { tenantId: 'tenant-a' } }))
+      .toEqual({ url: 'https://apply.workable.com/tenant-a/', host: 'apply.workable.com' });
+    expect(workableProvider.listUrl({ api: 'https://apply.workable.com' }, {})).toBeNull();
+    expect(workableProvider.listUrl({ token: 'board-b' }, { tenant: { tenantId: 'tenant-a' } }))
+      .toEqual({ url: 'https://apply.workable.com/board-b/', host: 'apply.workable.com' });
   });
 });
