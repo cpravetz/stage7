@@ -33,7 +33,7 @@ export const useAuxEmbed = (): AuxEmbedState => {
     };
   }, []);
 
-  const run = useCallback(async (currentAttempt: number) => {
+  const run = useCallback(async () => {
     setStatus('loading');
     setDetail(null);
     try {
@@ -58,7 +58,7 @@ export const useAuxEmbed = (): AuxEmbedState => {
   }, []);
 
   useEffect(() => {
-    void run(attempt);
+    void run();
   }, [run, attempt]);
 
   const recheck = useCallback(() => {
