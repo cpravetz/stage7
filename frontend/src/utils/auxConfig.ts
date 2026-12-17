@@ -9,7 +9,7 @@ export interface AuxConfig {
   auxBaseUrl: string;
 }
 
-const DEFAULT_AUX_BASE_URL = 'http://localhost:5173';
+const DEFAULT_AUX_BASE_URL = 'http://localhost:8787';
 
 // Cache after first load: config is deployment-static, not session-varying.
 let cached: AuxConfig | null = null;

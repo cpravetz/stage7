@@ -28,10 +28,10 @@ describe('auxConfig runtime loading', () => {
   it('resolves auxBaseUrl from /config.json at runtime — not build time', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       expect(String(input)).toBe('/config.json');
-      return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux.example.internal:5173' }) };
+      return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux.example.internal:8787' }) };
     }));
     const cfg = await loadAuxConfig();
-    expect(cfg.auxBaseUrl).toBe('http://aux.example.internal:5173');
+    expect(cfg.auxBaseUrl).toBe('http://aux.example.internal:8787');
   });
 
   it('uses the default when config.json has a malformed auxBaseUrl', async () => {
@@ -44,7 +44,7 @@ describe('auxConfig runtime loading', () => {
     let calls = 0;
     vi.stubGlobal('fetch', vi.fn(async () => {
       calls += 1;
-      return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux.cached:5173' }) };
+      return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux.cached:8787' }) };
     }));
     await loadAuxConfig();
     await loadAuxConfig();
