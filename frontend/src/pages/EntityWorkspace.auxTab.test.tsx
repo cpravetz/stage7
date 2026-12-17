@@ -78,9 +78,10 @@ describe('EntityWorkspace AUX tab gating', () => {
 
     tab.click();
     await waitFor(() => expect(screen.getByTestId('aux-panel')).toBeInTheDocument());
-    // Deep link resolves from runtime /config.json, not a build-time bake.
-    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', `http://aux-runtime:5173/?artifact=artifact-${assistantId}`));
-    // Pop-out link opens the same URL in a new tab.
+    // Embed URL: chrome-less embed mode via ?embed=1, resolved from runtime
+    // /config.json, not a build-time bake (Haux embed contract, spec D6).
+    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', `http://aux-runtime:5173/?embed=1&artifact=artifact-${assistantId}`));
+    // Pop-out opens the standalone URL — a full browser tab gets the app chrome.
     expect(screen.getByTestId('aux-popout')).toHaveAttribute('href', `http://aux-runtime:5173/?artifact=artifact-${assistantId}`);
     expect(screen.getByTestId('aux-popout')).toHaveAttribute('target', '_blank');
   });
@@ -134,7 +135,7 @@ describe('EntityWorkspace AUX tab gating', () => {
 
     auxReachable = true;
     await userEvent.click(screen.getByTestId('aux-retry'));
-    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', 'http://aux-runtime:5173/?artifact=artifact-career'));
+    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', 'http://aux-runtime:5173/?embed=1&artifact=artifact-career'));
     expect(screen.queryByTestId('aux-degraded')).not.toBeInTheDocument();
   });
 });
