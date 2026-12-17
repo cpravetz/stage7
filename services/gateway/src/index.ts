@@ -1,6 +1,7 @@
 import http from 'http';
 import express from 'express';
 import gatewayRoutes from './routes/gateway';
+import auxRoutes from './routes/aux';
 import proxyRoutes from './routes/proxy';
 import messagingRoutes from './routes/messaging';
 import workersRoutes from './routes/workers';
@@ -30,6 +31,10 @@ MISSING_SERVICES.forEach((svc) => {
 });
 
 app.use('/api/gateway', express.json({ limit: '50mb' }), gatewayRoutes);
+// OD-39 D1: AUX reachability probe for the EntityWorkspace AUX tab's
+// degradation state. Mounted before the generic proxy so the path is
+// gateway-direct; the browser calls it via the frontend's /api proxy.
+app.use('/api/gateway/aux', auxRoutes);
 app.use('/api/gateway', express.json({ limit: '50mb' }), messagingRoutes);
 // Keep worker proxy request bodies intact. The workers router parses JSON only
 // for its direct assistant-registration endpoint before proxying other calls.

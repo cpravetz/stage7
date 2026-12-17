@@ -4,13 +4,19 @@ import { ConfigurationPanel } from '../../panels/ConfigurationPanel';
 import { MemoryPanel } from '../../panels/MemoryPanel';
 import { MissionsPanel } from '../../panels/MissionsPanel';
 import { HITLPanel } from '../../panels/HITLPanel';
+import AuxPanel from '../../panels/AuxPanel';
+import { AUX_ASSISTANT_IDS } from './hooks/auxAssistants';
 import { LiveFeedPanel } from '../../components/LiveFeedPanel';
 import { useEntityWorkspace } from './hooks/useEntityWorkspace';
 
 const EntityWorkspace = () => {
   const w = useEntityWorkspace();
   const { entity } = w;
-  const entityTabs = ['overview', 'tool-settings', 'configuration', 'memory', 'missions', 'hitl'] as const;
+  // OD-39 D1: AUX is a career/songwriter-only surface — pruned or other
+  // assistants render no tab and no crash.
+  const entityTabs = (
+    ['overview', 'tool-settings', 'configuration', 'memory', 'missions', 'hitl'] as const
+  ).concat(entity && AUX_ASSISTANT_IDS.includes(entity.id) ? ['aux'] as const : []);
 
   if (!entity) {
     return (
@@ -52,7 +58,7 @@ const EntityWorkspace = () => {
             className={w.activeTab === tab ? 'tab active' : 'tab'}
             onClick={() => w.setActiveTab(tab as any)}
           >
-            {tab === 'hitl' ? 'Human Review' : tab === 'tool-settings' ? 'Skill Settings' : tab.charAt(0).toUpperCase() + tab.slice(1)}
+            {tab === 'hitl' ? 'Human Review' : tab === 'aux' ? 'AUX' : tab === 'tool-settings' ? 'Skill Settings' : tab.charAt(0).toUpperCase() + tab.slice(1)}
           </button>
         ))}
       </div>
@@ -140,6 +146,8 @@ const EntityWorkspace = () => {
             handleHITLAction={w.handleHITLAction}
           />
         )}
+
+        {w.activeTab === 'aux' && <AuxPanel entityId={entity.id} />}
       </div>
 
       <LiveFeedPanel
