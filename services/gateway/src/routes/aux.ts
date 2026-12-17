@@ -14,7 +14,7 @@ import { asyncHandler, httpRequest, logger } from '@stage7/shared';
  * (mcs_network address, consumed here) are therefore separate variables.
  */
 
-export const DEFAULT_AUX_PROBE_URL = 'http://aux-web:8787';
+export const DEFAULT_AUX_PROBE_URL = 'http://aux-web:5173';
 export const DEFAULT_AUX_PROBE_TIMEOUT_MS = 3000;
 
 export const auxProbeUrl = (): string =>

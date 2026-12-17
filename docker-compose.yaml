@@ -261,8 +261,8 @@ networks:
     # ── AUX integration (OD-39 D4) ─────────────────────────────────────────
     # AUX (cpravetz/haux) joins THIS network externally via its own compose
     # file — this compose does not define AUX services. `cd haux && docker
-    # compose up -d` brings aux-web (8787, the only host-published AUX port),
-    # aux-api (8787), the credential broker (8788), and AUX's Postgres; from
+    # compose up -d` brings aux-web (5173, the only host-published AUX port),
+    # aux-api (5173), the credential broker (8788), and AUX's Postgres; from
     # here the poller and the broker's stage7 executor reach tool-executor by
     # this network's DNS names, and the gateway probes AUX at AUX_PROBE_URL.
     # See the README "Haux AUX review canvas" section and haux's

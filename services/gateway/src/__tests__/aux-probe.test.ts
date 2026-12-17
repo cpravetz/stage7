@@ -100,11 +100,11 @@ describe('Gateway AUX probe route', () => {
 
   it('falls back to the default probe URL and timeout when unset', () => {
     delete process.env.AUX_PROBE_URL;
-    expect(auxProbeUrl()).toBe('http://aux-web:8787');
+    expect(auxProbeUrl()).toBe('http://aux-web:5173');
     expect(auxProbeTimeoutMs()).toBe(3000);
     // trailing slashes are stripped from a configured URL
-    process.env.AUX_PROBE_URL = 'http://aux-web:8787///';
-    expect(auxProbeUrl()).toBe('http://aux-web:8787');
+    process.env.AUX_PROBE_URL = 'http://aux-web:5173///';
+    expect(auxProbeUrl()).toBe('http://aux-web:5173');
     process.env.AUX_PROBE_URL = auxUrl;
   });
 

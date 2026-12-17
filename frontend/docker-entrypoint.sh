@@ -5,7 +5,7 @@
 # starts, which is exactly the hook for it.
 set -e
 
-AUX_BASE_URL="${AUX_BASE_URL:-http://localhost:8787}"
+AUX_BASE_URL="${AUX_BASE_URL:-http://localhost:5173}"
 
 cat > /usr/share/nginx/html/config.json <<EOF
 {

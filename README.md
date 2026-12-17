@@ -155,9 +155,9 @@ git clone https://github.com/cpravetz/haux.git
 cd haux && docker compose up -d
 ```
 
-This brings up `aux-web` (8787 — the only AUX surface a browser reaches), `aux-api` (8787), the
+This brings up `aux-web` (5173 — the only AUX surface a browser reaches), `aux-api` (5173), the
 credential broker (8788), and AUX's Postgres, plus the **poller** that feeds AUX from stage7's
-tool-executor. Set `AUX_BASE_URL=http://localhost:8787` in stage7's `.env` (browser-reachable
+tool-executor. Set `AUX_BASE_URL=http://localhost:5173` in stage7's `.env` (browser-reachable
 origin — the iframe is loaded by the user's browser, which cannot resolve container-internal
 names) and rebuild/refresh the frontend container so the entrypoint bakes it into `/config.json`.
 
@@ -165,8 +165,8 @@ names) and rebuild/refresh the frontend container so the entrypoint bakes it int
 
 | Variable | Default | Consumed by |
 | --- | --- | --- |
-| `AUX_BASE_URL` | `http://localhost:8787` | frontend — the iframe/pop-out origin, runtime-resolved via `/config.json` |
-| `AUX_PROBE_URL` | `http://aux-web:8787` | gateway — `mcs_network` address the AUX reachability probe checks (`/api/gateway/aux/health`) |
+| `AUX_BASE_URL` | `http://localhost:5173` | frontend — the iframe/pop-out origin, runtime-resolved via `/config.json` |
+| `AUX_PROBE_URL` | `http://aux-web:5173` | gateway — `mcs_network` address the AUX reachability probe checks (`/api/gateway/aux/health`) |
 | `AUX_PROBE_TIMEOUT_MS` | `3000` | gateway — probe timeout backing the tab's degradation |
 
 ### Graceful degradation
@@ -180,7 +180,7 @@ stage7's tool-executor as usual; the poller pushes them when AUX returns.
 ### Trust posture and attribution gap (read before exposing anything)
 
 - **Network locality is the whole access control.** AUX has no auth by design; whoever can load
-  `:8787` can decide **and execute**. Keep 8787/8788/Postgres un-published (AUX's compose already
+  `:5173` can decide **and execute**. Keep 5173/8788/Postgres un-published (AUX's compose already
   does), and deploy this only where that reachability equals your operator set.
 - **No per-user attribution.** AUX records every decision under a constant human actor — the
   Record shows *that* a person decided, never *which* stage7 user. A token handoff would be a new
@@ -190,7 +190,7 @@ stage7's tool-executor as usual; the poller pushes them when AUX returns.
   record that vanishes without an AUX decision as a reconciliation event, surfaced in the docs.
 
 The haux-side runbook — the poller's env and behavior, the D3 executor's fail-closed walls, the
-full port map, and the Vite-dev-server posture of the 8787 surface this round — is in haux's
+full port map, and the Vite-dev-server posture of the 5173 surface this round — is in haux's
 `USER_GUIDE.md`, section "stage7 integration (OD-39)".
 
 ## Key Components

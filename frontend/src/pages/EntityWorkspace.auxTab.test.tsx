@@ -36,7 +36,7 @@ const stubSteadyState = () => {
     const path = String(input);
     fetchCalls.push(path);
     if (path === '/config.json') {
-      return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux-runtime:8787' }) };
+      return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux-runtime:5173' }) };
     }
     if (path === '/api/gateway/aux/health') {
       return { ok: true, status: 200, json: async () => ({ aux: { status: 'reachable' } }) };
@@ -80,9 +80,9 @@ describe('EntityWorkspace AUX tab gating', () => {
     await waitFor(() => expect(screen.getByTestId('aux-panel')).toBeInTheDocument());
     // Embed URL: chrome-less embed mode via ?embed=1, resolved from runtime
     // /config.json, not a build-time bake (Haux embed contract, spec D6).
-    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', `http://aux-runtime:8787/?embed=1&artifact=artifact-${assistantId}`));
+    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', `http://aux-runtime:5173/?embed=1&artifact=artifact-${assistantId}`));
     // Pop-out opens the standalone URL — a full browser tab gets the app chrome.
-    expect(screen.getByTestId('aux-popout')).toHaveAttribute('href', `http://aux-runtime:8787/?artifact=artifact-${assistantId}`);
+    expect(screen.getByTestId('aux-popout')).toHaveAttribute('href', `http://aux-runtime:5173/?artifact=artifact-${assistantId}`);
     expect(screen.getByTestId('aux-popout')).toHaveAttribute('target', '_blank');
   });
 
@@ -97,7 +97,7 @@ describe('EntityWorkspace AUX tab gating', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
       if (path === '/config.json') {
-        return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux-runtime:8787' }) };
+        return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux-runtime:5173' }) };
       }
       if (path === '/api/gateway/aux/health') {
         return { ok: true, status: 200, json: async () => ({ aux: { status: 'unreachable' } }) };
@@ -120,7 +120,7 @@ describe('EntityWorkspace AUX tab gating', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
       if (path === '/config.json') {
-        return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux-runtime:8787' }) };
+        return { ok: true, status: 200, json: async () => ({ auxBaseUrl: 'http://aux-runtime:5173' }) };
       }
       if (path === '/api/gateway/aux/health') {
         return { ok: true, status: 200, json: async () => ({ aux: { status: auxReachable ? 'reachable' : 'unreachable' } }) };
@@ -135,7 +135,7 @@ describe('EntityWorkspace AUX tab gating', () => {
 
     auxReachable = true;
     await userEvent.click(screen.getByTestId('aux-retry'));
-    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', 'http://aux-runtime:8787/?embed=1&artifact=artifact-career'));
+    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', 'http://aux-runtime:5173/?embed=1&artifact=artifact-career'));
     expect(screen.queryByTestId('aux-degraded')).not.toBeInTheDocument();
   });
 });
