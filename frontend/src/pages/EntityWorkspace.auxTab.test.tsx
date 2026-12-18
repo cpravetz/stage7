@@ -78,11 +78,12 @@ describe('EntityWorkspace AUX tab gating', () => {
 
     tab.click();
     await waitFor(() => expect(screen.getByTestId('aux-panel')).toBeInTheDocument());
-    // Embed URL: chrome-less embed mode via ?embed=1, resolved from runtime
-    // /config.json, not a build-time bake (Haux embed contract, spec D6).
-    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', `http://aux-runtime:5173/?embed=1&artifact=artifact-${assistantId}`));
+    // Embed URL: chrome-less embed mode via ?embed=1 with an engagement-rooted
+    // deep link (OD-41 D5), resolved from runtime /config.json, not a build-time
+    // bake (Haux embed contract, spec D6).
+    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', `http://aux-runtime:5173/?embed=1&engagement=eng-auto-artifact-${assistantId}`));
     // Pop-out opens the standalone URL — a full browser tab gets the app chrome.
-    expect(screen.getByTestId('aux-popout')).toHaveAttribute('href', `http://aux-runtime:5173/?artifact=artifact-${assistantId}`);
+    expect(screen.getByTestId('aux-popout')).toHaveAttribute('href', `http://aux-runtime:5173/?engagement=eng-auto-artifact-${assistantId}`);
     expect(screen.getByTestId('aux-popout')).toHaveAttribute('target', '_blank');
   });
 
@@ -109,7 +110,7 @@ describe('EntityWorkspace AUX tab gating', () => {
     const tab = await screen.findByRole('button', { name: 'AUX' });
     tab.click();
     const degraded = await screen.findByTestId('aux-degraded');
-    expect(degraded).toHaveTextContent('AUX is unavailable — review queue offline.');
+    expect(degraded).toHaveTextContent('AUX is unavailable — Situation offline.');
     expect(degraded).toHaveTextContent('Retry');
     expect(screen.queryByTestId('aux-iframe')).not.toBeInTheDocument();
   });
@@ -135,7 +136,7 @@ describe('EntityWorkspace AUX tab gating', () => {
 
     auxReachable = true;
     await userEvent.click(screen.getByTestId('aux-retry'));
-    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', 'http://aux-runtime:5173/?embed=1&artifact=artifact-career'));
+    await waitFor(() => expect(screen.getByTestId('aux-iframe')).toHaveAttribute('src', 'http://aux-runtime:5173/?embed=1&engagement=eng-auto-artifact-career'));
     expect(screen.queryByTestId('aux-degraded')).not.toBeInTheDocument();
   });
 });
