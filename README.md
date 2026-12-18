@@ -126,20 +126,22 @@ For manual builds, environment variables, and day-to-day rebuild commands, see t
 
 Set `OLLAMA_API_BASE` and, if required, `OLLAMA_API_KEY` in `.env`. See [Using Self-Hosted LLMs](#using-self-hosted-llms) for the full provider set and configuration details.
 
-## Haux AUX review canvas (OD-39)
+## Haux AUX Situation view (OD-39, engagement-rooted since OD-41 D5)
 
-Stage7's `career` and `songwriter` assistants surface Haux's **AUX review canvas** — a governed
+Stage7's `career` and `songwriter` assistants surface Haux's **AUX Situation view** — a governed
 review surface for the agents' consequential sends. When one of these assistants halts on a
 `confirmBeforeSend` gate, the halt appears in AUX as an action proposal without any manual step;
 approving it in AUX is what resumes the stage7 execution (AUX is the single sanctioned execution
 path for these gates — the approve call consumes the runtime's pending record, so the side effect
-happens exactly once). The canvas also renders the assistants' completed runs, reversible after
+happens exactly once). The view also renders the assistants' completed runs, reversible after
 execution from AUX itself.
 
-In the stage7 frontend the canvas lives on the EntityWorkspace **AUX tab** (`entity/:id` → AUX),
-gated to `career` and `songwriter`, embedded chrome-less via `?embed=1&artifact=…` with a pop-out
-link to the standalone canvas. AUX addressability is deployment-time config, never a build bake
-(research R8): the SPA reads `auxBaseUrl` from the nginx-served `/config.json`, written by
+In the stage7 frontend the view lives on the EntityWorkspace **AUX tab** (`entity/:id` → AUX),
+gated to `career` and `songwriter`, embedded chrome-less via `?embed=1&engagement=…` with a pop-out
+link to the standalone view. Deep links are **engagement-rooted** (OD-41 D5): each assistant's id
+resolves to its Haux engagement (`eng-auto-artifact-<assistantId>` — Haux auto-wraps every adapter
+artifact under a system engagement). AUX addressability is deployment-time config, never a build
+bake (research R8): the SPA reads `auxBaseUrl` from the nginx-served `/config.json`, written by
 `frontend/docker-entrypoint.sh` from `AUX_BASE_URL`.
 
 ### Bringing up AUX
@@ -155,9 +157,10 @@ git clone https://github.com/cpravetz/haux.git
 cd haux && docker compose up -d
 ```
 
-This brings up `aux-web` (5173 — the only AUX surface a browser reaches), `aux-api` (5173), the
-credential broker (8788), and AUX's Postgres, plus the **poller** that feeds AUX from stage7's
-tool-executor. Set `AUX_BASE_URL=http://localhost:5173` in stage7's `.env` (browser-reachable
+This brings up a single service named `aux` (container `aux-aux-1`; the AUX web client, API,
+credential broker, Postgres, and the **poller** that feeds AUX from stage7's tool-executor all run
+in it), publishing port 5173 — the only AUX surface a browser reaches. Set
+`AUX_BASE_URL=http://localhost:5173` in stage7's `.env` (browser-reachable
 origin — the iframe is loaded by the user's browser, which cannot resolve container-internal
 names) and rebuild/refresh the frontend container so the entrypoint bakes it into `/config.json`.
 
@@ -166,14 +169,14 @@ names) and rebuild/refresh the frontend container so the entrypoint bakes it int
 | Variable | Default | Consumed by |
 | --- | --- | --- |
 | `AUX_BASE_URL` | `http://localhost:5173` | frontend — the iframe/pop-out origin, runtime-resolved via `/config.json` |
-| `AUX_PROBE_URL` | `http://aux-web:5173` | gateway — `mcs_network` address the AUX reachability probe checks (`/api/gateway/aux/health`) |
+| `AUX_PROBE_URL` | `http://aux:5173` | gateway — `mcs_network` address the AUX reachability probe checks (`/api/gateway/aux/health`) |
 | `AUX_PROBE_TIMEOUT_MS` | `3000` | gateway — probe timeout backing the tab's degradation |
 
 ### Graceful degradation
 
 Cross-origin iframe load failure is opaque to the browser (research R7), so the AUX tab judges
 reachability through the gateway's backend probe (`AUX_PROBE_URL` on `mcs_network`). With AUX
-down, the tab renders "AUX is unavailable — review queue offline" with a retry — never a blank
+down, the tab renders "AUX is unavailable — Situation offline" with a retry — never a blank
 frame — and recovers when AUX comes back. Gates that halt while AUX is down keep queueing in
 stage7's tool-executor as usual; the poller pushes them when AUX returns.
 

@@ -1,8 +1,16 @@
 import { useAuxEmbed } from '../pages/EntityWorkspace/hooks/useAuxEmbed';
 
-export const AUX_ARTIFACT_IDS: Record<string, string> = {
-  career: 'artifact-career',
-  songwriter: 'artifact-songwriter',
+/**
+ * Engagement-rooted deep-link ids (OD-41 D5): each gated assistant's AUX
+ * surface is addressed by its engagement id, not an artifact id. Haux
+ * auto-wraps every artifact under a system engagement named
+ * `eng-auto-<artifactId>` (autoEngagementIdFor), and the stage7 adapter's
+ * per-assistant artifact convention is `artifact-<assistantId>` — so the
+ * engagement id is deterministic: `eng-auto-artifact-<assistantId>`.
+ */
+export const AUX_ENGAGEMENT_IDS: Record<string, string> = {
+  career: 'eng-auto-artifact-career',
+  songwriter: 'eng-auto-artifact-songwriter',
 };
 
 interface AuxPanelProps {
@@ -10,8 +18,8 @@ interface AuxPanelProps {
 }
 
 /**
- * AUX review canvas embed (OD-39 D1): the AUX artifact for this assistant,
- * deep-linked via the canvas's per-artifact route, with a pop-out and a
+ * AUX Situation embed (OD-41 D5): the engagement-rooted Situation view for
+ * this assistant, deep-linked via the engagement route, with a pop-out and a
  * probe-driven degraded state — probe failure shows the placeholder, never
  * a blank frame.
  *
@@ -24,7 +32,7 @@ interface AuxPanelProps {
 const AuxPanel = ({ entityId }: AuxPanelProps) => {
   const { status, auxBaseUrl, detail, recheck } = useAuxEmbed();
 
-  if (!entityId || !AUX_ARTIFACT_IDS[entityId]) {
+  if (!entityId || !AUX_ENGAGEMENT_IDS[entityId]) {
     return (
       <div className="card">
         <h3>AUX Review</h3>
@@ -33,11 +41,12 @@ const AuxPanel = ({ entityId }: AuxPanelProps) => {
     );
   }
 
-  const artifactId = AUX_ARTIFACT_IDS[entityId];
+  const engagementId = AUX_ENGAGEMENT_IDS[entityId];
   const base = auxBaseUrl ? `${auxBaseUrl.replace(/\/+$/, '')}/` : null;
   // Chrome-less embed mode for the host window; standalone for the pop-out.
-  const embedUrl = base ? `${base}?embed=1&artifact=${encodeURIComponent(artifactId)}` : null;
-  const standaloneUrl = base ? `${base}?artifact=${encodeURIComponent(artifactId)}` : null;
+  // Deep links carry the engagement id (OD-41 D5), not an artifact id.
+  const embedUrl = base ? `${base}?embed=1&engagement=${encodeURIComponent(engagementId)}` : null;
+  const standaloneUrl = base ? `${base}?engagement=${encodeURIComponent(engagementId)}` : null;
 
   return (
     <div className="card aux-panel" data-testid="aux-panel">
@@ -55,7 +64,7 @@ const AuxPanel = ({ entityId }: AuxPanelProps) => {
       {status === 'unavailable' && (
         <div className="aux-degraded" data-testid="aux-degraded" style={{ padding: '1rem', background: 'rgba(255, 0, 0, 0.06)', borderRadius: 6 }}>
           <p>
-            <strong>AUX is unavailable — review queue offline.</strong>
+            <strong>AUX is unavailable — Situation offline.</strong>
           </p>
           <p className="hint">
             Pending tool-executor approvals cannot be reviewed right now.
@@ -68,7 +77,7 @@ const AuxPanel = ({ entityId }: AuxPanelProps) => {
       {status === 'available' && embedUrl && (
         <iframe
           src={embedUrl}
-          title="AUX review canvas"
+          title="AUX Situation view"
           data-testid="aux-iframe"
           style={{ width: '100%', height: '72vh', border: '1px solid rgba(128,128,128,0.35)', borderRadius: 6, background: '#fff' }}
         />
