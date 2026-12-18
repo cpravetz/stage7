@@ -15,6 +15,30 @@ import skillCompilationRoutes from './routes/skill-compilation';
 import batchExecutionRoutes from './routes/batch-execution';
 import { Tool } from './types';
 import { toolRegistry, toolStore, triggerScheduler } from './utils/sharedInstance';
+import {
+  careerWorkflow,
+  songwritingWorkflow,
+  ctoWorkflow,
+  healthcareWorkflow,
+  hrWorkflow,
+  educationWorkflow,
+  marketingWorkflow,
+  productWorkflow,
+  contentWorkflow,
+  restaurantWorkflow,
+  salesWorkflow,
+  supportWorkflow,
+  sportsWorkflow,
+  eventWorkflow,
+  executiveWorkflow,
+  financeWorkflow,
+  hotelWorkflow,
+  investmentWorkflow,
+  legalWorkflow,
+  scriptwritingWorkflow,
+  analyticsWorkflow,
+} from './data/skills';
+import { AssistantWorkflow } from './adk/workflow-common';
 import logger from './utils/logger';
 import { healthRouter, requestId } from '@stage7/shared';
 import { toolExecutorErrorMiddleware } from './utils/errorMiddleware';
@@ -156,6 +180,70 @@ app.get('/api/tool-executor/tools', (_req, res) => {
 // section. Expose them under their own endpoint.
 app.get('/api/tool-executor/skills', (_req, res) => {
   res.json({ skills: toolRegistry.list().filter((t) => t.isSkill === true) });
+});
+
+// Assistant-specific skills endpoint for Haux AUX Situation view.
+// Returns the skills bound to a specific assistant (e.g., career, songwriter).
+const assistantWorkflows: AssistantWorkflow[] = [
+  careerWorkflow,
+  songwritingWorkflow,
+  ctoWorkflow,
+  healthcareWorkflow,
+  hrWorkflow,
+  educationWorkflow,
+  marketingWorkflow,
+  productWorkflow,
+  contentWorkflow,
+  restaurantWorkflow,
+  salesWorkflow,
+  supportWorkflow,
+  sportsWorkflow,
+  eventWorkflow,
+  executiveWorkflow,
+  financeWorkflow,
+  hotelWorkflow,
+  investmentWorkflow,
+  legalWorkflow,
+  scriptwritingWorkflow,
+  analyticsWorkflow,
+];
+
+// Map engagement assistant IDs (from eng-auto-artifact-<id>) to workflow assistant names
+const engagementToWorkflowAssistant: Record<string, string> = {
+  career: 'Career',
+  songwriter: 'Songwriting',
+  cto: 'CTO',
+  healthcare: 'Healthcare',
+  hr: 'HR',
+  education: 'Education',
+  marketing: 'Marketing',
+  product: 'Product',
+  content: 'Content',
+  restaurant: 'Restaurant',
+  sales: 'Sales',
+  support: 'Support',
+  sports: 'Sports',
+  event: 'Event',
+  executive: 'Executive',
+  finance: 'Finance',
+  hotel: 'Hotel',
+  investment: 'Investment',
+  legal: 'Legal',
+  scriptwriting: 'Scriptwriting',
+  analytics: 'Analytics',
+};
+
+function findAssistantWorkflow(assistantId: string): AssistantWorkflow | undefined {
+  const workflowAssistantName = engagementToWorkflowAssistant[assistantId.toLowerCase()] || assistantId;
+  return assistantWorkflows.find((w) => w.assistant.toLowerCase() === workflowAssistantName.toLowerCase());
+}
+
+app.get('/api/tool-executor/assistants/:assistantId/skills', (req, res) => {
+  const workflow = findAssistantWorkflow(req.params.assistantId);
+  if (!workflow) {
+    return res.status(404).json({ error: `Assistant not found: ${req.params.assistantId}` });
+  }
+  res.json({ skills: workflow.skills });
 });
 
 app.use('/api/tool-executor', toolRoutes);
