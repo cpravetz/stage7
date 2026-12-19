@@ -63,12 +63,63 @@ describe('wire adapter seam (V6)', () => {
     expect(() => sink.emit(buildLifecycleEvent('run.completed', 'exec_adapter', tool, {}, { status: 'completed' }))).not.toThrow();
   });
 
-  it('keeps the default adapter posting the lifecycle event as-is', () => {
-    const event = buildLifecycleEvent('run.failed', 'exec_default', tool, {}, { status: 'failed', error: 'boom' });
+  it('maps run.started to the user_prompt_submit hook (preset fixture: task_set)', () => {
+    // Haux hookPreset fixture "user_prompt_submit starts an observed task":
+    // a run beginning is the host's started-working hook.
+    const event = buildLifecycleEvent('run.started', 'exec_started', tool, { assistantId: 'asst_1' });
     const mapped = defaultWireAdapter.request(event);
     expect(mapped).not.toBeNull();
     expect(mapped?.path).toBe('');
-    expect(mapped?.body).toBe(event);
+    const body = mapped?.body as Record<string, unknown>;
+    expect(body.hook).toBe('user_prompt_submit');
+    expect(body.session_id).toBe('exec_started');
+    expect(body.tool_name).toBe('od45-skill');
+    expect(body.tool_target).toBe('od45-skill');
+    // No prompt text, no run input, no outcome on a start event.
+    expect(body).not.toHaveProperty('prompt');
+    expect(body).not.toHaveProperty('tool_input');
+    expect(JSON.stringify(body)).not.toContain('asst_1');
+  });
+
+  it('maps run.completed to the post_tool_use hook with the minimized outcome (preset fixture: disclosure_created)', () => {
+    // Haux hookPreset fixture "post_tool_use lands observed activity with an
+    // anchor key": the finish target is the anchor key; the outcome rides
+    // tool_input, minimized to status and error.
+    const event = buildLifecycleEvent('run.completed', 'exec_done', tool, {}, { status: 'completed' });
+    const body = defaultWireAdapter.request(event)?.body as Record<string, unknown>;
+    expect(body.hook).toBe('post_tool_use');
+    expect(body.session_id).toBe('exec_done');
+    expect(body.tool_name).toBe('od45-skill');
+    expect(body.tool_target).toBe('od45-skill');
+    expect(body.tool_input).toEqual({ status: 'completed' });
+  });
+
+  it('maps run.failed to the post_tool_use hook carrying the error string only', () => {
+    const event = buildLifecycleEvent('run.failed', 'exec_fail', tool, {}, { status: 'failed', error: 'handler said no' });
+    const body = defaultWireAdapter.request(event)?.body as Record<string, unknown>;
+    expect(body.hook).toBe('post_tool_use');
+    expect(body.tool_input).toEqual({ status: 'failed', error: 'handler said no' });
+  });
+
+  it('maps run.aborted to the permission_request hook (preset fixture: waiting_for_you)', () => {
+    // Haux hookPreset fixture "permission_request derives waiting_for_you":
+    // a run parked on confirmation or credentials is a waiting signal, not
+    // an observed event.
+    const event = buildLifecycleEvent('run.aborted', 'exec_parked', tool, {});
+    const body = defaultWireAdapter.request(event)?.body as Record<string, unknown>;
+    expect(body.hook).toBe('permission_request');
+    expect(body.session_id).toBe('exec_parked');
+    expect(body).not.toHaveProperty('tool_input');
+    expect(body).not.toHaveProperty('tool_target');
+  });
+
+  it('never carries raw run payloads, secrets, or assistant identity in any mapped envelope', () => {
+    for (const phase of ['run.started', 'run.completed', 'run.failed', 'run.aborted'] as const) {
+      const event = buildLifecycleEvent(phase, 'exec_leak', tool, { assistantId: 'asst_secret' }, phase === 'run.completed' ? { status: 'completed' } : undefined);
+      const serialized = JSON.stringify(defaultWireAdapter.request(event)?.body);
+      expect(serialized).not.toContain('asst_secret');
+      expect(serialized).not.toContain('manifest');
+    }
   });
 });
 
@@ -108,16 +159,40 @@ describe('makeLifecycleSink (V1: config gate and wire behavior)', () => {
       sink.emit(buildLifecycleEvent('run.started', 'exec_post', tool, { assistantId: 'asst_1' }));
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(bodies).toHaveLength(1);
-      const event = bodies[0] as LifecycleEvent;
-      expect(event.phase).toBe('run.started');
-      expect(event.executionId).toBe('exec_post');
-      expect(event.actor).toEqual({ assistantId: 'asst_1', skillId: 'tool-od45', skillName: 'od45-skill' });
-      expect(event.target).toEqual({ kind: 'http', name: 'od45-skill' });
-      expect(event.outcome).toBeNull();
+      const body = bodies[0] as Record<string, unknown>;
+      // The D7 hook envelope, not the raw lifecycle event.
+      expect(body.hook).toBe('user_prompt_submit');
+      expect(body.session_id).toBe('exec_post');
+      expect(body.tool_name).toBe('od45-skill');
+      expect(body.tool_target).toBe('od45-skill');
+      expect(JSON.stringify(bodies[0])).not.toContain('asst_1');
       expect(headers[0]['x-observer-key']).toBe('od45-secret-credential-value');
       // Minimized envelope: no raw payload fields anywhere in the body.
       expect(JSON.stringify(bodies[0])).not.toContain('input');
       expect(JSON.stringify(bodies[0])).not.toContain('output');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('sends the credential as a Bearer value on the default authorization header, verbatim on a custom one', async () => {
+    const seen: Record<string, string>[] = [];
+    const server = http.createServer((req, res) => {
+      seen.push(req.headers as Record<string, string>);
+      res.writeHead(200);
+      res.end();
+    });
+    await listen(server);
+    try {
+      for (const env of [
+        { HAUX_OBSERVER_URL: url(server), HAUX_OBSERVER_CREDENTIAL: 'conn-key-1' },
+        { HAUX_OBSERVER_URL: url(server), HAUX_OBSERVER_CREDENTIAL: 'Bearer preformed', HAUX_OBSERVER_AUTH_HEADER: 'x-observer-key' },
+      ] as Record<string, string>[]) {
+        makeLifecycleSink(env as NodeJS.ProcessEnv).emit(buildLifecycleEvent('run.started', 'exec_bearer', tool, {}));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(seen[0].authorization).toBe('Bearer conn-key-1');
+      expect(seen[1]['x-observer-key']).toBe('Bearer preformed');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

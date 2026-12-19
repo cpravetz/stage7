@@ -15,9 +15,11 @@
  * Disabled entirely when the observer URL is unset or empty: the sink becomes
  * a no-op and existing deployments see zero behavior change.
  *
- * The wire adapter is a pure function behind the LifecycleSink seam; the
- * default posts the lifecycle event as-is until the host platform's hook
- * contract finalizes the envelope.
+ * The wire adapter is a pure function behind the LifecycleSink seam. The
+ * default binds to the host platform's shipped agent-hook contract: a flat
+ * hook envelope posted to the connection's hook ingest endpoint, matched on
+ * the `hook` field. The hook vocabulary lives only here and in the config
+ * values the operator supplies — nothing else in stage7 speaks it.
  */
 
 import { httpRequest } from '@stage7/shared';
@@ -60,9 +62,54 @@ export interface LifecycleWireAdapter {
   request(event: LifecycleEvent): { path: string; headers: Record<string, string>; body: unknown } | null;
 }
 
-/** Default adapter: posts the lifecycle event as-is at the configured base URL. */
+/**
+ * The wire hook kinds the host's agent-hooks mapping matches on. Unknown
+ * kinds are accepted by the host (fallback policy), but stage7 only emits
+ * the ones below. This vocabulary belongs to the adapter alone.
+ */
+type HookKind = 'user_prompt_submit' | 'post_tool_use' | 'permission_request' | 'stop' | 'session_end';
+
+/**
+ * The flat hook envelope the host's hook ingest accepts: `hook` is required;
+ * every other field is optional and read only where the host's mapping names
+ * it. `session_id` carries the stage7 executionId, so a run's observed task
+ * and its finish disclosures derive from one host session; `tool_input`
+ * carries only the minimized finish outcome — never run payloads.
+ */
+function hookEnvelope(event: LifecycleEvent): { hook: HookKind; session_id: string; tool_name: string; tool_target?: string; tool_input?: unknown } {
+  const base = { session_id: event.executionId, tool_name: event.actor.skillName };
+  switch (event.phase) {
+    // A run beginning = the host's "started working" hook. No prompt text is
+    // ever sent: stage7 has none to give, and run payloads stay unobserved.
+    case 'run.started':
+      return { hook: 'user_prompt_submit', ...base, tool_target: event.target?.name ?? event.actor.skillName };
+    // A finished run = the host's "did something" hook. The anchor key rides
+    // tool_target; tool_input carries the minimized outcome (status, error).
+    case 'run.completed':
+    case 'run.failed':
+      return {
+        hook: 'post_tool_use',
+        ...base,
+        tool_target: event.target?.name ?? event.actor.skillName,
+        tool_input: event.outcome
+          ? { status: event.outcome.status, ...(event.outcome.error !== undefined ? { error: event.outcome.error } : {}) }
+          : { status: event.phase === 'run.completed' ? 'completed' : 'failed' },
+      };
+    // A run parked on confirmation or credentials = the host's
+    // permission_request hook, which the host's mapping derives into a
+    // waiting-for-you signal without appending an event.
+    case 'run.aborted':
+      return { hook: 'permission_request', ...base };
+  }
+}
+
+/**
+ * Default adapter: shapes each lifecycle event into the host hook contract's
+ * flat envelope. The connection's hook ingest endpoint (including its path)
+ * is what HAUX_OBSERVER_URL holds, so the adapter contributes no path.
+ */
 export const defaultWireAdapter: LifecycleWireAdapter = {
-  request: (event) => ({ path: '', headers: {}, body: event }),
+  request: (event) => ({ path: '', headers: {}, body: hookEnvelope(event) }),
 };
 
 const PHASES: readonly LifecyclePhase[] = ['run.started', 'run.completed', 'run.failed', 'run.aborted'];
@@ -93,7 +140,14 @@ export function makeLifecycleSink(env: NodeJS.ProcessEnv, adapter: LifecycleWire
         const headers: Record<string, string> = { 'Content-Type': 'application/json', ...mapped.headers };
         // The credential travels only in the configured header; warn lines
         // carry ids and status codes, never payloads or the header value.
-        if (credential) headers[headerName] = credential;
+        // The host hook contract sends the connection key as a Bearer
+        // credential on the default authorization header; a custom header
+        // takes the credential verbatim.
+        if (credential) {
+          headers[headerName] = headerName.toLowerCase() === 'authorization' && !/^bearer /i.test(credential)
+            ? `Bearer ${credential}`
+            : credential;
+        }
         httpRequest(`${baseUrl}${mapped.path}`, {
           method: 'POST',
           headers,
