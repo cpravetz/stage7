@@ -11,12 +11,15 @@
  *
  * - Each workflow's `assistant` display name (e.g. 'Career') normalizes to its
  *   canonical id (e.g. 'career').
- * - The two assistants whose canonical id diverges from their display name
- *   declare their alias ids in their own folder (songwriting → 'songwriter',
- *   scriptwriting → 'scriptwriter' — the worker-pool spellings), so alias
- *   knowledge lives in the folder per the Folder Rule.
+ * - Assistants whose display name diverges from their canonical id get alias
+ *   ids hardcoded in ASSISTANT_ID_ALIASES below — an intentional, documented
+ *   exception to the Folder Rule; assistant folders carry no aliases field
+ *   (songwriting → 'songwriter', scriptwriting → 'scriptwriter' — the
+ *   worker-pool spellings).
  *
- * Adding an assistant adds a workflow to `data/skills` — no edit here.
+ * Adding an assistant adds a workflow to `data/skills`; adding one whose
+ * display name diverges from its canonical id also requires a one-line
+ * addition to ASSISTANT_ID_ALIASES below.
  */
 
 import { AssistantWorkflow } from './workflow-common';
