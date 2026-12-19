@@ -1,6 +1,13 @@
 import { create } from 'zustand';
 
-export type TabKey = 'overview' | 'tool-settings' | 'configuration' | 'memory' | 'missions' | 'hitl' | 'artifacts' | 'aux';
+export type FixedTabKey = 'overview' | 'tool-settings' | 'configuration' | 'memory' | 'missions' | 'hitl' | 'artifacts';
+
+/**
+ * Tab keys (OD-46 Part 2): the fixed tabs plus a generic declarative-surface
+ * pattern — `surface:<surfaceId>` — mounted from an assistant's `surfaces`
+ * configuration. No assistant id ever appears here.
+ */
+export type TabKey = FixedTabKey | `surface:${string}`;
 
 export type LastRunStatus = 'running' | 'completed' | 'failed' | null;
 

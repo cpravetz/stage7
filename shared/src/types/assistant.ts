@@ -108,6 +108,40 @@ export interface StoredKnowledgeEntry extends AssistantKnowledgeEntry {
   confidence?: number;
 }
 
+/**
+ * A declarative external surface (OD-46 Part 1): an optional block in an
+ * assistant's `assistant.json` that mounts an external embed panel in the
+ * EntityWorkspace. Absent = no surface, no tab, no crash. Mounting is
+ * configuration only — no assistant ids appear in frontend or service code.
+ */
+export interface AssistantSurfaceDeepLink {
+  /** Query parameter the embed URL carries the deep-link value in. */
+  param: string;
+  /**
+   * Value template. `{connectionId}` resolves at panel render from the
+   * deployment's connection binding (e.g. `eng-auto-ingress-{connectionId}`).
+   */
+  value: string;
+}
+
+export interface AssistantSurface {
+  /** Only `external-embed` exists today; the field future-proofs the schema. */
+  type: 'external-embed';
+  /** Tab label shown in the EntityWorkspace. */
+  title: string;
+  /** Env var key (in /config.json) holding the browser-reachable base URL. */
+  baseUrlEnv: string;
+  /** Query parameters selecting the embed mode (e.g. `{ embed: '1' }`). */
+  embed?: { params?: Record<string, string> };
+  deepLink?: AssistantSurfaceDeepLink;
+  /** Whether a pop-out link to the standalone URL is offered. */
+  popout?: boolean;
+  /** Gateway probe path for reachability (e.g. `/api/gateway/surfaces/review/health`). */
+  probe?: { path?: string };
+  /** Connection binding key resolved from the deployment's connections map. */
+  connection?: string;
+}
+
 export interface AssistantDefinition {
   id: string;
   tenantId: string;
@@ -124,6 +158,8 @@ export interface AssistantDefinition {
   updatedAt: Date;
   /** Optional Harness² — the optimizable surface. Absent for backward compat. */
   harness?: AssistantHarness;
+  /** Optional declarative external surfaces (OD-46). Absent = no surface. */
+  surfaces?: Record<string, AssistantSurface>;
 }
 
 export interface AssistantTemplate {

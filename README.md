@@ -126,41 +126,44 @@ For manual builds, environment variables, and day-to-day rebuild commands, see t
 
 Set `OLLAMA_API_BASE` and, if required, `OLLAMA_API_KEY` in `.env`. See [Using Self-Hosted LLMs](#using-self-hosted-llms) for the full provider set and configuration details.
 
-## Haux AUX Situation view (OD-39, engagement-rooted since OD-41 D5)
+## Haux review surface (OD-46, declarative external surfaces)
 
-Stage7's `career` and `songwriter` assistants surface Haux's **AUX Situation view** — a governed
+Stage7's `career` and `songwriter` assistants surface Haux's **review surface** — a governed
 review surface for the agents' consequential sends. When one of these assistants halts on a
-`confirmBeforeSend` gate, the halt appears in AUX as an action proposal without any manual step;
-approving it in AUX is what resumes the stage7 execution (AUX is the single sanctioned execution
+`confirmBeforeSend` gate, the halt appears in Haux as an action proposal without any manual step;
+approving it in Haux is what resumes the stage7 execution (Haux is the single sanctioned execution
 path for these gates — the approve call consumes the runtime's pending record, so the side effect
 happens exactly once). The view also renders the assistants' completed runs, reversible after
-execution from AUX itself.
+execution from Haux itself.
 
-In the stage7 frontend the view lives on the EntityWorkspace **AUX tab** (`entity/:id` → AUX),
-gated to `career` and `songwriter`, embedded chrome-less via `?embed=1&engagement=…` with a pop-out
-link to the standalone view. Deep links are **engagement-rooted** (OD-41 D5): each assistant's id
-resolves to its Haux engagement (`eng-auto-artifact-<assistantId>` — Haux auto-wraps every adapter
-artifact under a system engagement). AUX addressability is deployment-time config, never a build
-bake (research R8): the SPA reads `auxBaseUrl` from the nginx-served `/config.json`, written by
-`frontend/docker-entrypoint.sh` from `AUX_BASE_URL`.
+In the stage7 frontend the view lives on a declarative **surface tab** (`entity/:id` → the
+surface's configured title), mounted from the assistant's `surfaces` block in
+`assistant.json` (OD-46 Part 1) — no assistant ids appear in frontend code, and adding the tab to
+a third assistant is configuration only. The panel embeds chrome-less via
+`?embed=1&engagement=…` with a pop-out link to the standalone view. Deep links are
+**connection-rooted** (v0.12): the `eng-auto-ingress-{connectionId}` template resolves from the
+deployment's connection binding at panel render. Surface addressability is deployment-time
+config, never a build bake (research R8): the SPA reads the surfaces and connections maps from
+the nginx-served `/config.json`, written by `frontend/docker-entrypoint.sh` from `HAUX_*` env
+vars.
 
-### Bringing up AUX
+### Bringing up Haux
 
-AUX is a separate repo (`cpravetz/haux`) that joins stage7's Docker network:
+Haux is a separate repo (`cpravetz/haux`) that joins stage7's Docker network:
 
 ```bash
 # 1. stage7 first — its compose creates the mcs_network.
 cd stage7 && ./setup.sh          # or: docker compose up -d
 
-# 2. AUX second — joins mcs_network as an external network.
+# 2. Haux second — joins mcs_network as an external network.
 git clone https://github.com/cpravetz/haux.git
 cd haux && docker compose up -d
 ```
 
-This brings up a single service named `aux` (container `aux-aux-1`; the AUX web client, API,
-credential broker, Postgres, and the **poller** that feeds AUX from stage7's tool-executor all run
-in it), publishing port 5173 — the only AUX surface a browser reaches. Set
-`AUX_BASE_URL=http://localhost:5173` in stage7's `.env` (browser-reachable
+This brings up a single service named `aux` (container `aux-aux-1`; the Haux web client, API,
+credential broker, Postgres, and the **poller** that feeds Haux from stage7's tool-executor all run
+in it), publishing port 5173 — the only Haux surface a browser reaches. Set
+`HAUX_REVIEW_BASE_URL=http://localhost:5173` in stage7's `.env` (browser-reachable
 origin — the iframe is loaded by the user's browser, which cannot resolve container-internal
 names) and rebuild/refresh the frontend container so the entrypoint bakes it into `/config.json`.
 
@@ -168,31 +171,30 @@ names) and rebuild/refresh the frontend container so the entrypoint bakes it int
 
 | Variable | Default | Consumed by |
 | --- | --- | --- |
-| `AUX_BASE_URL` | `http://localhost:5173` | frontend — the iframe/pop-out origin, runtime-resolved via `/config.json` |
-| `AUX_PROBE_URL` | `http://aux:5173` | gateway — `mcs_network` address the AUX reachability probe checks (`/api/gateway/aux/health`) |
-| `AUX_PROBE_TIMEOUT_MS` | `3000` | gateway — probe timeout backing the tab's degradation |
-| `HAUX_REVIEW_PROBE_URL` | `http://aux:5173` | gateway — network-internal probe target for the declarative "review" surface (`/api/gateway/surfaces/review/health`, OD-46) |
+| `HAUX_REVIEW_BASE_URL` | `http://localhost:5173` | frontend — the iframe/pop-out origin, runtime-resolved via `/config.json` |
+| `HAUX_REVIEW_PROBE_URL` | `http://aux:5173` | gateway — network-internal probe target for the "review" surface (`/api/gateway/surfaces/review/health`) |
 | `HAUX_REVIEW_PROBE_TIMEOUT_MS` | `3000` | gateway — probe timeout for the review surface |
+| `HAUX_CONNECTION_ID` | (empty) | frontend — connection binding resolving `{connectionId}` in the surface deep link |
 
 ### Graceful degradation
 
-Cross-origin iframe load failure is opaque to the browser (research R7), so the AUX tab judges
-reachability through the gateway's backend probe (`AUX_PROBE_URL` on `mcs_network`). With AUX
-down, the tab renders "AUX is unavailable — Situation offline" with a retry — never a blank
-frame — and recovers when AUX comes back. Gates that halt while AUX is down keep queueing in
-stage7's tool-executor as usual; the poller pushes them when AUX returns.
+Cross-origin iframe load failure is opaque to the browser (research R7), so the surface panel judges
+reachability through the gateway's backend probe (`HAUX_REVIEW_PROBE_URL` on the shared network). With
+Haux down, the tab renders "Review is unavailable — external surface offline" with a retry — never a
+blank frame — and recovers when Haux comes back. Gates that halt while Haux is down keep queueing in
+stage7's tool-executor as usual; the poller pushes them when Haux returns.
 
 ### Trust posture and attribution gap (read before exposing anything)
 
-- **Network locality is the whole access control.** AUX has no auth by design; whoever can load
-  `:5173` can decide **and execute**. Keep 5173/8788/Postgres un-published (AUX's compose already
+- **Network locality is the whole access control.** Haux has no auth by design; whoever can load
+  `:5173` can decide **and execute**. Keep 5173/8788/Postgres un-published (Haux's compose already
   does), and deploy this only where that reachability equals your operator set.
-- **No per-user attribution.** AUX records every decision under a constant human actor — the
+- **No per-user attribution.** Haux records every decision under a constant human actor — the
   Record shows *that* a person decided, never *which* stage7 user. A token handoff would be a new
   auth model and is deliberately out of scope.
 - **The stage7 approve route stays reachable.** A caller on the network could approve through the
-  tool-executor API directly, bypassing AUX. AUX is the sanctioned path; the poller treats a
-  record that vanishes without an AUX decision as a reconciliation event, surfaced in the docs.
+  tool-executor API directly, bypassing Haux. Haux is the sanctioned path; the poller treats a
+  record that vanishes without a Haux decision as a reconciliation event, surfaced in the docs.
 
 The haux-side runbook — the poller's env and behavior, the D3 executor's fail-closed walls, the
 full port map, and the Vite-dev-server posture of the 5173 surface this round — is in haux's

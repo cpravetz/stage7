@@ -28,6 +28,8 @@ export interface Entity {
   artifacts?: string[];
   missionHistory?: Array<{ missionId: string; status: string; timestamp: string; output?: string }>;
   integrations?: string[];
+  /** Declarative external surfaces (OD-46). Absent = no surface tabs. */
+  surfaces?: Record<string, import('@stage7/shared').AssistantSurface>;
 }
 
 const normalizeEntity = (raw: Record<string, unknown>, type: 'assistant' | 'agent'): Entity => ({
@@ -48,6 +50,7 @@ const normalizeEntity = (raw: Record<string, unknown>, type: 'assistant' | 'agen
   artifacts: raw.artifacts as string[] | undefined,
   missionHistory: raw.missionHistory as Entity['missionHistory'] | undefined,
   integrations: raw.integrations as string[] | undefined,
+  surfaces: (raw.surfaces as Entity['surfaces']) || undefined,
 });
 
 interface EntityState {

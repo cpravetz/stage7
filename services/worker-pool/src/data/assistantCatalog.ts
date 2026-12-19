@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { AssistantDefinition } from '@stage7/shared';
 import { SYSTEM_TENANT_ID } from '@stage7/shared';
 import { loadAssistantKnowledge } from './assistantKnowledge';
+import { parseAssistantSurfaces } from './assistantSurfaces';
 
 /**
  * Assistants are discovered from the filesystem, not listed in code.
@@ -106,6 +107,7 @@ function parseAssistantFile(assistantId: string, file: string): AssistantDefinit
   }
 
   const id = assistantId;
+  const surfaces = parseAssistantSurfaces(assistantId, parsed.surfaces);
 
   return {
     id,
@@ -120,6 +122,7 @@ function parseAssistantFile(assistantId: string, file: string): AssistantDefinit
       description: `Canonical skill binding: ${toolId}`,
       inputSchema: { type: 'object', properties: {} },
     })),
+    ...(surfaces ? { surfaces } : {}),
     metadata: {
       category: typeof parsed.category === 'string' ? parsed.category : 'general',
       catalog: 'canonical',

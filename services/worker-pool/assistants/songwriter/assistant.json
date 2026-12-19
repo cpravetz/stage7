@@ -9,5 +9,17 @@
     "songwriting_musical_lyric_cocreation",
     "songwriting_lead_sheet_demo_dispatcher",
     "songwriter_genre_trend_evaluator"
-  ]
+  ],
+  "surfaces": {
+    "review": {
+      "type": "external-embed",
+      "title": "Review",
+      "baseUrlEnv": "HAUX_REVIEW_BASE_URL",
+      "embed": { "params": { "embed": "1" } },
+      "deepLink": { "param": "engagement", "value": "eng-auto-ingress-{connectionId}" },
+      "popout": true,
+      "probe": { "path": "/api/gateway/surfaces/review/health" },
+      "connection": "haux"
+    }
+  }
 }
