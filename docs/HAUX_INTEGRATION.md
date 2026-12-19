@@ -4,7 +4,7 @@ How a developer obtains and configures every credential the Haux integration
 needs. The Haux side is consumed exactly as shipped in v0.12 — no wire,
 protocol, or product changes — and its authoritative how-to lives in the
 Haux repo's [`USER_GUIDE.md`](https://github.com/cpravetz/haux/blob/main/USER_GUIDE.md),
-section **[Connect your app to Haux](https://github.com/cpravetz/haux#connect-your-app-to-haux)**.
+section **[Connect your app to Haux](https://github.com/cpravetz/haux/blob/main/USER_GUIDE.md#connect-your-app-to-haux)**.
 This doc covers the stage7 side of that flow: what each variable is for, where
 it is read, and the order to set them in.
 

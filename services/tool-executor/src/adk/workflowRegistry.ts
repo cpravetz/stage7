@@ -22,7 +22,7 @@
 import { AssistantWorkflow } from './workflow-common';
 import { allWorkflows } from '../data/skills';
 
-/** Alias ids an assistant folder declares for itself, beyond its canonical id. */
+/** Alias ids hardcoded here in tool-executor; assistant folders carry no aliases field. */
 const ASSISTANT_ID_ALIASES: Record<string, string[]> = {
   songwriting: ['songwriter'],
   scriptwriting: ['scriptwriter'],
