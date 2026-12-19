@@ -15,5 +15,17 @@
     "career-interview-practice-mock-interviewer",
     "career-interview-compensation-battlecard-creator",
     "career-upskill-role-targeted-learning-planner"
-  ]
+  ],
+  "surfaces": {
+    "review": {
+      "type": "external-embed",
+      "title": "Review",
+      "baseUrlEnv": "HAUX_REVIEW_BASE_URL",
+      "embed": { "params": { "embed": "1" } },
+      "deepLink": { "param": "engagement", "value": "eng-auto-ingress-{connectionId}" },
+      "popout": true,
+      "probe": { "path": "/api/gateway/surfaces/review/health" },
+      "connection": "haux"
+    }
+  }
 }

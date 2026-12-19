@@ -13,11 +13,11 @@ FROM nginx:alpine
 COPY --from=builder /app/frontend/dist /usr/share/nginx/html
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
 
-# OD-39 D1: generate the runtime config the SPA fetches at /config.json.
-# AUX_BASE_URL is a deployment-time setting read here, at container start —
-# never baked into the JS bundle (research R8).
-COPY frontend/docker-entrypoint.sh /docker-entrypoint.d/40-aux-config.sh
-RUN chmod +x /docker-entrypoint.d/40-aux-config.sh
+# OD-46 Part 2: generate the runtime config the SPA fetches at /config.json.
+# HAUX_REVIEW_BASE_URL and HAUX_CONNECTION_ID are deployment-time settings read
+# here, at container start — never baked into the JS bundle (research R8).
+COPY frontend/docker-entrypoint.sh /docker-entrypoint.d/40-surface-config.sh
+RUN chmod +x /docker-entrypoint.d/40-surface-config.sh
 
 EXPOSE 8080
 CMD ["nginx", "-g", "daemon off;"]

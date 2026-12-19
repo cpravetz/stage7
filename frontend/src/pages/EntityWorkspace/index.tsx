@@ -4,22 +4,28 @@ import { ConfigurationPanel } from '../../panels/ConfigurationPanel';
 import { MemoryPanel } from '../../panels/MemoryPanel';
 import { MissionsPanel } from '../../panels/MissionsPanel';
 import { HITLPanel } from '../../panels/HITLPanel';
-import AuxPanel from '../../panels/AuxPanel';
-import { AUX_ASSISTANT_IDS } from './hooks/auxAssistants';
+import ExternalSurfacePanel from '../../panels/ExternalSurfacePanel';
 import type { TabKey } from '../../stores/assistantViewStore';
 import { LiveFeedPanel } from '../../components/LiveFeedPanel';
 import { useEntityWorkspace } from './hooks/useEntityWorkspace';
 
+const BASE_TABS: TabKey[] = ['overview', 'tool-settings', 'configuration', 'memory', 'missions', 'hitl'];
+
+/** Tab label for a declarative surface key: the surface's configured title. */
+const surfaceTabLabel = (entity: { surfaces?: Record<string, { title?: string }> }, surfaceId: string): string =>
+  entity.surfaces?.[surfaceId]?.title || surfaceId;
+
 const EntityWorkspace = () => {
   const w = useEntityWorkspace();
   const { entity } = w;
-  // OD-39 D1: AUX is a career/songwriter-only surface — pruned or other
-  // assistants render no tab and no crash.
-  const baseTabs: TabKey[] = ['overview', 'tool-settings', 'configuration', 'memory', 'missions', 'hitl'];
-  const entityTabs: TabKey[] =
-    entity && (AUX_ASSISTANT_IDS as readonly string[]).includes(entity.id)
-      ? [...baseTabs, 'aux']
-      : baseTabs;
+  // OD-46 Part 2: surface tabs mount from the assistant's declarative
+  // `surfaces` configuration — no assistant-id conditionals. An assistant
+  // with no surfaces block renders the base tabs only.
+  const surfaceEntries = Object.entries(entity?.surfaces ?? {});
+  const entityTabs: TabKey[] = [
+    ...BASE_TABS,
+    ...surfaceEntries.map(([surfaceId]) => `surface:${surfaceId}` as TabKey),
+  ];
 
   if (!entity) {
     return (
@@ -61,7 +67,13 @@ const EntityWorkspace = () => {
             className={w.activeTab === tab ? 'tab active' : 'tab'}
             onClick={() => w.setActiveTab(tab)}
           >
-            {tab === 'hitl' ? 'Human Review' : tab === 'aux' ? 'AUX' : tab === 'tool-settings' ? 'Skill Settings' : tab.charAt(0).toUpperCase() + tab.slice(1)}
+            {tab === 'hitl'
+              ? 'Human Review'
+              : tab === 'tool-settings'
+                ? 'Skill Settings'
+                : tab.startsWith('surface:')
+                  ? surfaceTabLabel(entity, tab.slice('surface:'.length))
+                  : tab.charAt(0).toUpperCase() + tab.slice(1)}
           </button>
         ))}
       </div>
@@ -150,7 +162,12 @@ const EntityWorkspace = () => {
           />
         )}
 
-        {w.activeTab === 'aux' && <AuxPanel entityId={entity.id} />}
+        {w.activeTab.startsWith('surface:') && (
+          <ExternalSurfacePanel
+            surfaceId={w.activeTab.slice('surface:'.length)}
+            surface={entity.surfaces?.[w.activeTab.slice('surface:'.length)]}
+          />
+        )}
       </div>
 
       <LiveFeedPanel

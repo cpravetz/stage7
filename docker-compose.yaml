@@ -258,13 +258,13 @@ volumes:
 networks:
   default:
     name: mcs_network
-    # ── AUX integration (OD-39 D4, corrected by OD-41 D5) ─────────────────
-    # AUX (cpravetz/haux) joins THIS network externally via its own compose
-    # file — this compose does not define AUX services. `cd haux && docker
+    # ── External surfaces (OD-46) ──────────────────────────────────────────
+    # Haux (cpravetz/haux) joins THIS network externally via its own compose
+    # file — this compose does not define Haux services. `cd haux && docker
     # compose up -d` runs a single service named `aux` (container `aux-aux-1`,
-    # port 5173 — the only host-published AUX port), which serves the web
-    # client, API, credential broker, poller, and AUX's Postgres in one
-    # container. The gateway probes it at AUX_PROBE_URL (default
-    # http://aux:5173). See the README "Haux AUX review canvas" section and
-    # haux's USER_GUIDE.md "stage7 integration (OD-39)" for the port map, the
+    # port 5173 — the only host-published Haux port), which serves the web
+    # client, API, credential broker, poller, and Haux's Postgres in one
+    # container. The gateway probes it at HAUX_REVIEW_PROBE_URL (default
+    # http://aux:5173). See the README "Haux review surface" section and
+    # haux's USER_GUIDE.md for the port map, the
     # attribution gap, and the network-trust posture.
