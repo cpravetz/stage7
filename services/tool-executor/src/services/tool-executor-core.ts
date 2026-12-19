@@ -16,6 +16,7 @@ import { ensureWorkspace, recordWorkspaceExecution, recordWorkspaceApproval, fin
 import { enforceConfirmation, generateApprovalSummary, enqueueApproval } from './tool-executor-approvals';
 import { isCredentialRequiredError, pauseForClarification, submitCredentials } from './tool-executor-credentials';
 import { dispatchOutcomeEvent, loopOf, stripLoopMarker, contextUserId } from './tool-executor-events';
+import { emitLifecycle } from './LifecycleObserver';
 import { transitionTo, getWorkflowState, buildRuntimeWorkflow } from './tool-executor-workflow';
 import { normalizeNestedPayload, extractAwaitingInput } from './tool-executor-helpers';
 import { nestedExecutorCallback } from './tool-executor-nested';
@@ -75,6 +76,7 @@ export async function execute(config: ToolExecutorConfig, state: ToolExecutorSta
     reconciliation: (opts as any)?.__reconciliation,
     version: 0,
   });
+  emitLifecycle('run.started', executionId, tool, { assistantId: opts?.assistantId });
   if (opts?.workspaceId || opts?.assistantId || opts?.context) {
     config.executionContexts.set(executionId, {
       workspaceId: opts.workspaceId,
@@ -208,6 +210,9 @@ export async function execute(config: ToolExecutorConfig, state: ToolExecutorSta
       ...(failureText !== undefined ? { reason: failureText } : {}),
       detail: { toolId: tool.id, degraded },
     });
+    if (!executionFailed && !degraded) {
+      emitLifecycle('run.completed', executionId, tool, { assistantId: opts?.assistantId }, { status: 'completed' });
+    }
     return result;
   } catch (error) {
     if (error instanceof ConfirmationRequiredError) {
@@ -289,6 +294,7 @@ export async function executeOrRequestCredentials(config: ToolExecutorConfig, st
     reconciliation: (opts as any)?.__reconciliation,
     version: 0,
   });
+  emitLifecycle('run.started', executionId, tool, { assistantId: opts?.assistantId });
   if (opts?.workspaceId || opts?.assistantId || opts?.context) {
     config.executionContexts.set(executionId, {
       workspaceId: opts.workspaceId,
@@ -412,6 +418,9 @@ export async function executeOrRequestCredentials(config: ToolExecutorConfig, st
     };
     recordWorkspaceExecution(config, result, tool, opts, workflow);
     await saveExecutionRecord(config, { ...(result as any), version: 0, pendingCredentialRequest: undefined });
+    if (!executionFailed && !degraded) {
+      emitLifecycle('run.completed', executionId, tool, { assistantId: opts?.assistantId }, { status: 'completed' });
+    }
     return result;
   } catch (error) {
     const completedAt = new Date();
