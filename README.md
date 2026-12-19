@@ -175,6 +175,12 @@ names) and rebuild/refresh the frontend container so the entrypoint bakes it int
 | `HAUX_REVIEW_PROBE_URL` | `http://aux:5173` | gateway — network-internal probe target for the "review" surface (`/api/gateway/surfaces/review/health`) |
 | `HAUX_REVIEW_PROBE_TIMEOUT_MS` | `3000` | gateway — probe timeout for the review surface |
 | `HAUX_CONNECTION_ID` | (empty) | frontend — connection binding resolving `{connectionId}` in the surface deep link |
+| `HAUX_CONNECTION_SECRET` | (empty) | tool-executor — Bearer credential on Haux's hook-ingest route; the observer's credential when `HAUX_OBSERVER_CREDENTIAL` is unset |
+| `HAUX_OPERATOR_TOKEN` | (empty) | HAUX deployment only — gates Haux's connection-lifecycle routes (register/rotate/revoke); stage7 never holds it |
+
+Credential issuance follows Haux v0.12's documented operator path — see
+[docs/HAUX_INTEGRATION.md](docs/HAUX_INTEGRATION.md) and the "Connect your app
+to Haux" section of Haux's `USER_GUIDE.md`.
 
 ### Graceful degradation
 
