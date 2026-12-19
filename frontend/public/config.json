@@ -1,0 +1,8 @@
+{
+  "surfaces": {
+    "HAUX_REVIEW_BASE_URL": { "baseUrl": "http://localhost:5173" }
+  },
+  "connections": {
+    "haux": { "connectionId": "conn_01HDOGFOODPLACEHOLDER0" }
+  }
+}

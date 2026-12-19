@@ -96,9 +96,12 @@ export interface SurfaceProbeResult {
  * see it. Liveness only, not auth — a revoked connection still probes
  * reachable (documented honest limitation, OD-46 Part 3).
  */
-export const probeSurface = async (probePath: string): Promise<SurfaceProbeResult> => {
+export const probeSurface = async (
+  probePath: string,
+  init?: RequestInit,
+): Promise<SurfaceProbeResult> => {
   try {
-    const res = await fetch(probePath, { headers: { Accept: 'application/json' } });
+    const res = await fetch(probePath, { headers: { Accept: 'application/json' }, ...init });
     if (!res.ok) return { available: false, detail: `gateway probe returned ${res.status}` };
     const data = (await res.json()) as { surface?: { status?: string; detail?: string | null } };
     const surface = data.surface;

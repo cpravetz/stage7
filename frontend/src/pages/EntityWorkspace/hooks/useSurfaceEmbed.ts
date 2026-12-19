@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AssistantSurface } from '@stage7/shared';
+import { withAuthHeaders } from '../../../utils/api';
 import {
   defaultSurfaceBaseUrl,
   loadSurfacesConfig,
   probeSurface,
 } from '../../../utils/surfacesConfig';
-import type { AssistantSurface } from '@stage7/shared';
 
 export type SurfaceProbeStatus = 'loading' | 'available' | 'unavailable';
 
@@ -94,7 +95,9 @@ export const useSurfaceEmbed = (surface: AssistantSurface | undefined): SurfaceE
       };
       const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), PROBE_TIMEOUT_MS));
       const probePath = surface.probe?.path ?? '/api/gateway/surfaces/health';
-      const result = await Promise.race([probeSurface(probePath), timeout]);
+      // The gateway's surface probe is bearer-gated like every proxy route —
+      // headerless calls fail closed with 401.
+      const result = await Promise.race([probeSurface(probePath, withAuthHeaders()), timeout]);
       if (!alive.current) return;
       if (result === null) {
         setStatus('unavailable');
