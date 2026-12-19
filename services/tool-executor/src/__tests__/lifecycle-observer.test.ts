@@ -5,6 +5,7 @@ import request from 'supertest';
 import { makeLifecycleSink, setLifecycleSink, buildLifecycleEvent, defaultWireAdapter, type LifecycleEvent, type LifecycleSink, type LifecycleWireAdapter } from '../services/LifecycleObserver';
 import { CredentialRequiredError, ConfirmationRequiredError } from '../types';
 import type { Tool } from '../types';
+import type { ToolExecution } from '../types/execution';
 
 /**
  * OD-45: run-lifecycle observation is config-gated and best-effort. A dropped,
@@ -22,7 +23,17 @@ const tool = {
   description: 'A tool',
   type: 'http',
   manifest: {},
-} as Tool;
+} as unknown as Tool;
+
+/**
+ * executeOrRequestCredentials returns `ToolExecution | CredentialRequiredError`;
+ * these tests exercise the success path, so narrow before asserting on the
+ * execution's fields.
+ */
+function expectExecution(result: ToolExecution | CredentialRequiredError): ToolExecution {
+  expect(result).not.toBeInstanceOf(CredentialRequiredError);
+  return result as ToolExecution;
+}
 
 function recordingSink(): LifecycleSink & { events: LifecycleEvent[] } {
   const events: LifecycleEvent[] = [];
@@ -240,7 +251,7 @@ describe('run lifecycle emission from the choke points (V2, V3)', () => {
       .spyOn((toolExecutor as unknown as { dispatcher: { dispatch: (t: Tool, i: Record<string, unknown>) => Promise<Record<string, unknown>> } }).dispatcher, 'dispatch')
       .mockResolvedValue({ ok: true });
 
-    const result = await toolExecutor.executeOrRequestCredentials(tool, { someInput: 'value' });
+    const result = expectExecution(await toolExecutor.executeOrRequestCredentials(tool, { someInput: 'value' }));
     expect(result.status).toBe('completed');
 
     const phases = sink.events.map((e) => e.phase);
@@ -261,7 +272,7 @@ describe('run lifecycle emission from the choke points (V2, V3)', () => {
       .spyOn((toolExecutor as unknown as { dispatcher: { dispatch: (t: Tool, i: Record<string, unknown>) => Promise<Record<string, unknown>> } }).dispatcher, 'dispatch')
       .mockResolvedValue({ error: 'handler said no' });
 
-    const result = await toolExecutor.executeOrRequestCredentials(tool, {});
+    const result = expectExecution(await toolExecutor.executeOrRequestCredentials(tool, {}));
     expect(result.status).toBe('failed');
 
     const phases = sink.events.map((e) => e.phase);
@@ -323,7 +334,7 @@ describe('run lifecycle emission from the choke points (V2, V3)', () => {
 
     await withSink(throwingSink, async () => {
       const started = Date.now();
-      const result = await toolExecutor.executeOrRequestCredentials(tool, {});
+      const result = expectExecution(await toolExecutor.executeOrRequestCredentials(tool, {}));
       const elapsed = Date.now() - started;
       expect(result.status).toBe('completed');
       expect(elapsed).toBeLessThan(2000);
@@ -340,7 +351,7 @@ describe('run lifecycle emission from the choke points (V2, V3)', () => {
       jest
         .spyOn((toolExecutor as unknown as { dispatcher: { dispatch: (t: Tool, i: Record<string, unknown>) => Promise<Record<string, unknown>> } }).dispatcher, 'dispatch')
         .mockResolvedValue({ ok: true });
-      const result = await toolExecutor.executeOrRequestCredentials(tool, {});
+      const result = expectExecution(await toolExecutor.executeOrRequestCredentials(tool, {}));
       expect(result.status).toBe('completed');
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -363,7 +374,7 @@ describe('run lifecycle emission from the choke points (V2, V3)', () => {
     };
     await withSink(slowSink, async () => {
       const started = Date.now();
-      const result = await toolExecutor.executeOrRequestCredentials(tool, {});
+      const result = expectExecution(await toolExecutor.executeOrRequestCredentials(tool, {}));
       const elapsed = Date.now() - started;
       expect(result.status).toBe('completed');
       expect(elapsed).toBeLessThan(2000);

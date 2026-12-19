@@ -171,6 +171,8 @@ names) and rebuild/refresh the frontend container so the entrypoint bakes it int
 | `AUX_BASE_URL` | `http://localhost:5173` | frontend — the iframe/pop-out origin, runtime-resolved via `/config.json` |
 | `AUX_PROBE_URL` | `http://aux:5173` | gateway — `mcs_network` address the AUX reachability probe checks (`/api/gateway/aux/health`) |
 | `AUX_PROBE_TIMEOUT_MS` | `3000` | gateway — probe timeout backing the tab's degradation |
+| `HAUX_REVIEW_PROBE_URL` | `http://aux:5173` | gateway — network-internal probe target for the declarative "review" surface (`/api/gateway/surfaces/review/health`, OD-46) |
+| `HAUX_REVIEW_PROBE_TIMEOUT_MS` | `3000` | gateway — probe timeout for the review surface |
 
 ### Graceful degradation
 
