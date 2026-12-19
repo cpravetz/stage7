@@ -2,6 +2,7 @@ import http from 'http';
 import express from 'express';
 import gatewayRoutes from './routes/gateway';
 import auxRoutes from './routes/aux';
+import surfaceRoutes from './routes/surfaces';
 import proxyRoutes from './routes/proxy';
 import messagingRoutes from './routes/messaging';
 import workersRoutes from './routes/workers';
@@ -35,6 +36,10 @@ app.use('/api/gateway', express.json({ limit: '50mb' }), gatewayRoutes);
 // degradation state. Mounted before the generic proxy so the path is
 // gateway-direct; the browser calls it via the frontend's /api proxy.
 app.use('/api/gateway/aux', auxRoutes);
+// OD-46 Part 3: generalized per-surface probe. Mounted before the generic
+// proxy for the same reason as the legacy aux route above; the legacy route
+// stays until the frontend's surface panel refactor (OD-46 Part 2) retires it.
+app.use('/api/gateway/surfaces', surfaceRoutes);
 app.use('/api/gateway', express.json({ limit: '50mb' }), messagingRoutes);
 // Keep worker proxy request bodies intact. The workers router parses JSON only
 // for its direct assistant-registration endpoint before proxying other calls.
