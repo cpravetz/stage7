@@ -18,7 +18,7 @@ it is read, and the order to set them in.
 | `HAUX_REVIEW_BASE_URL` | stage7 `.env` | frontend (via `/config.json`) | Browser-reachable origin of the Haux web client (the iframe/pop-out target). |
 | `HAUX_REVIEW_PROBE_URL` | stage7 `.env` | gateway | Network-internal probe target for the surface's reachability check (liveness, not auth). |
 | `HAUX_REVIEW_PROBE_TIMEOUT_MS` | stage7 `.env` | gateway | Probe timeout; default 3000. |
-| `HAUX_OBSERVER_URL` | stage7 `.env` | tool-executor | Full hook-ingest base URL: `http://<haux>/v1/connections/<connectionId>`. Empty disables run-lifecycle observation. |
+| `HAUX_OBSERVER_URL` | stage7 `.env` | tool-executor | Full hook-ingest URL **including the path**: `http://<haux>/v1/connections/<connectionId>/hooks`. Empty disables run-lifecycle observation. |
 | `HAUX_OBSERVER_CREDENTIAL` | stage7 `.env` | tool-executor | Optional explicit credential; **default when unset is `HAUX_CONNECTION_SECRET`**. |
 | `HAUX_OBSERVER_AUTH_HEADER` | stage7 `.env` | tool-executor | Header the credential travels in; default `authorization` (Bearer-schemed). |
 
@@ -70,7 +70,7 @@ Put the registration outputs in stage7's `.env`:
 ```bash
 HAUX_CONNECTION_ID=conn_<26 chars>          # deep-link resolution
 HAUX_CONNECTION_SECRET=hauxc_<64 hex>       # observer Bearer credential
-HAUX_OBSERVER_URL=http://localhost:5173/v1/connections/conn_<26 chars>
+HAUX_OBSERVER_URL=http://localhost:5173/v1/connections/conn_<26 chars>/hooks
 ```
 
 The observer falls back to `HAUX_CONNECTION_SECRET` when
