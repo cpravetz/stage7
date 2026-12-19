@@ -129,7 +129,10 @@ export function makeLifecycleSink(env: NodeJS.ProcessEnv, adapter: LifecycleWire
   if (!baseUrl) return { emit: () => {} }; // disabled: no-op sink
   const timeoutMs = Number(env.HAUX_OBSERVER_TIMEOUT_MS) || 3000;
   const headerName = env.HAUX_OBSERVER_AUTH_HEADER || 'authorization';
-  const credential = env.HAUX_OBSERVER_CREDENTIAL || '';
+  // The connection secret is the observer's credential by default: the hook
+  // ingest route authenticates pushes with the connection key (Bearer), and
+  // an explicit HAUX_OBSERVER_CREDENTIAL still wins for non-Haux observers.
+  const credential = env.HAUX_OBSERVER_CREDENTIAL || env.HAUX_CONNECTION_SECRET || '';
 
   return {
     emit(event: LifecycleEvent): void {

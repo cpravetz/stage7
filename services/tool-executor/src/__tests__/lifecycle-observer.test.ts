@@ -209,6 +209,42 @@ describe('makeLifecycleSink (V1: config gate and wire behavior)', () => {
     }
   });
 
+  it('defaults the observer credential to HAUX_CONNECTION_SECRET when HAUX_OBSERVER_CREDENTIAL is unset (OD-46 Part 5)', async () => {
+    const seen: Record<string, string>[] = [];
+    const server = http.createServer((req, res) => {
+      seen.push(req.headers as Record<string, string>);
+      res.writeHead(200);
+      res.end();
+    });
+    await listen(server);
+    try {
+      // Unset explicit credential: the connection secret travels as Bearer —
+      // the hook ingest route authenticates pushes with the connection key.
+      makeLifecycleSink({
+        HAUX_OBSERVER_URL: url(server),
+        HAUX_CONNECTION_SECRET: 'hauxc_conn-secret-value',
+      } as NodeJS.ProcessEnv).emit(buildLifecycleEvent('run.started', 'exec_default', tool, {}));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(seen[0].authorization).toBe('Bearer hauxc_conn-secret-value');
+      // An explicit HAUX_OBSERVER_CREDENTIAL wins over the connection secret.
+      makeLifecycleSink({
+        HAUX_OBSERVER_URL: url(server),
+        HAUX_CONNECTION_SECRET: 'hauxc_conn-secret-value',
+        HAUX_OBSERVER_CREDENTIAL: 'explicit-credential',
+      } as NodeJS.ProcessEnv).emit(buildLifecycleEvent('run.started', 'exec_explicit', tool, {}));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(seen[1].authorization).toBe('Bearer explicit-credential');
+      // Neither credential set: no auth header is sent at all.
+      makeLifecycleSink({ HAUX_OBSERVER_URL: url(server) } as NodeJS.ProcessEnv).emit(
+        buildLifecycleEvent('run.started', 'exec_none', tool, {}),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(seen[2].authorization).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('drops malformed events instead of throwing', () => {
     const sink = makeLifecycleSink({ HAUX_OBSERVER_URL: 'http://127.0.0.1:1' } as NodeJS.ProcessEnv);
     expect(() => sink.emit({ phase: 'nope' as LifecycleEvent['phase'], executionId: '', actor: null as unknown as LifecycleEvent['actor'], target: null, occurredAt: '', outcome: null })).not.toThrow();
