@@ -12,8 +12,11 @@
  * Every async path has an explicit rejection handler; the process-level
  * unhandledRejection handler is never the safety net.
  *
- * Disabled entirely when the observer URL is unset or empty: the sink becomes
- * a no-op and existing deployments see zero behavior change.
+ * Disabled entirely when no observer URL is configured at all — neither the
+ * default `HAUX_OBSERVER_URL` nor any per-assistant `HAUX_OBSERVER_URL__<ID>`
+ * entry — so existing deployments see zero behavior change. When per-assistant
+ * routing is configured, events route by `assistantId` to their own sink;
+ * an event whose sink has no URL warns once (ids only) and drops.
  *
  * The wire adapter is a pure function behind the LifecycleSink seam. The
  * default binds to the host platform's shipped agent-hook contract: a flat
@@ -124,13 +127,12 @@ function isEmittable(event: LifecycleEvent): boolean {
   );
 }
 
-export function makeLifecycleSink(env: NodeJS.ProcessEnv, adapter: LifecycleWireAdapter = defaultWireAdapter): LifecycleSink {
-  const baseUrl = (env.HAUX_OBSERVER_URL || '').trim();
-  if (!baseUrl) return { emit: () => {} }; // disabled: no-op sink
-  const timeoutMs = Number(env.HAUX_OBSERVER_TIMEOUT_MS) || 3000;
-  const headerName = env.HAUX_OBSERVER_AUTH_HEADER || 'authorization';
-  const credential = env.HAUX_OBSERVER_CREDENTIAL || '';
-
+/**
+ * The transport behind one configured URL: posts the mapped envelope to that
+ * URL with the credential in the configured header. Best-effort by contract —
+ * never throws, never rejects, warn lines carry ids and status codes only.
+ */
+function makeHttpSink(baseUrl: string, credential: string, headerName: string, timeoutMs: number, adapter: LifecycleWireAdapter): LifecycleSink {
   return {
     emit(event: LifecycleEvent): void {
       try {
@@ -166,6 +168,73 @@ export function makeLifecycleSink(env: NodeJS.ProcessEnv, adapter: LifecycleWire
       } catch (err) {
         logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Lifecycle observation failed');
       }
+    },
+  };
+}
+
+/** `career-coach` -> `CAREER_COACH`: the env-var suffix `HAUX_OBSERVER_URL__<KEY>`. */
+export function assistantEnvKey(assistantId: string): string {
+  return assistantId.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
+}
+
+/**
+ * The per-assistant router. Each event routes by its `actor.assistantId` to
+ * its own sink: per-assistant env (`HAUX_OBSERVER_URL__<KEY>` /
+ * `HAUX_OBSERVER_CREDENTIAL__<KEY>`) when present, else the default
+ * `HAUX_OBSERVER_URL` / `HAUX_OBSERVER_CREDENTIAL`. Events without an
+ * assistantId always take the default. Headers and timeout are process-wide.
+ * A routed event whose sink has no URL warns once (ids only) and drops.
+ * With no observer URL configured anywhere, the whole router is a silent
+ * no-op — the existing disabled contract.
+ */
+export function makeLifecycleSink(env: NodeJS.ProcessEnv, adapter: LifecycleWireAdapter = defaultWireAdapter): LifecycleSink {
+  const headerName = env.HAUX_OBSERVER_AUTH_HEADER || 'authorization';
+  const timeoutMs = Number(env.HAUX_OBSERVER_TIMEOUT_MS) || 3000;
+  const defaultUrl = (env.HAUX_OBSERVER_URL || '').trim();
+  const defaultCredential = env.HAUX_OBSERVER_CREDENTIAL || '';
+
+  const hasDefault = Boolean(defaultUrl);
+  const hasAnyPerAssistant = Object.keys(env).some((k) => k.startsWith('HAUX_OBSERVER_URL__') && env[k]?.trim());
+  if (!hasDefault && !hasAnyPerAssistant) return { emit: () => {} }; // disabled: no-op sink
+
+  const makeFor = (url: string, credential: string): LifecycleSink => makeHttpSink(url, credential, headerName, timeoutMs, adapter);
+
+  const defaultSink: LifecycleSink | null = hasDefault ? makeFor(defaultUrl, defaultCredential) : null;
+
+  // Lazily built and cached per env key; null marks a warned-missing sink.
+  const routed = new Map<string, LifecycleSink | null>();
+  const warned = new Set<string>();
+
+  const sinkFor = (assistantId: string): LifecycleSink | null => {
+    const key = assistantEnvKey(assistantId);
+    if (routed.has(key)) return routed.get(key) ?? null;
+    const url = (env[`HAUX_OBSERVER_URL__${key}`] || '').trim();
+    const sink = url
+      ? makeFor(url, env[`HAUX_OBSERVER_CREDENTIAL__${key}`] || defaultCredential)
+      : defaultSink;
+    routed.set(key, sink);
+    return sink;
+  };
+
+  const dropMissing = (assistantId: string): void => {
+    const key = assistantEnvKey(assistantId);
+    if (!warned.has(key)) {
+      warned.add(key);
+      logger.warn({ assistantId, envKey: key }, 'No observer URL configured for assistant; dropping lifecycle observation');
+    }
+  };
+
+  return {
+    emit(event: LifecycleEvent): void {
+      const assistantId = event.actor?.assistantId ?? null;
+      if (!assistantId) {
+        if (!defaultSink) dropMissing('');
+        else defaultSink.emit(event);
+        return;
+      }
+      const sink = sinkFor(assistantId);
+      if (!sink) dropMissing(assistantId);
+      else sink.emit(event);
     },
   };
 }

@@ -3,6 +3,7 @@ import { AddressInfo } from 'net';
 import express from 'express';
 import request from 'supertest';
 import { makeLifecycleSink, setLifecycleSink, buildLifecycleEvent, defaultWireAdapter, type LifecycleEvent, type LifecycleSink, type LifecycleWireAdapter } from '../services/LifecycleObserver';
+import logger from '../utils/logger';
 import { CredentialRequiredError, ConfirmationRequiredError } from '../types';
 import type { Tool } from '../types';
 
@@ -368,5 +369,165 @@ describe('run lifecycle emission from the choke points (V2, V3)', () => {
       expect(result.status).toBe('completed');
       expect(elapsed).toBeLessThan(2000);
     });
+  });
+});
+
+
+/**
+ * D1: per-assistant sink routing. The observer is a router keyed by
+ * `actor.assistantId` — per-assistant env (HAUX_OBSERVER_URL__<KEY> /
+ * HAUX_OBSERVER_CREDENTIAL__<KEY>) with fallback to the default
+ * HAUX_OBSERVER_URL / HAUX_OBSERVER_CREDENTIAL. Events without an
+ * assistantId take the default; a routed event whose sink has no URL warns
+ * once (ids only) and drops; a broken transport never fails a run.
+ */
+describe('per-assistant sink routing (D1)', () => {
+  let counters: Array<{ hits: number; credentials: string[] }>;
+  let servers: http.Server[];
+
+  /** One recording endpoint: counts requests, captures its auth header. */
+  const startEndpoint = async (): Promise<string> => {
+    const state = { hits: 0, credentials: [] as string[] };
+    counters.push(state);
+    const server = http.createServer((req, res) => {
+      state.hits += 1;
+      state.credentials.push((req.headers.authorization as string) ?? '');
+      res.writeHead(200);
+      res.end();
+    });
+    servers.push(server);
+    await listen(server);
+    return url(server);
+  };
+
+  beforeEach(() => {
+    counters = [];
+    servers = [];
+  });
+
+  afterEach(async () => {
+    await Promise.all(servers.map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
+  });
+
+  it('routes each assistant to its own URL and never to another assistant\'s', async () => {
+    const careerUrl = await startEndpoint(); // counters[0]
+    const songwriterUrl = await startEndpoint(); // counters[1]
+    const sink = makeLifecycleSink({
+      HAUX_OBSERVER_URL: 'http://127.0.0.1:9',
+      HAUX_OBSERVER_URL__CAREER: careerUrl,
+      HAUX_OBSERVER_URL__SONGWRITER: songwriterUrl,
+    } as NodeJS.ProcessEnv);
+
+    sink.emit(buildLifecycleEvent('run.started', 'exec_career', tool, { assistantId: 'career' }));
+    sink.emit(buildLifecycleEvent('run.started', 'exec_career_2', tool, { assistantId: 'career' }));
+    sink.emit(buildLifecycleEvent('run.started', 'exec_song', tool, { assistantId: 'songwriter' }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(counters[0].hits).toBe(2);
+    expect(counters[1].hits).toBe(1);
+  });
+
+  it('sends each assistant its own credential when configured per assistant', async () => {
+    const careerUrl = await startEndpoint();
+    const sink = makeLifecycleSink({
+      HAUX_OBSERVER_URL: 'http://127.0.0.1:9',
+      HAUX_OBSERVER_URL__CAREER: careerUrl,
+      HAUX_OBSERVER_CREDENTIAL__CAREER: 'career-connection-key',
+    } as NodeJS.ProcessEnv);
+
+    sink.emit(buildLifecycleEvent('run.started', 'exec_cred', tool, { assistantId: 'career' }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(counters[0].credentials[0]).toBe('Bearer career-connection-key');
+  });
+
+  it('falls back to the default URL and credential for an assistant without its own entry', async () => {
+    const defaultUrl = await startEndpoint(); // counters[0]
+    const sink = makeLifecycleSink({
+      HAUX_OBSERVER_URL: defaultUrl,
+      HAUX_OBSERVER_CREDENTIAL: 'default-connection-key',
+      HAUX_OBSERVER_URL__OTHER: 'http://127.0.0.1:9',
+    } as NodeJS.ProcessEnv);
+
+    sink.emit(buildLifecycleEvent('run.started', 'exec_fallback', tool, { assistantId: 'unset_assistant' }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(counters[0].hits).toBe(1);
+    expect(counters[0].credentials[0]).toBe('Bearer default-connection-key');
+  });
+
+  it('routes events without an assistantId to the default sink only', async () => {
+    const defaultUrl = await startEndpoint(); // counters[0]
+    const careerUrl = await startEndpoint(); // counters[1]
+    const sink = makeLifecycleSink({
+      HAUX_OBSERVER_URL: defaultUrl,
+      HAUX_OBSERVER_URL__CAREER: careerUrl,
+    } as NodeJS.ProcessEnv);
+
+    sink.emit(buildLifecycleEvent('run.started', 'exec_no_assistant', tool, {}));
+    sink.emit(buildLifecycleEvent('run.started', 'exec_null_assistant', tool, { assistantId: undefined }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(counters[0].hits).toBe(2);
+    expect(counters[1].hits).toBe(0);
+  });
+
+  it('warns once, with ids only, and drops when an assistant has no observer URL and no default exists', async () => {
+    const careerUrl = await startEndpoint(); // counters[0]
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const sink = makeLifecycleSink({
+        HAUX_OBSERVER_URL__CAREER: careerUrl,
+      } as NodeJS.ProcessEnv);
+
+      sink.emit(buildLifecycleEvent('run.started', 'exec_ghost', tool, { assistantId: 'ghost_assistant' }));
+      sink.emit(buildLifecycleEvent('run.completed', 'exec_ghost_2', tool, { assistantId: 'ghost_assistant' }, { status: 'completed' }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const routeWarns = warnSpy.mock.calls.filter(([, msg]) => msg === 'No observer URL configured for assistant; dropping lifecycle observation');
+      expect(routeWarns).toHaveLength(1);
+      const payload = routeWarns[0][0] as Record<string, unknown>;
+      expect(payload.assistantId).toBe('ghost_assistant');
+      expect(payload.envKey).toBe('GHOST_ASSISTANT');
+      // Ids only: no payload, credential, or URL material in the warn line.
+      expect(JSON.stringify(routeWarns[0])).not.toContain('secret');
+      expect(counters[0].hits).toBe(0);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('stays a silent no-op when no observer URL is configured anywhere', async () => {
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    const postSpy = jest.spyOn(global, 'fetch');
+    try {
+      const sink = makeLifecycleSink({ HAUX_OBSERVER_TIMEOUT_MS: '500' } as NodeJS.ProcessEnv);
+      sink.emit(buildLifecycleEvent('run.started', 'exec_disabled', tool, { assistantId: 'career' }));
+      sink.emit(buildLifecycleEvent('run.started', 'exec_disabled_default', tool, {}));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(postSpy).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      postSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('isolates a broken transport: a routed emit never throws or reaches unhandledRejection', async () => {
+    const unhandled: unknown[] = [];
+    const handler = (err: unknown) => unhandled.push(err);
+    process.on('unhandledRejection', handler);
+    const sink = makeLifecycleSink({
+      HAUX_OBSERVER_URL: 'http://127.0.0.1:9',
+      HAUX_OBSERVER_URL__CAREER: 'http://127.0.0.1:9', // refused connection
+      HAUX_OBSERVER_TIMEOUT_MS: '100',
+    } as NodeJS.ProcessEnv);
+    try {
+      expect(() => sink.emit(buildLifecycleEvent('run.started', 'exec_refused_route', tool, { assistantId: 'career' }))).not.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', handler);
+    }
   });
 });
