@@ -14,9 +14,11 @@
  *
  * Disabled entirely when no observer URL is configured at all — neither the
  * default `HAUX_OBSERVER_URL` nor any per-assistant `HAUX_OBSERVER_URL__<ID>`
- * entry — so existing deployments see zero behavior change. When per-assistant
- * routing is configured, events route by `assistantId` to their own sink;
- * an event whose sink has no URL warns once (ids only) and drops.
+ * / `HAUX_OBSERVER_CREDENTIAL__<ID>` entry — so existing deployments see zero
+ * behavior change. When per-assistant routing is configured, events route by
+ * `assistantId` to their own sink (URL and credential resolve as a pair,
+ * never mixed with the default); an event whose sink has no URL warns once
+ * (ids only) and drops.
  *
  * The wire adapter is a pure function behind the LifecycleSink seam. The
  * default binds to the host platform's shipped agent-hook contract: a flat
@@ -179,13 +181,15 @@ export function assistantEnvKey(assistantId: string): string {
 
 /**
  * The per-assistant router. Each event routes by its `actor.assistantId` to
- * its own sink: per-assistant env (`HAUX_OBSERVER_URL__<KEY>` /
- * `HAUX_OBSERVER_CREDENTIAL__<KEY>`) when present, else the default
- * `HAUX_OBSERVER_URL` / `HAUX_OBSERVER_CREDENTIAL`. Events without an
- * assistantId always take the default. Headers and timeout are process-wide.
- * A routed event whose sink has no URL warns once (ids only) and drops.
- * With no observer URL configured anywhere, the whole router is a silent
- * no-op — the existing disabled contract.
+ * its own sink: a complete per-assistant pair (`HAUX_OBSERVER_URL__<KEY>` +
+ * `HAUX_OBSERVER_CREDENTIAL__<KEY>`) gets its own endpoint; anything else
+ * takes the default `HAUX_OBSERVER_URL` / `HAUX_OBSERVER_CREDENTIAL` pair
+ * whole. URL and credential are never resolved independently — a mixed pair
+ * would send one connection's key to another connection's ingest. Events
+ * without an assistantId always take the default. Headers and timeout are
+ * process-wide. A routed event whose sink has no URL warns once (ids only)
+ * and drops. With no observer configuration at all, the whole router is a
+ * silent no-op — the existing disabled contract.
  */
 export function makeLifecycleSink(env: NodeJS.ProcessEnv, adapter: LifecycleWireAdapter = defaultWireAdapter): LifecycleSink {
   const headerName = env.HAUX_OBSERVER_AUTH_HEADER || 'authorization';
@@ -194,7 +198,9 @@ export function makeLifecycleSink(env: NodeJS.ProcessEnv, adapter: LifecycleWire
   const defaultCredential = env.HAUX_OBSERVER_CREDENTIAL || '';
 
   const hasDefault = Boolean(defaultUrl);
-  const hasAnyPerAssistant = Object.keys(env).some((k) => k.startsWith('HAUX_OBSERVER_URL__') && env[k]?.trim());
+  const hasAnyPerAssistant = Object.keys(env).some(
+    (k) => (k.startsWith('HAUX_OBSERVER_URL__') || k.startsWith('HAUX_OBSERVER_CREDENTIAL__')) && env[k]?.trim(),
+  );
   if (!hasDefault && !hasAnyPerAssistant) return { emit: () => {} }; // disabled: no-op sink
 
   const makeFor = (url: string, credential: string): LifecycleSink => makeHttpSink(url, credential, headerName, timeoutMs, adapter);
@@ -205,23 +211,40 @@ export function makeLifecycleSink(env: NodeJS.ProcessEnv, adapter: LifecycleWire
   const routed = new Map<string, LifecycleSink | null>();
   const warned = new Set<string>();
 
+  const warnOnce = (assistantId: string, envKey: string, message: string): void => {
+    const warnKey = `${envKey}:${message}`;
+    if (!warned.has(warnKey)) {
+      warned.add(warnKey);
+      logger.warn({ assistantId, envKey }, message);
+    }
+  };
+
   const sinkFor = (assistantId: string): LifecycleSink | null => {
     const key = assistantEnvKey(assistantId);
     if (routed.has(key)) return routed.get(key) ?? null;
     const url = (env[`HAUX_OBSERVER_URL__${key}`] || '').trim();
-    const sink = url
-      ? makeFor(url, env[`HAUX_OBSERVER_CREDENTIAL__${key}`] || defaultCredential)
-      : defaultSink;
+    const credential = (env[`HAUX_OBSERVER_CREDENTIAL__${key}`] || '').trim();
+    let sink: LifecycleSink | null;
+    if (!url && !credential) {
+      // Not configured per-assistant: the default pair, whole.
+      sink = defaultSink;
+    } else if (url && credential) {
+      sink = makeFor(url, credential);
+    } else {
+      // Half-configured: URL and credential resolve as a pair. Mixing the
+      // default credential with a per-assistant URL would send one
+      // connection's key to another connection's hook ingest, so the
+      // assistant falls back to the default pair whole.
+      sink = defaultSink;
+      warnOnce(assistantId, key, 'Incomplete per-assistant observer configuration (URL and credential must be set together); using the default pair');
+    }
     routed.set(key, sink);
     return sink;
   };
 
   const dropMissing = (assistantId: string): void => {
     const key = assistantEnvKey(assistantId);
-    if (!warned.has(key)) {
-      warned.add(key);
-      logger.warn({ assistantId, envKey: key }, 'No observer URL configured for assistant; dropping lifecycle observation');
-    }
+    warnOnce(assistantId, key, 'No observer URL configured for assistant; dropping lifecycle observation');
   };
 
   return {

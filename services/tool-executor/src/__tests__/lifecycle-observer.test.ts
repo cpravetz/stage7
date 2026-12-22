@@ -415,7 +415,9 @@ describe('per-assistant sink routing (D1)', () => {
     const sink = makeLifecycleSink({
       HAUX_OBSERVER_URL: 'http://127.0.0.1:9',
       HAUX_OBSERVER_URL__CAREER: careerUrl,
+      HAUX_OBSERVER_CREDENTIAL__CAREER: 'career-connection-key',
       HAUX_OBSERVER_URL__SONGWRITER: songwriterUrl,
+      HAUX_OBSERVER_CREDENTIAL__SONGWRITER: 'songwriter-connection-key',
     } as NodeJS.ProcessEnv);
 
     sink.emit(buildLifecycleEvent('run.started', 'exec_career', tool, { assistantId: 'career' }));
@@ -425,6 +427,82 @@ describe('per-assistant sink routing (D1)', () => {
 
     expect(counters[0].hits).toBe(2);
     expect(counters[1].hits).toBe(1);
+  });
+
+
+  it('falls back to the default pair WHOLE on half-config: default credential is never sent to a per-assistant URL', async () => {
+    const defaultUrl = await startEndpoint(); // counters[0]
+    const careerUrl = await startEndpoint(); // counters[1]
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      // URL__CAREER set, credential missing: a mixed pair would send the
+      // default connection's key to the career connection's hook ingest.
+      const sink = makeLifecycleSink({
+        HAUX_OBSERVER_URL: defaultUrl,
+        HAUX_OBSERVER_CREDENTIAL: 'default-connection-key',
+        HAUX_OBSERVER_URL__CAREER: careerUrl,
+      } as NodeJS.ProcessEnv);
+
+      sink.emit(buildLifecycleEvent('run.started', 'exec_half_config', tool, { assistantId: 'career' }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // Routed whole to the default pair, never to the per-assistant URL.
+      expect(counters[1].hits).toBe(0);
+      expect(counters[0].hits).toBe(1);
+      expect(counters[0].credentials[0]).toBe('Bearer default-connection-key');
+      const incompleteWarns = warnSpy.mock.calls.filter(([, msg]) => typeof msg === 'string' && msg.startsWith('Incomplete per-assistant observer configuration'));
+      expect(incompleteWarns).toHaveLength(1);
+      expect(JSON.stringify(incompleteWarns[0])).not.toContain('default-connection-key');
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('treats a credential-only half-config the same way: default pair whole, warned once', async () => {
+    const defaultUrl = await startEndpoint(); // counters[0]
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const sink = makeLifecycleSink({
+        HAUX_OBSERVER_URL: defaultUrl,
+        HAUX_OBSERVER_CREDENTIAL: 'default-connection-key',
+        HAUX_OBSERVER_CREDENTIAL__CAREER: 'career-connection-key',
+      } as NodeJS.ProcessEnv);
+
+      sink.emit(buildLifecycleEvent('run.started', 'exec_cred_only', tool, { assistantId: 'career' }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(counters[0].hits).toBe(1);
+      expect(counters[0].credentials[0]).toBe('Bearer default-connection-key');
+      const incompleteWarns = warnSpy.mock.calls.filter(([, msg]) => typeof msg === 'string' && msg.startsWith('Incomplete per-assistant observer configuration'));
+      expect(incompleteWarns).toHaveLength(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('drops an incomplete-pair assistant when no default pair exists, while a complete pair still routes', async () => {
+    const songwriterUrl = await startEndpoint(); // counters[0]
+    const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const sink = makeLifecycleSink({
+        HAUX_OBSERVER_URL__SONGWRITER: songwriterUrl,
+        HAUX_OBSERVER_CREDENTIAL__SONGWRITER: 'songwriter-connection-key',
+        HAUX_OBSERVER_URL__CAREER: 'http://127.0.0.1:9', // URL without credential, no default
+      } as NodeJS.ProcessEnv);
+
+      sink.emit(buildLifecycleEvent('run.started', 'exec_half_no_default', tool, { assistantId: 'career' }));
+      sink.emit(buildLifecycleEvent('run.started', 'exec_complete_still_routes', tool, { assistantId: 'songwriter' }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // The complete pair routes to its own sink; the incomplete pair drops.
+      expect(counters[0].hits).toBe(1);
+      expect(counters[0].credentials[0]).toBe('Bearer songwriter-connection-key');
+      const routeWarns = warnSpy.mock.calls.filter(([, msg]) => msg === 'No observer URL configured for assistant; dropping lifecycle observation');
+      expect(routeWarns).toHaveLength(1);
+      expect((routeWarns[0][0] as Record<string, unknown>).assistantId).toBe('career');
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('sends each assistant its own credential when configured per assistant', async () => {
@@ -438,6 +516,7 @@ describe('per-assistant sink routing (D1)', () => {
     sink.emit(buildLifecycleEvent('run.started', 'exec_cred', tool, { assistantId: 'career' }));
     await new Promise((resolve) => setTimeout(resolve, 50));
 
+    expect(counters[0].hits).toBe(1);
     expect(counters[0].credentials[0]).toBe('Bearer career-connection-key');
   });
 
