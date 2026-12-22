@@ -30,15 +30,15 @@ describe('useHauxEmbed', () => {
     );
   });
 
-  it('reads VITE_HAUX_ORIGIN when no explicit origin override is given', () => {
-    vi.stubEnv('VITE_HAUX_ORIGIN', `${HAUX_ORIGIN}/`);
+  it('reads HAUX_ORIGIN when no explicit origin override is given', () => {
+    vi.stubEnv('HAUX_ORIGIN', `${HAUX_ORIGIN}/`);
     const { result } = renderHook(() => useHauxEmbed());
 
     expect(result.current.status).toBe('connecting');
     expect(result.current.origin).toBe(HAUX_ORIGIN); // trailing slash trimmed
   });
 
-  it('is unconfigured when VITE_HAUX_ORIGIN is unset', () => {
+  it('is unconfigured when HAUX_ORIGIN is unset', () => {
     const { result } = renderHook(() => useHauxEmbed());
 
     expect(result.current.status).toBe('unconfigured');

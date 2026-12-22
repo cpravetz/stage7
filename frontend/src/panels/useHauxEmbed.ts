@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
  * `message` event's origin against the configured Haux origin, and honors
  * `haux:ready` / `haux:resize`.
  *
- * States are explicit and never silent or blank: unconfigured (no VITE_HAUX_ORIGIN),
+ * States are explicit and never silent or blank: unconfigured (no HAUX_ORIGIN),
  * unavailable (ready watchdog timed out — link-out affordance), connected.
  */
 export type HauxEmbedStatus = 'unconfigured' | 'connecting' | 'connected' | 'unavailable';
@@ -21,7 +21,7 @@ export interface HauxEmbedMessage {
 export interface UseHauxEmbedOptions {
   /** ms to wait for `haux:ready` before declaring the embed unavailable (default 15000) */
   watchdogMs?: number;
-  /** The Haux origin to embed; defaults to the VITE_HAUX_ORIGIN env var */
+  /** The Haux origin to embed; defaults to the HAUX_ORIGIN env var */
   origin?: string;
   /** Where postMessage events come from; overridable for tests */
   targetWindow?: () => Window | null;
@@ -50,7 +50,7 @@ const sameOrigin = (a: string, b: string): boolean =>
   a.toLowerCase() === b.toLowerCase();
 
 export function useHauxEmbed(options: UseHauxEmbedOptions = {}): HauxEmbed {
-  const envOrigin = import.meta.env.VITE_HAUX_ORIGIN as string | undefined;
+  const envOrigin = import.meta.env.HAUX_ORIGIN as string | undefined;
   const rawOrigin = options.origin ?? envOrigin;
   const origin = rawOrigin ? normalizeOrigin(rawOrigin) : null;
   const watchdogMs = options.watchdogMs ?? 15000;

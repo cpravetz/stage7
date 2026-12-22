@@ -142,13 +142,13 @@ variable:
 
 ```bash
 # frontend environment (e.g. frontend/.env.local)
-VITE_HAUX_ORIGIN=http://localhost:5173
+HAUX_ORIGIN=http://localhost:5173
 ```
 
 Then restart the Vite dev server. The tab mounts an iframe at:
 
 ```
-<VITE_HAUX_ORIGIN>/?embed=1&place=watch&hostOrigin=<stage7 origin>
+<HAUX_ORIGIN>/?embed=1&place=watch&hostOrigin=<stage7 origin>
 ```
 
 The embed URL contract is fixed: `embed=1` selects the chrome-less embed entry,
@@ -157,7 +157,7 @@ to address its postMessage replies (stage7's own origin, added automatically).
 
 Panel states — all explicit, never a blank frame:
 
-- **Unconfigured** — no `VITE_HAUX_ORIGIN` set: the tab explains what to set, with a
+- **Unconfigured** — no `HAUX_ORIGIN` set: the tab explains what to set, with a
   pointer to this document.
 - **Unavailable** — Haux did not signal ready within a 15 s watchdog (or the load
   failed): the tab says Haux isn't reachable at the configured origin, with a

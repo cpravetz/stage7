@@ -238,7 +238,11 @@ router.get('/:collection/:key', skillStoreLimiter, async (req, res) => {
   const target = resolveSkillStoreLocalPath(skillStoreMirrorRoot(owner), collection, key);
   const local = target ? readSkillStoreRecordFile(target) : null;
   if (!local) {
-    return res.status(404).json({ success: false, error: 'Key not found' });
+    // 200 with a null record so "key does not exist yet" is a state the caller
+    // can read, not an error (a 404 conflates "never written" with "wrong
+    // owner/tenant" and pollutes the frontend console). Consumers that need
+    // true 404 semantics must check explicitly.
+    return res.json({ success: true, record: null });
   }
   res.json({ success: true, source: 'local', ...local });
 });

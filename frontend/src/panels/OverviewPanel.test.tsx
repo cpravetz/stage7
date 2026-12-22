@@ -328,7 +328,17 @@ describe('OverviewPanel automatic-run visibility (OD-27 D2)', () => {
     expect(screen.queryByText(/has not been used yet/)).not.toBeInTheDocument();
   });
 
-  it('keeps the static hint when no staged run exists (404)', async () => {
+  it('keeps the static hint when no staged run exists (200 null record)', async () => {
+    const entity = makeEntity();
+    // New skill-store shape: 200 with `{ record: null }` for a key never written.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: true, record: null }), { status: 200 })));
+    renderAuto(entity);
+
+    expect(await screen.findByText(/has not been used yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the static hint when the skill-store 404s (legacy/defensive)', async () => {
     const entity = makeEntity();
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: false, error: 'Key not found' }), { status: 404 })));
     renderAuto(entity);

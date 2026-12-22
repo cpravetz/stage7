@@ -35,12 +35,12 @@ describe('HauxPanel states', () => {
     render(<HauxPanel />);
 
     expect(screen.getByText(/not configured/i)).toBeInTheDocument();
-    expect(screen.getByText(/VITE_HAUX_ORIGIN/)).toBeInTheDocument();
+    expect(screen.getByText(/HAUX_ORIGIN/)).toBeInTheDocument();
     expect(screen.queryByTitle('Haux Watch')).not.toBeInTheDocument();
   });
 
   it('renders the iframe with the EMBED v1 URL contract when configured', () => {
-    vi.stubEnv('VITE_HAUX_ORIGIN', HAUX_ORIGIN);
+    vi.stubEnv('HAUX_ORIGIN', HAUX_ORIGIN);
     render(<HauxPanel />);
 
     const iframe = screen.getByTitle('Haux Watch');
@@ -52,7 +52,7 @@ describe('HauxPanel states', () => {
   });
 
   it('reaches the connected state when the frame posts haux:ready', () => {
-    vi.stubEnv('VITE_HAUX_ORIGIN', HAUX_ORIGIN);
+    vi.stubEnv('HAUX_ORIGIN', HAUX_ORIGIN);
     render(<HauxPanel />);
 
     postReady(HAUX_ORIGIN);
@@ -62,7 +62,7 @@ describe('HauxPanel states', () => {
   });
 
   it('applies a haux:resize height to the iframe', () => {
-    vi.stubEnv('VITE_HAUX_ORIGIN', HAUX_ORIGIN);
+    vi.stubEnv('HAUX_ORIGIN', HAUX_ORIGIN);
     render(<HauxPanel />);
 
     postResize(HAUX_ORIGIN, 812);
@@ -72,7 +72,7 @@ describe('HauxPanel states', () => {
 
   it('shows the unavailable state with a link-out after the ready watchdog times out — never a blank frame', () => {
     vi.useFakeTimers();
-    vi.stubEnv('VITE_HAUX_ORIGIN', HAUX_ORIGIN);
+    vi.stubEnv('HAUX_ORIGIN', HAUX_ORIGIN);
     render(<HauxPanel />);
 
     act(() => vi.advanceTimersByTime(15000));
@@ -88,7 +88,7 @@ describe('HauxPanel states', () => {
 
   it('recovers from unavailable to connected after a retry and a late haux:ready', () => {
     vi.useFakeTimers();
-    vi.stubEnv('VITE_HAUX_ORIGIN', HAUX_ORIGIN);
+    vi.stubEnv('HAUX_ORIGIN', HAUX_ORIGIN);
     render(<HauxPanel />);
 
     act(() => vi.advanceTimersByTime(15000));

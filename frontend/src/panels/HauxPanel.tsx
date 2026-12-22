@@ -20,7 +20,7 @@ export const HauxPanel = () => {
             cannot be embedded here.
           </p>
           <p className="muted">
-            Set <code>VITE_HAUX_ORIGIN</code> to your Haux deployment&rsquo;s origin
+            Set <code>HAUX_ORIGIN</code> to your Haux deployment&rsquo;s origin
             (for example <code>http://localhost:5173</code>) and restart the frontend.
             See <code>docs/HAUX_INTEGRATION.md</code>.
           </p>

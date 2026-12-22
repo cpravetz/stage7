@@ -9,6 +9,7 @@ import type { AssistantDefinition } from '@stage7/shared';
 import { errorHandler, requestId } from '@stage7/shared';
 import { logger } from './utils/logger';
 import { registerAssistantTools } from './shared/mcp';
+import { emitAssistantRegistered } from './services/AssistantLifecycleObserver';
 
 const app: express.Application = express();
 app.use(requestId());
@@ -95,6 +96,7 @@ async function seedCatalog(catalog: AssistantDefinition[]): Promise<void> {
     if (saved.tools && saved.tools.length > 0) {
       registerAssistantTools(saved.tools);
     }
+    emitAssistantRegistered(saved.id, saved.name);
   }
 
   logger.info({ count: assistantLoader.list().length }, 'Assistant catalog seeded');
@@ -126,6 +128,7 @@ async function registerAndReconcile(
       if (saved.tools && saved.tools.length > 0) {
         registerAssistantTools(saved.tools);
       }
+      emitAssistantRegistered(saved.id, saved.name);
       continue;
     }
 

@@ -86,11 +86,17 @@ const opFetchEventStageRaw = async (skillId: string): Promise<{ record: EventSta
     const res = await fetch(url, withAuthHeaders());
     if (!res.ok) return { record: null, missing: res.status === 404 };
     const body = await res.json();
+    // New shape: 200 with `{ record: null }` when the key has never been written
+    // (skill-store GET no longer 404s for missing keys — that conflated "never
+    // written" with "wrong owner/tenant"). Accept it directly.
+    if (body && typeof body === 'object' && (body as Record<string, unknown>).record === null) {
+      return { record: null, missing: true };
+    }
     // The route answers `{ success, source, ...storeRecord }` — the staged
     // payload rides under the store wrapper's `data` field, and inside it the
     // skill-store record carries its own `data` field holding `{ skillId, runs }`
-    // (observed live: body.data.data.runs). Unwrap both levels, stopping at the
-    // object that actually holds the runs array so a shape change degrades to
+    // (observed live: body.data.data.runs). Unwrap both levels, stopping at
+    // the object that actually holds the runs array so a shape change degrades to
     // the hint rather than a crash.
     let record: unknown = body && typeof body === 'object' && (body as Record<string, unknown>).data !== undefined
       ? (body as Record<string, unknown>).data
@@ -114,7 +120,7 @@ const opFetchEventStageRaw = async (skillId: string): Promise<{ record: EventSta
 
 /**
  * Fetch the user-scoped event-stage record for one skill through the gateway.
- * Resolves null when no record exists (404 — the skill simply has not run) or
+ * Resolves null when no record exists (the skill simply has not run) or
  * when the fetch fails; the caller cannot and must not distinguish the two as
  * a crash — both degrade to the static hint.
  */
