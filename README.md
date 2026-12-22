@@ -363,6 +363,7 @@ Stage7 executes work through tools (headless functions) and skills (tools with a
 - **ADK overview**: `docs/ADK/ADK_OVERVIEW.md`
 - **ADK developer guide**: `docs/ADK/ADK_DEVELOPER_GUIDE.md`
 - **Assistant reference**: `docs/ADK/` (one document per assistant)
+- **Haux integration**: [Haux Integration — Operator Runbook](./docs/HAUX_INTEGRATION.md)
 
 #### Verifying a Change
 
