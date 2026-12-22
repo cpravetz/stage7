@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OverviewPanel } from './OverviewPanel';
@@ -460,3 +460,99 @@ describe('Overview and Memory panel agreement', () => {
   });
 });
 
+describe('OverviewPanel event-stage negative cache (OD-52 D3)', () => {
+  const autoTool = { name: 'career-job-market-positioning-evaluator', enabled: true } as unknown as ToolBinding;
+  const autoSkill = {
+    id: 'career-job-market-positioning-evaluator',
+    key: 'career-job-market-positioning-evaluator',
+    name: 'Market Positioning Advisor',
+    description: 'advises',
+    triggers: [{ kind: 'event', eventId: 'career.resume.uploaded' }],
+  };
+
+  function renderAuto(entity: Entity) {
+    return render(
+      <MemoryRouter>
+        <OverviewPanel
+          entity={entity}
+          toolBindings={[autoTool]}
+          availableSkills={[autoSkill as never]}
+          knowledgeEntries={[]}
+          transactionGuidanceEntries={[]}
+          memoryContext={{}}
+          missionInput=""
+          setMissionInput={vi.fn()}
+          recurrence={null}
+          setRecurrence={vi.fn()}
+          recurringMissions={[]}
+          stopRecurringMission={vi.fn()}
+          running={false}
+          runMission={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+  }
+
+  const notFoundFetch = () =>
+    vi.fn(async () => new Response(JSON.stringify({ success: false, error: 'Key not found' }), { status: 404 }));
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('a second lookup for a 404-ed skillId within one mount issues no additional fetch', async () => {
+    const entity = makeEntity();
+    const fetchMock = notFoundFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const { rerender } = renderAuto(entity);
+
+    expect(await screen.findByText(/has not been used yet/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Re-run the fetch effect within the same mount (new toolBindings identity
+    // gives automaticSkillIds a new value, which re-runs the effect). The
+    // negative cache answers the repeat lookup without a network call.
+    rerender(
+      <MemoryRouter>
+        <OverviewPanel
+          entity={entity}
+          toolBindings={[{ ...autoTool }]}
+          availableSkills={[autoSkill as never]}
+          knowledgeEntries={[]}
+          transactionGuidanceEntries={[]}
+          memoryContext={{}}
+          missionInput=""
+          setMissionInput={vi.fn()}
+          recurrence={null}
+          setRecurrence={vi.fn()}
+          recurringMissions={[]}
+          stopRecurringMission={vi.fn()}
+          running={false}
+          runMission={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    await act(async () => {});
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/has not been used yet/)).toBeInTheDocument();
+  });
+
+  it('panel remount refetches a 404-ed skillId (cache cleared)', async () => {
+    const entity = makeEntity();
+    const fetchMock = notFoundFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    const firstMount = renderAuto(entity);
+
+    await act(async () => {});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    firstMount.unmount();
+    renderAuto(entity);
+
+    await act(async () => {});
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText(/has not been used yet/)).toBeInTheDocument();
+  });
+});

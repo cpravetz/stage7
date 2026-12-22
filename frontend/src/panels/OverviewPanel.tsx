@@ -80,11 +80,11 @@ export const opLatestFinishedRun = (record: EventStageRecord | null | undefined)
  * when the fetch fails; the caller cannot and must not distinguish the two as
  * a crash — both degrade to the static hint.
  */
-export const opFetchEventStage = async (skillId: string): Promise<EventStageRecord | null> => {
+const opFetchEventStageRaw = async (skillId: string): Promise<{ record: EventStageRecord | null; missing: boolean }> => {
   try {
     const url = `/api/tool-executor/skill-store/internal/${encodeURIComponent(`event-stage/${skillId}`)}`;
     const res = await fetch(url, withAuthHeaders());
-    if (!res.ok) return null;
+    if (!res.ok) return { record: null, missing: res.status === 404 };
     const body = await res.json();
     // The route answers `{ success, source, ...storeRecord }` — the staged
     // payload rides under the store wrapper's `data` field, and inside it the
@@ -101,10 +101,44 @@ export const opFetchEventStage = async (skillId: string): Promise<EventStageReco
     ) {
       record = (record as Record<string, unknown>).data;
     }
-    return record && typeof record === 'object' ? (record as EventStageRecord) : null;
+    return {
+      record: record && typeof record === 'object' ? (record as EventStageRecord) : null,
+      missing: false,
+    };
   } catch {
-    return null;
+    // A thrown fetch is ambiguous (network vs client error) — never treat it as
+    // a definitive absence.
+    return { record: null, missing: false };
   }
+};
+
+/**
+ * Fetch the user-scoped event-stage record for one skill through the gateway.
+ * Resolves null when no record exists (404 — the skill simply has not run) or
+ * when the fetch fails; the caller cannot and must not distinguish the two as
+ * a crash — both degrade to the static hint.
+ */
+export const opFetchEventStage = async (skillId: string): Promise<EventStageRecord | null> =>
+  (await opFetchEventStageRaw(skillId)).record;
+
+/**
+ * OD-52 D3: a fetcher with a mount-scoped negative cache. A skillId whose
+ * lookup came back 404 resolves null from the cache on every later call in
+ * this mount — no network call — so a fresh workspace stops spraying one 404
+ * per skill per re-render of the fetch effect. Only a definitive 404 is
+ * cached: a thrown fetch may be transient, and a found record means the skill
+ * has run. The cache lives with the fetcher instance, so creating a fresh one
+ * per panel mount clears it — a skill that runs later in the session still
+ * loads its stage record after the panel remounts.
+ */
+export const opCreateEventStageFetcher = (): ((skillId: string) => Promise<EventStageRecord | null>) => {
+  const absent = new Set<string>();
+  return async (skillId) => {
+    if (absent.has(skillId)) return null;
+    const { record, missing } = await opFetchEventStageRaw(skillId);
+    if (missing) absent.add(skillId);
+    return record;
+  };
 };
 
 /** Renders one automatic run's outcome honestly: success shows the result, failure shows the error. */
@@ -208,15 +242,20 @@ export const OverviewPanel = ({
   );
   const [eventStage, setEventStage] = useState<Record<string, EventStageRecord | null>>({});
 
+  // OD-52 D3: one cached fetcher per panel mount. Its 404 negative cache dies
+  // with the mount, so a skill that runs later in the session still loads its
+  // stage record when the panel remounts.
+  const fetchEventStage = useMemo(() => opCreateEventStageFetcher(), []);
+
   useEffect(() => {
     let active = true;
     automaticSkillIds.forEach((skillId) => {
-      void opFetchEventStage(skillId).then((record) => {
+      void fetchEventStage(skillId).then((record) => {
         if (active) setEventStage((prev) => ({ ...prev, [skillId]: record }));
       });
     });
     return () => { active = false; };
-  }, [automaticSkillIds, runResults]);
+  }, [automaticSkillIds, runResults, fetchEventStage]);
 
   const feedOptions = buildFeedOptions(availableSkills as SkillDef[], enabledSkills);
 
