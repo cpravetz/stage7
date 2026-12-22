@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type TabKey = 'overview' | 'tool-settings' | 'configuration' | 'memory' | 'missions' | 'hitl' | 'artifacts';
+export type TabKey = 'overview' | 'tool-settings' | 'configuration' | 'memory' | 'missions' | 'hitl' | 'artifacts' | 'haux';
 
 export type LastRunStatus = 'running' | 'completed' | 'failed' | null;
 
