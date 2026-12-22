@@ -5,6 +5,7 @@ import type { PendingCredentialRequest } from './tool-executor-types';
 import type { StoreWrite } from '../adk/events';
 import type { SandboxRuntimeOptions } from '../executors/CodeExecutor';
 import { CredentialRequiredError, ConfirmationRequiredError } from '../types';
+import { recordHauxProposal, tenantIdFromContext } from '../haux/run-seam';
 import type { ToolExecutorConfig, ToolExecutorState } from './tool-executor-config';
 import { requestedExecutionId, normalizeExecutionId, capabilityBudgetRefusal } from './tool-executor-config';
 import {
@@ -98,6 +99,7 @@ export async function execute(config: ToolExecutorConfig, state: ToolExecutorSta
   const secretValues: string[] = [];
   try {
     enforceConfirmation(state, tool, input, executionId);
+    recordHauxProposal({ executionId, tool, input, assistantId: opts?.assistantId, tenantId: tenantIdFromContext(opts?.context) });
     validateSameContext(config, tool, input);
     const configResult = await config.config.validateConfigSchema(tool, input, executionId);
     if (configResult) {
@@ -313,6 +315,7 @@ export async function executeOrRequestCredentials(config: ToolExecutorConfig, st
   const secretValues: string[] = [];
   try {
     enforceConfirmation(state, tool, input, executionId);
+    recordHauxProposal({ executionId, tool, input, assistantId: opts?.assistantId, tenantId: tenantIdFromContext(opts?.context) });
     validateSameContext(config, tool, input);
     const configResult = await config.config.validateConfigSchema(tool, input, executionId);
     if (configResult) {
