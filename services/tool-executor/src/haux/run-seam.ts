@@ -25,6 +25,7 @@ import logger from '../utils/logger';
 import { storeHauxProposal } from './proposal-store';
 import { httpRequest } from '@stage7/shared';
 import type { LifecyclePhase, LifecycleOutcome } from '../services/LifecycleObserver';
+import { assistantEnvKey } from '../services/LifecycleObserver';
 import {
   HAUX_DEFAULT_TENANT_ID,
   buildActionProposal,
@@ -125,10 +126,6 @@ export function recordHauxProposal(ctx: HauxRunContext): HostVerdict | null {
  */
 const connectionCache = new Map<string, { url: string; credential: string }>();
 
-function assistantEnvKey(assistantId: string): string {
-  return assistantId.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
-}
-
 async function ensureConnection(assistantId: string): Promise<{ url: string; credential: string } | null> {
   const cached = connectionCache.get(assistantId);
   if (cached) return cached;
@@ -151,11 +148,52 @@ async function ensureConnection(assistantId: string): Promise<{ url: string; cre
   }
 }
 
+export function pushHauxHook(
+  ctx: HauxRunContext,
+  phase: LifecyclePhase,
+  outcome?: LifecycleOutcome,
+): void {
+  const assistantId = ctx.assistantId || 'stage7';
+  void (async () => {
+    try {
+      const envKey = assistantEnvKey(assistantId);
+      const url = (process.env[`HAUX_HOOK_URL__${envKey}`] || process.env.HAUX_HOOK_URL || '').trim();
+      const secret = (process.env[`HAUX_HOOK_SECRET__${envKey}`] || process.env.HAUX_HOOK_SECRET || '').trim();
+      if (!url) return;
+      let hook: 'user_prompt_submit' | 'post_tool_use' | 'permission_request';
+      const envelope: Record<string, unknown> = { session_id: ctx.executionId, tool_name: ctx.tool.name };
+      if (phase === 'run.started') {
+        hook = 'user_prompt_submit';
+        envelope.tool_target = ctx.tool.name;
+      } else if (phase === 'run.completed' || phase === 'run.failed') {
+        hook = 'post_tool_use';
+        envelope.tool_target = ctx.tool.name;
+        const status = outcome?.status ?? (phase === 'run.completed' ? 'completed' : 'failed');
+        const ti: Record<string, unknown> = { status };
+        if (outcome?.error !== undefined) ti.error = outcome.error;
+        envelope.tool_input = ti;
+      } else {
+        hook = 'permission_request';
+      }
+      envelope.hook = hook;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (secret) headers.Authorization = secret.startsWith('Bearer ') ? secret : `Bearer ${secret}`;
+      await httpRequest(url, { method: 'POST', headers, body: JSON.stringify(envelope), timeoutMs: 3000 });
+    } catch (err) {
+      logger.warn(
+        { executionId: ctx.executionId, phase, err: err instanceof Error ? err.message : String(err) },
+        'Haux hook push failed',
+      );
+    }
+  })();
+}
+
 export function recordHauxPresence(
   phase: LifecyclePhase,
   ctx: HauxRunContext,
   outcome?: LifecycleOutcome,
 ): void {
+  pushHauxHook(ctx, phase, outcome);
   const assistantId = ctx.assistantId || 'stage7';
   void (async () => {
     try {
