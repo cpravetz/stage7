@@ -23,6 +23,16 @@ carry ids, tool names, status, wait reason text, and timestamps only.
 
 ---
 
+## 0. Ordering: Haux is optional until you want pushes
+
+Stage7 builds and runs fine with **no Haux anywhere**: emission is best-effort and an
+empty `HAUX_HOOK_URL` disables it entirely. Haux is only needed when you want live
+pushes to the Watch, and when registering the connection (§3, a one-time call against
+a running Haux). So the practical order is: bring stage7 up first, stand up Haux when
+you're ready to observe, register once, then fill the two tool-executor variables.
+
+---
+
 ## 1. Prerequisites
 
 - **Haux v0.13.1+** running one of two ways:
@@ -55,6 +65,14 @@ are retired. Do not register them; the emission path no longer reads per-assista
 
 Registration is operator-token gated. In dev, haux's operator token defaults to
 `dev-operator-token` — **fine for local development only, never production**.
+
+Where the token comes from: it is **minted and set by the haux deployer** in Haux's
+own environment (the operator-token variable in the haux `.env`; see haux's
+`USER_GUIDE.md`, operator-token section — dev default `dev-operator-token`, ~lines
+460–480) — haux rejects every operator-token-gated request (connection create,
+rotate, revoke) with **503 fail-closed** when it is unset. **No stage7 service reads
+this variable**; it lives in the operator's shell (e.g. `export
+HAUX_OPERATOR_TOKEN=...` before the curl below), never in a stage7 `.env`.
 
 Register **one** connection, displayed under the backend's name:
 
@@ -96,6 +114,31 @@ Emission env is read per run (the connection URL/secret are resolved at push tim
 the **frontend** variable is baked at build — restart the Vite dev server (or rebuild)
 after changing it. Emission is best-effort by contract: a dropped push costs a warn line
 (ids only) and **never fails a run**.
+
+### Where each value comes from
+
+| Value | Who mints it | Where it lives | Who reads it |
+|---|---|---|---|
+| `HAUX_OPERATOR_TOKEN` | Set by the **haux deployer** in Haux's own `.env` (dev default `dev-operator-token`) | The operator's shell | Only the §3/§8 registration/ops curls — **no stage7 service** |
+| connection `secret` (`HAUX_HOOK_SECRET`) | Minted by the registration call itself — the `201` response from `POST /v1/connections` | stage7 tool-executor env | tool-executor, per run |
+| `HAUX_HOOK_URL` | Assembled by the operator from the `connectionId` returned by the same registration call | stage7 tool-executor env | tool-executor, per run |
+| `HAUX_ORIGIN` | Chosen by the operator (the Haux deployment's origin) | `frontend/.env.local` (build-time Vite define) | Frontend build — the Open Haux sidebar link only |
+
+Two distinctions worth being explicit about:
+
+- **`HAUX_HOOK_URL` is not `HAUX_ORIGIN`.** `HAUX_HOOK_URL` is the server-side push
+target **including the path** (`http://localhost:5173/v1/connections/<connectionId>/hooks`),
+read by tool-executor per run. `HAUX_ORIGIN` is a frontend **build-time** value used
+only for the Open Haux sidebar link. They happen to share a host in dev; they are
+different surfaces with different lifecycles.
+- **The connection secret is a per-connection key, not a global Haux key.** It works
+only for the `connectionId` in its URL — a mismatched pair gets `404 unknown_connection`
+(§5). There is no global stage7↔Haux credential.
+
+> **Scope of this flow.** The env-var + operator-token flow documented here is the
+> **self-hosted operator path**: one operator configures both stacks by hand. Per-tenant
+> and self-service configuration (a hosted SaaS stage7 against a hosted Haux) is a
+> planned rework — no such flow exists yet, and this runbook does not describe one.
 
 > **Retired variables.** `HAUX_OBSERVER_URL`, `HAUX_OBSERVER_CREDENTIAL`,
 > `HAUX_OBSERVER_AUTH_HEADER`, `HAUX_OBSERVER_TIMEOUT_MS`, and their
