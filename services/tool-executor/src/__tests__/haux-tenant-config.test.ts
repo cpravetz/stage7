@@ -23,7 +23,6 @@ jest.mock('../utils/vaultClient', () => ({
 }));
 
 import {
-  HAUX_SETTINGS_COLLECTION,
   HAUX_SETTINGS_DOC_ID,
   envHauxConnection,
   hauxConnectionForTenant,
@@ -35,9 +34,9 @@ const TENANT = 'tenant-acme';
 const TENANT_URL = 'https://haux.acme.example/v1/connections/conn_acme/hooks';
 const TENANT_SECRET = 'acme-connection-key';
 
-/** The artifacts search response body the fake serves for a configured tenant. */
-function settingsDoc(data: unknown): { documents: Array<{ data: unknown }> } {
-  return { documents: [{ data }] };
+/** The by-id GET response body the fake serves for a configured tenant. */
+function settingsDoc(data: unknown): { data: unknown } {
+  return { data };
 }
 
 beforeEach(() => {
@@ -97,12 +96,14 @@ describe('precedence path 1: tenant config wins over env', () => {
   });
 
   it('the settings read is scoped to the run tenant', async () => {
-    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({ documents: [] }), { status: 200 }));
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 404 }));
     await readHauxTenantConfig(TENANT);
-    const body = JSON.parse(httpRequestMock.mock.calls[0][1].body as string);
-    expect(body.collection).toBe(HAUX_SETTINGS_COLLECTION);
-    expect(body.filter).toEqual({ id: HAUX_SETTINGS_DOC_ID });
-    expect(body.tenantId).toBe(TENANT);
+    const [url, init] = httpRequestMock.mock.calls[0] as [string, { method?: string }];
+    // The by-id GET carries the tenant in the query string; the server re-derives
+    // it from the verified headers, so a body claim is impossible.
+    expect(init.method).toBe('GET');
+    expect(url).toContain(`/api/artifacts/documents/${encodeURIComponent(HAUX_SETTINGS_DOC_ID)}`);
+    expect(url).toContain(`tenantId=${encodeURIComponent(TENANT)}`);
   });
 
   it('a tenant config without a vault secret still resolves — the credential is empty, not env', async () => {
@@ -122,7 +123,7 @@ describe('precedence path 2: env fallback when no tenant config exists', () => {
   it('an unconfigured tenant falls back to the operator env', async () => {
     process.env.HAUX_HOOK_URL = 'http://env-fallback/v1/connections/conn_env/hooks';
     process.env.HAUX_HOOK_SECRET = 'env-key';
-    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({ documents: [] }), { status: 200 }));
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 404 }));
 
     const conn = await hauxConnectionForTenant(TENANT);
 
@@ -150,7 +151,7 @@ describe('precedence path 2: env fallback when no tenant config exists', () => {
 
 describe('precedence path 3: neither source → silent no-op', () => {
   it('no tenant record and no env resolves null — the disabled contract', async () => {
-    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({ documents: [] }), { status: 200 }));
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 404 }));
 
     expect(await hauxConnectionForTenant(TENANT)).toBeNull();
   });

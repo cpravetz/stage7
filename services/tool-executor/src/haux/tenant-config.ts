@@ -71,26 +71,24 @@ export function parseHauxTenantConfig(data: unknown): HauxTenantConfig | null {
  * is malformed — a config read never throws into the push path.
  */
 export async function readHauxTenantConfig(tenantId: string): Promise<HauxTenantConfig | null> {
-  const base = artifactsBaseUrl();
-  const target = new URL('/api/artifacts/documents/search', base);
+  // The by-id GET, not POST /search: the search route maps every filter key
+  // to data.<key>, and the settings document's id is top-level — a search on
+  // { id } would query data.id and never match.
+  const target = new URL(
+    `/api/artifacts/documents/${encodeURIComponent(HAUX_SETTINGS_DOC_ID)}?tenantId=${encodeURIComponent(tenantId)}`,
+    artifactsBaseUrl(),
+  );
   try {
     const response = await httpRequest(target.toString(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        collection: HAUX_SETTINGS_COLLECTION,
-        filter: { id: HAUX_SETTINGS_DOC_ID },
-        tenantId,
-        limit: 1,
-      }),
+      method: 'GET',
       timeoutMs: interServiceTimeoutMs(),
     });
+    if (response.status === 404) return null;
     if (!response.ok) {
       logger.warn({ tenantId, status: response.status }, 'Haux tenant config read failed');
       return null;
     }
-    const payload = (await response.json()) as { documents?: Array<{ data?: unknown }> };
-    const doc = payload.documents?.[0];
+    const doc = (await response.json()) as { data?: unknown };
     return parseHauxTenantConfig(doc?.data) ?? null;
   } catch (err) {
     logger.warn(

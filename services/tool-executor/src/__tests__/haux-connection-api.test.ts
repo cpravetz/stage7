@@ -48,16 +48,17 @@ function appWith(headers: Record<string, string>) {
   return app;
 }
 
-/** The artifacts search response for a configured tenant. */
+/** The by-id GET response for a configured tenant. */
 function configuredDoc(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    documents: [{ data: { connectionId: CONNECTION_ID, hookUrl: HOOK_URL, hauxOrigin: ORIGIN, ...overrides } }],
+    id: HAUX_DOC_ID,
+    data: { connectionId: CONNECTION_ID, hookUrl: HOOK_URL, hauxOrigin: ORIGIN, ...overrides },
   });
 }
 
 /** The single artifacts call the route fakes serve, by URL shape. */
 function artifactsResponse(url: string, method: string): Response | null {
-  if (url.includes('/api/artifacts/documents/search')) {
+  if (url.includes('/api/artifacts/documents/') && method === 'GET') {
     return new Response(configuredDoc(), { status: 200 });
   }
   if (url.includes('/api/artifacts/documents') && method === 'DELETE') {
@@ -202,7 +203,7 @@ describe('rotate: POST /connection/rotate', () => {
       if (url === `${ORIGIN}/v1/connections/${CONNECTION_ID}/rotate`) {
         return Promise.resolve(new Response(JSON.stringify({ secret: 'rotated-secret' }), { status: 200 }));
       }
-      if (url.includes('/api/artifacts/documents/search')) {
+      if (url.includes('/api/artifacts/documents/')) {
         return Promise.resolve(new Response(configuredDoc(), { status: 200 }));
       }
       return Promise.reject(new Error(`unexpected fetch: ${url}`));
@@ -217,7 +218,7 @@ describe('rotate: POST /connection/rotate', () => {
   });
 
   it('a tenant with no configured connection is a 404', async () => {
-    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({ documents: [] }), { status: 200 }));
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 404 }));
 
     const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
     const res = await request(app).post('/api/tool-executor/haux/connection/rotate').send({});
@@ -267,7 +268,7 @@ describe('remove: DELETE /connection', () => {
       if (url.endsWith('/revoke')) {
         return Promise.resolve(new Response(JSON.stringify({ error: 'nope' }), { status: 500 }));
       }
-      if (url.includes('/api/artifacts/documents/search')) {
+      if (url.includes('/api/artifacts/documents/')) {
         return Promise.resolve(new Response(configuredDoc(), { status: 200 }));
       }
       return Promise.reject(new Error(`unexpected fetch: ${url}`));
@@ -283,7 +284,7 @@ describe('remove: DELETE /connection', () => {
   });
 
   it('an unconfigured tenant removes cleanly (nothing to revoke)', async () => {
-    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({ documents: [] }), { status: 200 }));
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 404 }));
 
     const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
     const res = await request(app).delete('/api/tool-executor/haux/connection');
