@@ -1,5 +1,5 @@
 /**
- * Haux run-seam emission suite (OD-53 D4).
+ * Haux run-seam emission suite (OD-53 D4; resolution per-tenant since OD-54 D2).
  *
  * Pins the single emission path's wire contract against the amended hook
  * vocabulary (haux v0.11): one POST per run phase — never two divergent
@@ -7,6 +7,11 @@
  * a failed run arriving as `stop {failure: true}` so haux's Failed overlay
  * drives, and an aborted run arriving as `permission_request` with the
  * wait's reason text. The transport is a recording fake; no server runs.
+ *
+ * Since OD-54 D2 the connection resolves inside the fire-and-forget IIFE
+ * (tenant config first, env fallback second), so assertions drain the
+ * resolution microtasks first and count hook POSTs by URL — the tenant-config
+ * search also rides the fake.
  */
 
 import { readFileSync } from 'fs';
@@ -57,9 +62,21 @@ function runContext(overrides: Partial<HauxRunContext> = {}): HauxRunContext {
   };
 }
 
-/** The posted body of the nth call, parsed. Calls are 1-based. */
+/** Drain the fire-and-forget resolution + POST microtasks. */
+async function flush(): Promise<void> {
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+/** The hook POSTs only — the tenant-config search also rides the fake. */
+function hookPosts(): Array<[string, { body: string; headers?: Record<string, string> }]> {
+  return httpRequestMock.mock.calls.filter(([url]) => String(url).endsWith('/hooks')) as Array<
+    [string, { body: string; headers?: Record<string, string> }]
+  >;
+}
+
+/** The posted body of the nth hook POST, parsed. Calls are 1-based. */
 function postedBody(n = 1): HauxHookEnvelope {
-  const raw = httpRequestMock.mock.calls[n - 1][1].body as string;
+  const raw = hookPosts()[n - 1][1].body as string;
   return JSON.parse(raw) as HauxHookEnvelope;
 }
 
@@ -80,16 +97,18 @@ afterEach(() => {
 describe('emission: one POST per run phase (no double-posts)', () => {
   it.each(['run.started', 'run.completed', 'run.failed', 'run.aborted'] as const)(
     '%s produces exactly one POST with the documented hook',
-    (phase) => {
+    async (phase) => {
       recordHauxPresence(phase, runContext(), { status: 'completed' });
-      expect(httpRequestMock).toHaveBeenCalledTimes(1);
-      expect(httpRequestMock.mock.calls[0][0]).toBe(HOOK_URL);
+      await flush();
+      expect(hookPosts()).toHaveLength(1);
+      expect(hookPosts()[0][0]).toBe(HOOK_URL);
       expect(postedBody().hook).toBeTruthy();
     },
   );
 
-  it('a run.started carries no tool_input and targets the tool name', () => {
+  it('a run.started carries no tool_input and targets the tool name', async () => {
     recordHauxPresence('run.started', runContext());
+    await flush();
     const body = postedBody();
     expect(body.hook).toBe('user_prompt_submit');
     expect(body.tool_name).toBe('Search Job Listings');
@@ -97,8 +116,9 @@ describe('emission: one POST per run phase (no double-posts)', () => {
     expect(body.tool_input).toBeUndefined();
   });
 
-  it('a run.completed carries the terminal status in tool_input', () => {
+  it('a run.completed carries the terminal status in tool_input', async () => {
     recordHauxPresence('run.completed', runContext(), { status: 'completed' });
+    await flush();
     const body = postedBody();
     expect(body.hook).toBe('post_tool_use');
     expect(body.tool_input).toEqual({ status: 'completed' });
@@ -107,8 +127,9 @@ describe('emission: one POST per run phase (no double-posts)', () => {
 });
 
 describe('emission: failed run drives the Failed overlay', () => {
-  it('run.failed maps to stop with failure: true, not a post_tool_use disclosure', () => {
+  it('run.failed maps to stop with failure: true, not a post_tool_use disclosure', async () => {
     recordHauxPresence('run.failed', runContext(), { status: 'failed', error: 'boom' });
+    await flush();
     const body = postedBody();
     expect(body.hook).toBe('stop');
     expect(body.failure).toBe(true);
@@ -117,8 +138,9 @@ describe('emission: failed run drives the Failed overlay', () => {
 });
 
 describe('emission: aborted run arrives as an observed wait with reason text', () => {
-  it('permission_request carries the wait reason in tool_input', () => {
+  it('permission_request carries the wait reason in tool_input', async () => {
     recordHauxPresence('run.aborted', runContext(), { status: 'aborted', error: 'missing credentials' });
+    await flush();
     const body = postedBody();
     expect(body.hook).toBe('permission_request');
     expect(body.tool_input).toEqual({ status: 'waiting', reason: 'missing credentials' });
@@ -128,8 +150,9 @@ describe('emission: aborted run arrives as an observed wait with reason text', (
 describe('emission: per-agent actor identity on every envelope', () => {
   it.each(['run.started', 'run.completed', 'run.failed', 'run.aborted'] as const)(
     '%s names its assistant actor',
-    (phase) => {
+    async (phase) => {
       recordHauxPresence(phase, runContext());
+      await flush();
       const body = postedBody();
       expect(body.actor).toEqual({ id: 'career', name: 'Career & Executive Search Assistant' });
     },
@@ -142,45 +165,49 @@ describe('emission: per-agent actor identity on every envelope', () => {
     expect(manifest.name).toBe('Career & Executive Search Assistant');
   });
 
-  it('an assistant with no registry name is never given one — the id carries alone', () => {
+  it('an assistant with no registry name is never given one — the id carries alone', async () => {
     recordHauxPresence('run.started', runContext({ assistantId: 'no-such-assistant' }));
+    await flush();
     const body = postedBody();
     expect(body.actor).toEqual({ id: 'no-such-assistant' });
     expect(body.actor?.name).toBeUndefined();
   });
 
-  it('a run without an assistant id omits the actor entirely — haux stamps connection-derived identity', () => {
+  it('a run without an assistant id omits the actor entirely — haux stamps connection-derived identity', async () => {
     recordHauxPresence('run.started', runContext({ assistantId: undefined }));
+    await flush();
     const body = postedBody();
     expect('actor' in body).toBe(false);
   });
 
-  it('every envelope carries an RFC3339 occurredAt', () => {
+  it('every envelope carries an RFC3339 occurredAt', async () => {
     recordHauxPresence('run.completed', runContext());
+    await flush();
     const occurredAt = postedBody().occurredAt;
     expect(new Date(occurredAt).toISOString()).toBe(occurredAt);
   });
 });
 
 describe('emission: transport discipline', () => {
-  it('no HAUX_HOOK_URL configured → nothing is posted and nothing throws', () => {
+  it('no HAUX_HOOK_URL configured → no hook POST and nothing throws (the disabled contract)', async () => {
     delete process.env.HAUX_HOOK_URL;
     expect(() => recordHauxPresence('run.started', runContext())).not.toThrow();
-    expect(httpRequestMock).not.toHaveBeenCalled();
+    await flush();
+    expect(hookPosts()).toHaveLength(0);
   });
 
   it('the credential rides as a Bearer authorization header, never in the body', async () => {
     recordHauxPresence('run.started', runContext());
-    const headers = httpRequestMock.mock.calls[0][1].headers as Record<string, string>;
+    await flush();
+    const headers = hookPosts()[0][1].headers as Record<string, string>;
     expect(headers.Authorization).toBe('Bearer test-connection-key');
-    expect(JSON.stringify(httpRequestMock.mock.calls[0][1].body)).not.toContain('test-connection-key');
-    await Promise.resolve();
+    expect(JSON.stringify(hookPosts()[0][1].body)).not.toContain('test-connection-key');
   });
 
   it('a rejected push is swallowed with a warn, never propagated to the run', async () => {
     httpRequestMock.mockRejectedValue(new Error('connection refused'));
     expect(() => recordHauxPresence('run.started', runContext())).not.toThrow();
-    await Promise.resolve();
+    await flush();
   });
 });
 
@@ -193,3 +220,4 @@ describe('emission: the retired paths stay retired', () => {
     expect(() => ensureConnection()).toThrow(/one operator-configured connection/);
   });
 });
+

@@ -106,6 +106,11 @@ export interface VaultDecryptResult {
  * callers may want to pair with `ensureVaultSecret`) are returned so callers
  * can branch on them.
  *
+ * `tenantId` designates the tenant whose secret is read. It is honored by the
+ * vault only for service tokens holding a vault designation scope (the
+ * tool-executor's identity); a mismatch otherwise is a 403. Omitted, the vault
+ * scopes the read to the token's own tenant.
+ *
  * An infrastructure failure — no service identity, the auth service being
  * unreachable, or the vault itself failing — throws. It must NOT be reported
  * as "secret not found": credential resolution would then conclude the
@@ -113,7 +118,7 @@ export interface VaultDecryptResult {
  * (a deployment misconfiguration) would never surface.
  */
 export async function decryptVaultSecret(
-  ref: { byId?: string; byName?: string },
+  ref: { byId?: string; byName?: string; tenantId?: string },
 ): Promise<VaultDecryptResult> {
   try {
     return await decryptVaultSecretUnclassified(ref);
@@ -130,12 +135,16 @@ export async function decryptVaultSecret(
 }
 
 async function decryptVaultSecretUnclassified(
-  ref: { byId?: string; byName?: string },
+  ref: { byId?: string; byName?: string; tenantId?: string },
 ): Promise<VaultDecryptResult> {
   const base = assertVaultBaseUrl();
   const target = ref.byId !== undefined
     ? new URL(`/api/vault/secrets/${encodeURIComponent(ref.byId)}/decrypt`, base)
     : new URL(`/api/vault/secrets/name/${encodeURIComponent(ref.byName ?? '')}/decrypt`, base);
+  // Tenant designation is a query parameter on the vault's decrypt route
+  // (resolveRequestedTenant); the vault honors it only for service tokens
+  // holding a vault designation scope.
+  if (ref.tenantId) target.searchParams.set('tenantId', ref.tenantId);
   if (target.origin !== base.origin) {
     // Unreachable for the fixed paths above; kept as a guard if path building changes.
     throw new Stage7Error('Vault rejected the credential lookup', 502);
@@ -212,4 +221,46 @@ export async function storeVaultSecret(plaintext: string, tenantId: string, name
     throw new Stage7Error('Vault returned an invalid secret reference', 502);
   }
   return { id: secret.id };
+}
+
+/**
+ * Upsert a secret by name in a named tenant's namespace (the vault's PUT
+ * /secrets/name/:name route). The tenant is designated the same way
+ * `storeVaultSecret` designates one — honored only for service tokens with a
+ * vault designation scope. Returns the secret's id, or undefined on a non-OK
+ * response (the caller decides whether that is fatal).
+ */
+export async function upsertVaultSecretByName(
+  name: string,
+  plaintext: string,
+  tenantId: string,
+): Promise<{ id?: string } | undefined> {
+  const base = assertVaultBaseUrl();
+  const target = new URL(`/api/vault/secrets/name/${encodeURIComponent(name)}`, base);
+  const response = await httpRequest(target.toString(), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...(await vaultAuthHeaders()) },
+    body: JSON.stringify({ plaintext, tenantId }),
+    timeoutMs: interServiceTimeoutMs(),
+  });
+  if (!response.ok) return undefined;
+  return (await response.json()) as { id?: string };
+}
+
+/**
+ * Delete a secret by id in a named tenant's namespace. The vault scopes the
+ * delete to the verified token's own tenant (no designation on that route), so
+ * this succeeds only when the service token's tenant owns the secret — the
+ * common single-tenant self-hosted case. Returns whether the vault reports a
+ * deletion; a non-OK response is not thrown (removal is best-effort).
+ */
+export async function deleteVaultSecret(id: string): Promise<boolean> {
+  const base = assertVaultBaseUrl();
+  const target = new URL(`/api/vault/secrets/${encodeURIComponent(id)}`, base);
+  const response = await httpRequest(target.toString(), {
+    method: 'DELETE',
+    headers: await vaultAuthHeaders(),
+    timeoutMs: interServiceTimeoutMs(),
+  });
+  return response.ok;
 }

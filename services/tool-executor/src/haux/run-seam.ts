@@ -46,10 +46,8 @@ import type { Tool } from '../types';
 import logger from '../utils/logger';
 import { storeHauxProposal } from './proposal-store';
 import { httpRequest } from '@stage7/shared';
-import {
-  assistantDisplayName,
-  hauxConnectionFor,
-} from './assistant-names';
+import { assistantDisplayName } from './assistant-names';
+import { hauxConnectionForTenant } from './tenant-config';
 import { buildHookEnvelope, type HauxHookKind } from './hook-envelope';
 import {
   HAUX_DEFAULT_TENANT_ID,
@@ -180,20 +178,19 @@ function statusForPhase(phase: LifecyclePhase): 'completed' | 'failed' | undefin
  * Emit Haux presence/ingress events for a run's lifecycle phases (started,
  * finished, waiting). Best-effort by contract: never throws, never rejects.
  *
- * One envelope per phase, posted once — to the ONE backend connection
- * (`HAUX_HOOK_URL` with `HAUX_HOOK_SECRET` as its Bearer credential).
- * Every envelope names its assistant (`actor`); the run phase maps onto
- * the documented hook vocabulary (`hookForPhase`), and an aborted run
- * carries its wait reason when the registry or the abort text supplies
- * one. No URL configured → silent no-op, exactly the disabled contract.
+ * One envelope per phase, posted once — to the run tenant's configured
+ * connection (per-tenant settings first, `HAUX_HOOK_URL` with
+ * `HAUX_HOOK_SECRET` as its Bearer credential second; OD-54 D2). Every
+ * envelope names its assistant (`actor`); the run phase maps onto the
+ * documented hook vocabulary (`hookForPhase`), and an aborted run carries its
+ * wait reason when the registry or the abort text supplies one. No connection
+ * resolved → silent no-op, exactly the disabled contract.
  */
 export function pushHauxHook(
   ctx: HauxRunContext,
   phase: LifecyclePhase,
   outcome?: LifecycleOutcome,
 ): void {
-  const conn = hauxConnectionFor();
-  if (!conn) return;
   const actorId = ctx.assistantId;
   const actorName = assistantDisplayName(ctx.assistantId);
   const envelope = buildHookEnvelope({
@@ -217,6 +214,12 @@ export function pushHauxHook(
   });
   void (async () => {
     try {
+      // Resolution lives inside the fire-and-forget IIFE: the per-tenant
+      // lookup (settings document + vault decrypt) is async, and the seam
+      // itself stays sync-void. A resolution failure is warn-and-skip inside
+      // hauxConnectionForTenant — the null result is the disabled contract.
+      const conn = await hauxConnectionForTenant(ctx.tenantId);
+      if (!conn) return;
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (conn.credential) {
         headers.Authorization = conn.credential.startsWith('Bearer ')
