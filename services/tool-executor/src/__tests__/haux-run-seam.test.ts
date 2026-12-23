@@ -146,12 +146,13 @@ describe('emission: per-agent actor identity on every envelope', () => {
     recordHauxPresence('run.started', runContext({ assistantId: 'no-such-assistant' }));
     const body = postedBody();
     expect(body.actor).toEqual({ id: 'no-such-assistant' });
-    expect('name' in body.actor).toBe(false);
+    expect(body.actor?.name).toBeUndefined();
   });
 
-  it('a run without an assistant id still names a stable actor', () => {
+  it('a run without an assistant id omits the actor entirely — haux stamps connection-derived identity', () => {
     recordHauxPresence('run.started', runContext({ assistantId: undefined }));
-    expect(postedBody().actor.id).toBe('stage7-assistant');
+    const body = postedBody();
+    expect('actor' in body).toBe(false);
   });
 
   it('every envelope carries an RFC3339 occurredAt', () => {
