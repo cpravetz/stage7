@@ -99,46 +99,82 @@ curl -X POST http://localhost:5173/v1/connections \
 
 ## 4. Configure stage7
 
+There are two configuration paths, and they can coexist:
+
+- **Tenant self-service (hosted/SaaS, OD-54):** a signed-in tenant registers, rotates,
+  and removes their connection in stage7's **Settings → Haux Connection** card — no
+  shell, no env vars, no operator token in the browser. The card calls Haux's lifecycle
+  routes with the tenant's **registration credential** (a `hauxr_…` token a Haux
+  operator mints for the tenant — see haux's `USER_GUIDE.md`, registration-token
+  section). The hook secret and the registration token are stored vault-encrypted
+  (AES-256-GCM, tenant-scoped); the connection id, full hook URL, and the Haux origin
+  live in the tenant's settings document. The **Open Haux** sidebar entry reads the
+  origin from that document at runtime.
+- **Self-hosted operator (env):** the original path below — one operator configures
+  both stacks by hand, setting the tool-executor env pair and the frontend build
+  variable.
+
+**Precedence:** per-tenant config first, environment variables second, and when
+neither exists emission is disabled (a silent no-op — runs are never affected). An
+env-only deployment behaves exactly as it did before per-tenant configuration existed;
+saving a tenant connection switches that tenant's pushes to the stored config on the
+next run.
+
 Set these in the **tool-executor's** environment for emission (`.env` when running
 natively; the template lives in [`.env.example`](../.env.example)), and in the
-**frontend build** for the Open-Haux entry point.
+**frontend build** for the Open-Haux entry point (env path only — a tenant-configured
+origin overrides it at runtime):
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `HAUX_HOOK_URL` | tool-executor | **Full hook-ingest URL including the path**: `http://localhost:5173/v1/connections/<connectionId>/hooks`. One connection — every assistant's events go here. Empty disables emission entirely. |
-| `HAUX_HOOK_SECRET` | tool-executor | The connection `secret` from §3. Sent Bearer-prefixed on `authorization`. Never logged, never in payloads. |
-| `HAUX_ORIGIN` | frontend build | The Haux deployment's origin. Injected at build time (Vite `define`); the sidebar's **Open Haux** entry opens `<HAUX_ORIGIN>/?place=watch`. Put it in `frontend/.env.local`. |
-| `HAUX_OPERATOR_TOKEN` | operator shell only | The token for the §3 registration curl. **No stage7 service reads this** — it belongs in your shell, not a deployed `.env`. |
+| `HAUX_HOOK_URL` | tool-executor | **Full hook-ingest URL including the path**: `http://localhost:5173/v1/connections/<connectionId>/hooks`. One connection — every assistant's events go here. Empty disables emission entirely. **Fallback only** for tenants with no saved connection. |
+| `HAUX_HOOK_SECRET` | tool-executor | The connection `secret` from §3. Sent Bearer-prefixed on `authorization`. Never logged, never in payloads. **Fallback only.** |
+| `HAUX_ORIGIN` | frontend build + tool-executor | The Haux deployment's origin. Injected at build time (Vite `define`) for the Open-Haux entry when no tenant origin is saved; the tool-executor also reads it as the default origin for lifecycle calls. |
+| `HAUX_OPERATOR_TOKEN` | operator shell only | The token for the §3 registration curl and §8 hygiene. **No stage7 service reads this** — it belongs in your shell, not a deployed `.env`. |
 
 Emission env is read per run (the connection URL/secret are resolved at push time), but
 the **frontend** variable is baked at build — restart the Vite dev server (or rebuild)
 after changing it. Emission is best-effort by contract: a dropped push costs a warn line
-(ids only) and **never fails a run**.
+(ids only) and **never fails a run** — and a failed tenant-config lookup (vault or
+artifacts unreachable) degrades to the env fallback, never to an error.
 
 ### Where each value comes from
 
 | Value | Who mints it | Where it lives | Who reads it |
 |---|---|---|---|
+| `hauxr_…` registration credential | Minted by a **Haux operator** for the tenant (haux's registration-token route, D1) | stage7 vault, tenant-scoped (`haux-registration-token`) | The Settings card's register/rotate/remove calls (server-side) |
+| connection `secret` | Minted by the registration call itself — `POST /v1/connections` returns it in the `201`, **shown exactly once** | stage7 vault, tenant-scoped (`haux-hook-secret`) | tool-executor, per run (tenant config path) |
+| connection id + full hook URL | Returned by the same registration call; the card assembles the URL | Tenant settings document (`haux/connection`) | tool-executor, per run; the Settings card's status view |
+| Haux origin (tenant) | Entered by the tenant in the Settings card | Tenant settings document (`haux/connection`) | The Open-Haux sidebar link (runtime); lifecycle calls' default origin |
 | `HAUX_OPERATOR_TOKEN` | Set by the **haux deployer** in Haux's own `.env` (dev default `dev-operator-token`) | The operator's shell | Only the §3/§8 registration/ops curls — **no stage7 service** |
-| connection `secret` (`HAUX_HOOK_SECRET`) | Minted by the registration call itself — the `201` response from `POST /v1/connections` | stage7 tool-executor env | tool-executor, per run |
-| `HAUX_HOOK_URL` | Assembled by the operator from the `connectionId` returned by the same registration call | stage7 tool-executor env | tool-executor, per run |
-| `HAUX_ORIGIN` | Chosen by the operator (the Haux deployment's origin) | `frontend/.env.local` (build-time Vite define) | Frontend build — the Open Haux sidebar link only |
+| connection `secret` (env path) | Minted by the registration call itself — the `201` response from `POST /v1/connections` | stage7 tool-executor env | tool-executor, per run (env fallback path) |
+| `HAUX_HOOK_URL` (env path) | Assembled by the operator from the `connectionId` returned by the same registration call | stage7 tool-executor env | tool-executor, per run (env fallback path) |
+| `HAUX_ORIGIN` (env path) | Chosen by the operator (the Haux deployment's origin) | `frontend/.env.local` (build-time Vite define) | Frontend build — the Open Haux sidebar link when no tenant origin is saved |
 
 Two distinctions worth being explicit about:
 
 - **`HAUX_HOOK_URL` is not `HAUX_ORIGIN`.** `HAUX_HOOK_URL` is the server-side push
 target **including the path** (`http://localhost:5173/v1/connections/<connectionId>/hooks`),
-read by tool-executor per run. `HAUX_ORIGIN` is a frontend **build-time** value used
-only for the Open Haux sidebar link. They happen to share a host in dev; they are
-different surfaces with different lifecycles.
+read by tool-executor per run. `HAUX_ORIGIN` is a frontend **build-time** value (and
+the lifecycle-call default) used for the Open Haux sidebar link. They happen to share
+a host in dev; they are different surfaces with different lifecycles.
 - **The connection secret is a per-connection key, not a global Haux key.** It works
 only for the `connectionId` in its URL — a mismatched pair gets `404 unknown_connection`
 (§5). There is no global stage7↔Haux credential.
 
-> **Scope of this flow.** The env-var + operator-token flow documented here is the
-> **self-hosted operator path**: one operator configures both stacks by hand. Per-tenant
-> and self-service configuration (a hosted SaaS stage7 against a hosted Haux) is a
-> planned rework — no such flow exists yet, and this runbook does not describe one.
+> **Tenant self-service flow (OD-54).** A signed-in tenant opens **Settings → Haux
+> Connection**, pastes the `hauxr_…` registration credential a Haux operator minted
+> for their tenant, enters the Haux origin, and registers. The card shows the minted
+> hook secret exactly once; afterwards the card shows the connection id, hook URL, and
+> origin, with **Rotate secret** (Haux honors the previous secret for a short grace
+> window) and **Remove connection** (revokes the key — pushes stop and the backend
+> leaves the Watch immediately; the connection's record stays on Haux so its past
+> events stay attributable). Re-registering after removal restores the connection.
+
+> **Self-hosted operator path.** The env-var + operator-token flow documented in the
+> table above remains fully supported: one operator configures both stacks by hand.
+> It is also the **fallback** — a tenant with no saved connection uses the deployment's
+> env configuration, and an env-only deployment needs nothing new.
 
 > **Retired variables.** `HAUX_OBSERVER_URL`, `HAUX_OBSERVER_CREDENTIAL`,
 > `HAUX_OBSERVER_AUTH_HEADER`, `HAUX_OBSERVER_TIMEOUT_MS`, and their
@@ -187,18 +223,20 @@ Haux is a separate surface, not an embedded panel: the stage7 sidebar has a glob
 a new tab at:
 
 ```
-<HAUX_ORIGIN>/?place=watch
+<origin>/?place=watch
 ```
 
-Configure the frontend variable (§4), then restart the dev server / rebuild:
+The origin resolves per tenant: the **tenant's saved Haux origin** (Settings → Haux
+Connection, OD-54) first, the build-time `HAUX_ORIGIN` define second. Configure the
+frontend variable (§4) for the env path, then restart the dev server / rebuild:
 
 ```bash
 # frontend environment (e.g. frontend/.env.local)
 HAUX_ORIGIN=http://localhost:5173
 ```
 
-- **No origin configured** (empty): the entry renders muted with the fix named in its
-  tooltip — never a dead link.
+- **No origin configured** (neither the tenant's saved connection nor the env define):
+  the entry renders muted with the fix named in its tooltip — never a dead link.
 - Haux's EMBED protocol (`?embed=1`, `haux:ready`/`haux:resize` postMessage) remains
   Haux-side generic delivery capability and is unchanged there; stage7 no longer
   consumes it — there is no iframe, no watchdog, and no per-assistant `HauxPanel`.
@@ -253,11 +291,18 @@ or "Ingress — demo" engagements.
 
 - `services/tool-executor/src/haux/run-seam.ts` — the single emission path (one POST
   per run phase, per-event actor, occurredAt, wait reason text).
+- `services/tool-executor/src/haux/tenant-config.ts` — per-tenant connection
+  resolution (settings document + vault secret first, env fallback second; OD-54 D2).
+- `services/tool-executor/src/routes/haux-connection.ts` — the tenant-scoped
+  register/rotate/remove API the Settings card drives (OD-54 D2).
 - `services/tool-executor/src/haux/hook-envelope.ts` — the envelope contract (pure).
 - `services/tool-executor/src/haux/assistant-names.ts` — per-assistant display names
   from the on-disk registry manifests.
+- `frontend/src/components/HauxConnectionCard.tsx` — the Settings card (register,
+  rotate, remove; secret shown once; OD-54 D2).
 - `frontend/src/components/OpenHauxNavItem.tsx` + `frontend/src/lib/hauxOrigin.ts` —
-  the global entry point.
+  the global entry point (tenant runtime origin first, env define second).
 - `.env.example` — the variable template (§4).
 
-The Haux repository itself is unchanged by this integration.
+The Haux repository itself is unchanged by this integration (its lifecycle routes are
+consumed, not redefined; the `hauxr_` registration credential they accept is D1).
