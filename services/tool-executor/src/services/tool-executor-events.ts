@@ -1,7 +1,7 @@
 import type { Tool } from '../types';
 import type { EventOrigin } from '../adk/events';
 import type { ToolExecutorState } from './tool-executor-state';
-import { emitLifecycle } from './LifecycleObserver';
+import { recordHauxPresence } from '../haux/run-seam';
 
 export function findDownstreamEventTriggers(state: ToolExecutorState, eventId: string, emitterId?: string): Tool[] {
   return state.events.findDownstreamEventTriggers(eventId, emitterId);
@@ -14,7 +14,7 @@ export function dispatchEventTrigger(state: ToolExecutorState, tool: Tool, upstr
 export function dispatchOutcomeEvent(state: ToolExecutorState, tool: Tool, outcome: 'failed' | 'aborted', reason: string, workspaceId?: string, assistantId?: string, executionId?: string, loop?: EventOrigin): void {
   state.events.dispatchOutcomeEvent(tool, outcome, reason, workspaceId, assistantId, executionId, loop);
   if (executionId) {
-    emitLifecycle(outcome === 'failed' ? 'run.failed' : 'run.aborted', executionId, tool, { assistantId }, { status: outcome, error: reason });
+    recordHauxPresence(outcome === 'failed' ? 'run.failed' : 'run.aborted', { executionId, tool, input: {}, assistantId, tenantId: undefined }, { status: outcome, error: reason });
   }
 }
 

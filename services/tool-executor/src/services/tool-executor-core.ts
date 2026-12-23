@@ -5,7 +5,7 @@ import type { PendingCredentialRequest } from './tool-executor-types';
 import type { StoreWrite } from '../adk/events';
 import type { SandboxRuntimeOptions } from '../executors/CodeExecutor';
 import { CredentialRequiredError, ConfirmationRequiredError } from '../types';
-import { recordHauxProposal, tenantIdFromContext } from '../haux/run-seam';
+import { recordHauxProposal, tenantIdFromContext, recordHauxPresence } from '../haux/run-seam';
 import type { ToolExecutorConfig, ToolExecutorState } from './tool-executor-config';
 import { requestedExecutionId, normalizeExecutionId, capabilityBudgetRefusal } from './tool-executor-config';
 import {
@@ -17,7 +17,6 @@ import { ensureWorkspace, recordWorkspaceExecution, recordWorkspaceApproval, fin
 import { enforceConfirmation, generateApprovalSummary, enqueueApproval } from './tool-executor-approvals';
 import { isCredentialRequiredError, pauseForClarification, submitCredentials } from './tool-executor-credentials';
 import { dispatchOutcomeEvent, loopOf, stripLoopMarker, contextUserId } from './tool-executor-events';
-import { emitLifecycle } from './LifecycleObserver';
 import { transitionTo, getWorkflowState, buildRuntimeWorkflow } from './tool-executor-workflow';
 import { normalizeNestedPayload, extractAwaitingInput } from './tool-executor-helpers';
 import { nestedExecutorCallback } from './tool-executor-nested';
@@ -77,7 +76,7 @@ export async function execute(config: ToolExecutorConfig, state: ToolExecutorSta
     reconciliation: (opts as any)?.__reconciliation,
     version: 0,
   });
-  emitLifecycle('run.started', executionId, tool, { assistantId: opts?.assistantId });
+  recordHauxPresence('run.started', { executionId, tool, input, assistantId: opts?.assistantId, tenantId: tenantIdFromContext(opts?.context) });
   if (opts?.workspaceId || opts?.assistantId || opts?.context) {
     config.executionContexts.set(executionId, {
       workspaceId: opts.workspaceId,
@@ -213,7 +212,7 @@ export async function execute(config: ToolExecutorConfig, state: ToolExecutorSta
       detail: { toolId: tool.id, degraded },
     });
     if (!executionFailed && !degraded) {
-      emitLifecycle('run.completed', executionId, tool, { assistantId: opts?.assistantId }, { status: 'completed' });
+      recordHauxPresence('run.completed', { executionId, tool, input, assistantId: opts?.assistantId, tenantId: tenantIdFromContext(opts?.context) }, { status: 'completed' });
     }
     return result;
   } catch (error) {
@@ -296,7 +295,7 @@ export async function executeOrRequestCredentials(config: ToolExecutorConfig, st
     reconciliation: (opts as any)?.__reconciliation,
     version: 0,
   });
-  emitLifecycle('run.started', executionId, tool, { assistantId: opts?.assistantId });
+  recordHauxPresence('run.started', { executionId, tool, input, assistantId: opts?.assistantId, tenantId: tenantIdFromContext(opts?.context) });
   if (opts?.workspaceId || opts?.assistantId || opts?.context) {
     config.executionContexts.set(executionId, {
       workspaceId: opts.workspaceId,
@@ -422,7 +421,7 @@ export async function executeOrRequestCredentials(config: ToolExecutorConfig, st
     recordWorkspaceExecution(config, result, tool, opts, workflow);
     await saveExecutionRecord(config, { ...(result as any), version: 0, pendingCredentialRequest: undefined });
     if (!executionFailed && !degraded) {
-      emitLifecycle('run.completed', executionId, tool, { assistantId: opts?.assistantId }, { status: 'completed' });
+      recordHauxPresence('run.completed', { executionId, tool, input, assistantId: opts?.assistantId, tenantId: tenantIdFromContext(opts?.context) }, { status: 'completed' });
     }
     return result;
   } catch (error) {

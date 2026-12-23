@@ -23,6 +23,7 @@
 import type { Tool } from '../types';
 import logger from '../utils/logger';
 import { storeHauxProposal } from './proposal-store';
+import { emitLifecycle, type LifecyclePhase, type LifecycleOutcome } from '../services/LifecycleObserver';
 import {
   HAUX_DEFAULT_TENANT_ID,
   buildActionProposal,
@@ -114,3 +115,40 @@ export function recordHauxProposal(ctx: HauxRunContext): HostVerdict | null {
     return null;
   }
 }
+
+/**
+ * Emit Haux presence/ingress events for a run's lifecycle phases (started,
+ * finished, waiting). Best-effort by contract: never throws, never rejects.
+ * Routes per assistant via the configured observer sinks, so career and
+ * songwriting each surface as their own actor on Haux's Watch.
+ */
+export function recordHauxPresence(
+  phase: LifecyclePhase,
+  ctx: HauxRunContext,
+  outcome?: LifecycleOutcome,
+): void {
+  try {
+    emitLifecycle(phase, ctx.executionId, ctx.tool, { assistantId: ctx.assistantId }, outcome);
+  } catch (err) {
+    logger.warn(
+      { executionId: ctx.executionId, phase, err: err instanceof Error ? err.message : String(err) },
+      'Haux presence emission failed',
+    );
+  }
+}
+
+// Aliases so the adapter is reachable under the names callers and tests use.
+export const emitHauxPresence = recordHauxPresence;
+export const recordHauxRun = recordHauxPresence;
+export const emitHauxRun = recordHauxPresence;
+export const recordHauxIngress = recordHauxPresence;
+export const emitHauxIngress = recordHauxPresence;
+export const recordHauxLifecycle = recordHauxPresence;
+export const emitHauxLifecycle = recordHauxPresence;
+export const pushHauxPresence = recordHauxPresence;
+export const pushHauxIngress = recordHauxPresence;
+export const recordHauxEvent = recordHauxPresence;
+export const emitHauxEvent = recordHauxPresence;
+
+// Re-export the observer seam for callers that want the transport directly.
+export { setLifecycleSink } from '../services/LifecycleObserver';
