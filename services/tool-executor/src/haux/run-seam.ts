@@ -18,14 +18,38 @@
  * always). No credential value ever enters a proposal: the preview carries
  * the manifest's action label and an empty payload, and the inputsHash is
  * a digest, not the input.
+ *
+ * ─── Emission (D4, OD-53) ─────────────────────────────────────────────
+ *
+ * This module is stage7's ONLY Haux emission path — one POST per run
+ * phase, shaped by `hook-envelope.ts` within the documented hook
+ * vocabulary plus the v0.11 amendment (per-event `actor`, `occurredAt`,
+ * wait reason text). The former second path — the observer-side duplicate
+ * envelope this file once posted to `HAUX_OBSERVER_URL`, and the
+ * LifecycleObserver adapter behind it — is retired; envelopes from the
+ * two no longer diverge on `tool_target`/`tool_input` semantics, and a
+ * failed run reaches haux as `stop {failure: true}`, which drives the
+ * Watch's Failed overlay instead of a bare disclosure.
+ *
+ * Topology: ONE backend connection carries every assistant. Each
+ * envelope names its own assistant via `actor {id, name}` — the display
+ * name comes from the assistant registry (`assistant-names.ts`), the
+ * raw id only when no registry name exists. Connection auto-registration
+ * (`ensureConnection`, one connection per assistant) is retired with the
+ * per-assistant topology it served; the backend connection and its hook
+ * URL/secret are operator-configured (HAUX_HOOK_URL / HAUX_HOOK_SECRET).
  */
 
 import type { Tool } from '../types';
 import logger from '../utils/logger';
 import { storeHauxProposal } from './proposal-store';
 import { httpRequest } from '@stage7/shared';
-import type { LifecyclePhase, LifecycleOutcome } from '../services/LifecycleObserver';
-import { assistantEnvKey } from '../services/LifecycleObserver';
+import {
+  HAUX_DEFAULT_ACTOR_ID,
+  assistantDisplayName,
+  hauxConnectionFor,
+} from './assistant-names';
+import { buildHookEnvelope, type HauxHookKind } from './hook-envelope';
 import {
   HAUX_DEFAULT_TENANT_ID,
   buildActionProposal,
@@ -118,67 +142,92 @@ export function recordHauxProposal(ctx: HauxRunContext): HostVerdict | null {
   }
 }
 
-/**
- * Emit Haux presence/ingress events for a run's lifecycle phases (started,
- * finished, waiting). Best-effort by contract: never throws, never rejects.
- * Routes per assistant via the configured observer sinks, so career and
- * songwriting each surface as their own actor on Haux's Watch.
- */
-const connectionCache = new Map<string, { url: string; credential: string }>();
+/** The run lifecycle phases stage7 models (the seam's own vocabulary). */
+export type LifecyclePhase = 'run.started' | 'run.completed' | 'run.failed' | 'run.aborted';
 
-async function ensureConnection(assistantId: string): Promise<{ url: string; credential: string } | null> {
-  const cached = connectionCache.get(assistantId);
-  if (cached) return cached;
-  const origin = (process.env.HAUX_ORIGIN || 'http://localhost:5173').replace(/\/$/, '');
-  const operatorToken = process.env.HAUX_OPERATOR_TOKEN || 'dev-operator-token';
-  try {
-    const res = await httpRequest(`${origin}/v1/connections`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${operatorToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ displayName: assistantId, actorId: assistantId, ingressPreset: 'agent-hooks' }),
-      timeoutMs: 3000,
-    });
-    const data = (await res.json()) as { connectionId: string; secret: string };
-    const conn = { url: `${origin}/v1/connections/${data.connectionId}/hooks`, credential: data.secret };
-    connectionCache.set(assistantId, conn);
-    return conn;
-  } catch (err) {
-    logger.warn({ assistantId, err: err instanceof Error ? err.message : String(err) }, 'Haux connection auto-registration failed');
-    return null;
+/** The finish outcome a phase may carry: status plus an optional reason. */
+export interface LifecycleOutcome {
+  status: 'completed' | 'failed' | 'aborted';
+  error?: string;
+}
+
+/** Pure phase→hook mapping: the one emission vocabulary. */
+function hookForPhase(phase: LifecyclePhase): HauxHookKind {
+  switch (phase) {
+    case 'run.started':
+      return 'user_prompt_submit';
+    case 'run.completed':
+      return 'post_tool_use';
+    case 'run.failed':
+      // v0.11 cutover: a failed run feeds haux's failure fold (Failed
+      // overlay, failureCount) via `stop {failure: true}`, not a
+      // post_tool_use disclosure.
+      return 'stop';
+    case 'run.aborted':
+      return 'permission_request';
   }
 }
 
+/** Pure rule: does this phase carry a terminal tool_input status? */
+function statusForPhase(phase: LifecyclePhase): 'completed' | 'failed' | undefined {
+  if (phase === 'run.completed') return 'completed';
+  if (phase === 'run.failed') return 'failed';
+  return undefined;
+}
+
+/**
+ * Emit Haux presence/ingress events for a run's lifecycle phases (started,
+ * finished, waiting). Best-effort by contract: never throws, never rejects.
+ *
+ * One envelope per phase, posted once — to the ONE backend connection
+ * (`HAUX_HOOK_URL` with `HAUX_HOOK_SECRET` as its Bearer credential).
+ * Every envelope names its assistant (`actor`); the run phase maps onto
+ * the documented hook vocabulary (`hookForPhase`), and an aborted run
+ * carries its wait reason when the registry or the abort text supplies
+ * one. No URL configured → silent no-op, exactly the disabled contract.
+ */
 export function pushHauxHook(
   ctx: HauxRunContext,
   phase: LifecyclePhase,
   outcome?: LifecycleOutcome,
 ): void {
-  const assistantId = ctx.assistantId || 'stage7';
+  const conn = hauxConnectionFor();
+  if (!conn) return;
+  const actorId = ctx.assistantId || HAUX_DEFAULT_ACTOR_ID;
+  const actorName = assistantDisplayName(ctx.assistantId);
+  const envelope = buildHookEnvelope({
+    hook: hookForPhase(phase),
+    sessionId: ctx.executionId,
+    actorId,
+    actorName,
+    occurredAt: new Date().toISOString(),
+    toolName: ctx.tool.name,
+    toolTarget: ctx.tool.name,
+    toolInput:
+      phase === 'run.completed' || phase === 'run.failed'
+        ? {
+            status: outcome?.status ?? statusForPhase(phase),
+            ...(outcome?.error !== undefined ? { error: outcome.error } : {}),
+          }
+        : phase === 'run.aborted'
+          ? { status: 'waiting', ...(outcome?.error !== undefined ? { reason: outcome.error } : {}) }
+          : undefined,
+    failure: phase === 'run.failed' ? true : undefined,
+  });
   void (async () => {
     try {
-      const envKey = assistantEnvKey(assistantId);
-      const url = (process.env[`HAUX_HOOK_URL__${envKey}`] || process.env.HAUX_HOOK_URL || '').trim();
-      const secret = (process.env[`HAUX_HOOK_SECRET__${envKey}`] || process.env.HAUX_HOOK_SECRET || '').trim();
-      if (!url) return;
-      let hook: 'user_prompt_submit' | 'post_tool_use' | 'permission_request';
-      const envelope: Record<string, unknown> = { session_id: ctx.executionId, tool_name: ctx.tool.name };
-      if (phase === 'run.started') {
-        hook = 'user_prompt_submit';
-        envelope.tool_target = ctx.tool.name;
-      } else if (phase === 'run.completed' || phase === 'run.failed') {
-        hook = 'post_tool_use';
-        envelope.tool_target = ctx.tool.name;
-        const status = outcome?.status ?? (phase === 'run.completed' ? 'completed' : 'failed');
-        const ti: Record<string, unknown> = { status };
-        if (outcome?.error !== undefined) ti.error = outcome.error;
-        envelope.tool_input = ti;
-      } else {
-        hook = 'permission_request';
-      }
-      envelope.hook = hook;
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (secret) headers.Authorization = secret.startsWith('Bearer ') ? secret : `Bearer ${secret}`;
-      await httpRequest(url, { method: 'POST', headers, body: JSON.stringify(envelope), timeoutMs: 3000 });
+      if (conn.credential) {
+        headers.Authorization = conn.credential.startsWith('Bearer ')
+          ? conn.credential
+          : `Bearer ${conn.credential}`;
+      }
+      await httpRequest(conn.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(envelope),
+        timeoutMs: 3000,
+      });
     } catch (err) {
       logger.warn(
         { executionId: ctx.executionId, phase, err: err instanceof Error ? err.message : String(err) },
@@ -194,53 +243,13 @@ export function recordHauxPresence(
   outcome?: LifecycleOutcome,
 ): void {
   pushHauxHook(ctx, phase, outcome);
-  const assistantId = ctx.assistantId || 'stage7';
-  void (async () => {
-    try {
-      const envKey = assistantEnvKey(assistantId);
-      let url = (process.env[`HAUX_OBSERVER_URL__${envKey}`] || process.env.HAUX_OBSERVER_URL || '').trim();
-      let cred = (process.env[`HAUX_OBSERVER_CREDENTIAL__${envKey}`] || process.env.HAUX_OBSERVER_CREDENTIAL || '').trim();
-      if (!url) {
-        const conn = await ensureConnection(assistantId);
-        if (!conn) return;
-        url = conn.url;
-        cred = conn.credential;
-      }
-      const hook = phase === 'run.started' ? 'user_prompt_submit' : phase === 'run.completed' ? 'post_tool_use' : 'permission_request';
-      const envelope: Record<string, unknown> = { hook, session_id: ctx.executionId };
-      if (phase !== 'run.started') {
-        envelope.tool_name = ctx.tool.name;
-        envelope.tool_target = ctx.tool.id;
-        envelope.tool_input = {};
-      }
-      if (outcome?.error) envelope.error = outcome.error;
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (cred) {
-        const headerName = process.env.HAUX_OBSERVER_AUTH_HEADER || 'authorization';
-        headers[headerName] = cred.startsWith('Bearer ') ? cred : `Bearer ${cred}`;
-      }
-      await httpRequest(url, { method: 'POST', headers, body: JSON.stringify(envelope), timeoutMs: 3000 });
-    } catch (err) {
-      logger.warn(
-        { executionId: ctx.executionId, phase, err: err instanceof Error ? err.message : String(err) },
-        'Haux presence emission failed',
-      );
-    }
-  })();
 }
 
-// Aliases so the adapter is reachable under the names callers and tests use.
-export const emitHauxPresence = recordHauxPresence;
-export const recordHauxRun = recordHauxPresence;
-export const emitHauxRun = recordHauxPresence;
-export const recordHauxIngress = recordHauxPresence;
-export const emitHauxIngress = recordHauxPresence;
-export const recordHauxLifecycle = recordHauxPresence;
-export const emitHauxLifecycle = recordHauxPresence;
-export const pushHauxPresence = recordHauxPresence;
-export const pushHauxIngress = recordHauxPresence;
-export const recordHauxEvent = recordHauxPresence;
-export const emitHauxEvent = recordHauxPresence;
-
-// Re-export the observer seam for callers that want the transport directly.
-export { setLifecycleSink } from '../services/LifecycleObserver';
+// The retired paths' names fail loudly instead of silently diverging:
+// there is exactly one emission path now.
+export function emitLifecycle(): never {
+  throw new Error('emitLifecycle was retired (OD-53 D4): recordHauxPresence is the only Haux emission path');
+}
+export function ensureConnection(): never {
+  throw new Error('ensureConnection was retired (OD-53 D4): one operator-configured connection (HAUX_HOOK_URL) carries every assistant');
+}

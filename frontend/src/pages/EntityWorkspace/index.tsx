@@ -4,14 +4,13 @@ import { ConfigurationPanel } from '../../panels/ConfigurationPanel';
 import { MemoryPanel } from '../../panels/MemoryPanel';
 import { MissionsPanel } from '../../panels/MissionsPanel';
 import { HITLPanel } from '../../panels/HITLPanel';
-import { HauxPanel } from '../../panels/HauxPanel';
 import { LiveFeedPanel } from '../../components/LiveFeedPanel';
 import { useEntityWorkspace } from './hooks/useEntityWorkspace';
 
 const EntityWorkspace = () => {
   const w = useEntityWorkspace();
   const { entity } = w;
-  const entityTabs = ['overview', 'tool-settings', 'configuration', 'memory', 'missions', 'hitl', 'haux'] as const;
+  const entityTabs = ['overview', 'tool-settings', 'configuration', 'memory', 'missions', 'hitl'] as const;
 
   if (!entity) {
     return (
@@ -141,8 +140,6 @@ const EntityWorkspace = () => {
             handleHITLAction={w.handleHITLAction}
           />
         )}
-
-        {w.activeTab === 'haux' && <HauxPanel />}
       </div>
 
       <LiveFeedPanel

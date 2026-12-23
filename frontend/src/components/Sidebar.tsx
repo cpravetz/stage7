@@ -1,5 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import stage7Logo from '../assets/stage7_logo.svg';
+import OpenHauxNavItem from './OpenHauxNavItem';
 
 import { useAuthStore } from '../stores/authStore';
 
@@ -39,6 +40,9 @@ const Sidebar = () => {
             <span className="nav-label">{item.label}</span>
           </NavLink>
         ))}
+        {/* Global Open-Haux entry point (OD-53 D5): opens the Haux Watch
+            standalone, outside any assistant's page. */}
+        <OpenHauxNavItem />
       </nav>
     </aside>
   );
