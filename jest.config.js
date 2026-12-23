@@ -16,6 +16,10 @@ module.exports = {
     '<rootDir>/services/temporal/src/__tests__/**/*.test.ts',
     '<rootDir>/services/vault/src/__tests__/**/*.test.ts',
     '<rootDir>/services/artifacts/src/__tests__/**/*.test.ts',
+    // Top-level artifacts integration suites (e.g. the two-tenant Mongo
+    // scoping suite): colocated with the service, not under src/, so the
+    // service build's rootDir: src never emits them.
+    '<rootDir>/services/artifacts/__tests__/**/*.test.ts',
     '<rootDir>/services/auth/src/__tests__/**/*.test.ts',
     '<rootDir>/services/agent-runtime/src/__tests__/**/*.test.ts',
     '<rootDir>/services/tool-executor/src/__tests__/**/*.test.ts',
