@@ -13,6 +13,7 @@ import skillStoreRoutes from './routes/skill-store';
 import harnessRoutes from './routes/harness';
 import skillCompilationRoutes from './routes/skill-compilation';
 import batchExecutionRoutes from './routes/batch-execution';
+import hauxConnectionRoutes from './routes/haux-connection';
 import { Tool } from './types';
 import { toolRegistry, toolStore, triggerScheduler } from './utils/sharedInstance';
 import logger from './utils/logger';
@@ -169,6 +170,7 @@ app.use('/api/tool-executor/triggers', triggerRoutes);
 app.use('/api/tool-executor/events', eventRoutes);
 app.use('/api/tool-executor', approvalRoutes);
 app.use('/api/tool-executor', chatRoutes);
+app.use('/api/tool-executor/haux', hauxConnectionRoutes);
 
 // Skill persistence. Mounted at the root because the runtime in spawned
 // skill processes addresses it as /api/skill-store, not under the

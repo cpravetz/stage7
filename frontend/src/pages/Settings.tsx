@@ -3,6 +3,7 @@ import { postJSON } from '../utils/api';
 import { getAuthTenantId } from '../stores/authStore';
 import ModelCatalogCard from '../components/ModelCatalogCard';
 import SpendLimitCard from '../components/SpendLimitCard';
+import HauxConnectionCard from '../components/HauxConnectionCard';
 
 type SettingsState = {
   llm: {
@@ -236,6 +237,8 @@ const Settings = () => {
         </div>
 
         <SpendLimitCard />
+
+        <HauxConnectionCard />
 
         <ModelCatalogCard />
       </div>

@@ -1,0 +1,322 @@
+/**
+ * Haux connection lifecycle API suite (OD-54 D2).
+ *
+ * Pins the tenant-scoped register / rotate / remove routes: the tenant comes
+ * from the gateway-stamped verified header (a body claim is refused), the
+ * Haux lifecycle calls carry the tenant's stored registration credential,
+ * the hook secret and registration token land in the vault, the non-secret
+ * config lands in the settings document, the minted secret is returned
+ * exactly once, and a failed Haux call never leaves a half-saved local
+ * record. The Haux, artifacts, and vault transports are recording fakes.
+ */
+
+const httpRequestMock = jest.fn();
+
+jest.mock('@stage7/shared', () => {
+  const actual = jest.requireActual('@stage7/shared');
+  return { ...actual, httpRequest: (...args: unknown[]) => httpRequestMock(...args) };
+});
+
+const decryptVaultSecretMock = jest.fn();
+const upsertVaultSecretByNameMock = jest.fn();
+
+jest.mock('../utils/vaultClient', () => ({
+  ...jest.requireActual('../utils/vaultClient'),
+  decryptVaultSecret: (...args: unknown[]) => decryptVaultSecretMock(...args),
+  upsertVaultSecretByName: (...args: unknown[]) => upsertVaultSecretByNameMock(...args),
+}));
+
+import express from 'express';
+import request from 'supertest';
+import hauxConnectionRoutes from '../routes/haux-connection';
+
+const TENANT = 'tenant-acme';
+const ORIGIN = 'https://haux.example';
+const CONNECTION_ID = 'conn_acme';
+const HOOK_URL = `${ORIGIN}/v1/connections/${CONNECTION_ID}/hooks`;
+const REG_TOKEN = 'hauxr_test-token';
+const HOOK_SECRET = 'minted-connection-secret';
+
+function appWith(headers: Record<string, string>) {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/tool-executor/haux', (req, _res, next) => {
+    Object.entries(headers).forEach(([k, v]) => { req.headers[k] = v; });
+    next();
+  });
+  app.use('/api/tool-executor/haux', hauxConnectionRoutes);
+  return app;
+}
+
+/** The by-id GET response for a configured tenant. */
+function configuredDoc(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    id: HAUX_DOC_ID,
+    data: { connectionId: CONNECTION_ID, hookUrl: HOOK_URL, hauxOrigin: ORIGIN, ...overrides },
+  });
+}
+
+/** The single artifacts call the route fakes serve, by URL shape. */
+function artifactsResponse(url: string, method: string): Response | null {
+  if (url.includes('/api/artifacts/documents/') && method === 'GET') {
+    return new Response(configuredDoc(), { status: 200 });
+  }
+  if (url.includes('/api/artifacts/documents') && method === 'DELETE') {
+    return new Response(null, { status: 204 });
+  }
+  if (url.includes('/api/artifacts/documents') && method === 'POST') {
+    return new Response(JSON.stringify({ id: HAUX_DOC_ID }), { status: 201 });
+  }
+  return null;
+}
+
+const HAUX_DOC_ID = 'haux/connection';
+
+beforeEach(() => {
+  httpRequestMock.mockReset();
+  decryptVaultSecretMock.mockReset();
+  upsertVaultSecretByNameMock.mockReset();
+  upsertVaultSecretByNameMock.mockResolvedValue({ id: 'secret-1' });
+  delete process.env.HAUX_ORIGIN;
+  httpRequestMock.mockImplementation((url: string, init?: { method?: string }) => {
+    // Haux lifecycle calls (the tenant's configured origin) vs artifacts calls.
+    if (url === `${ORIGIN}/v1/connections`) {
+      return Promise.resolve(new Response(
+        JSON.stringify({ connectionId: CONNECTION_ID, secret: HOOK_SECRET }),
+        { status: 201 },
+      ));
+    }
+    if (url.startsWith(ORIGIN)) {
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+    }
+    const res = artifactsResponse(url, init?.method ?? 'GET');
+    if (res) return Promise.resolve(res);
+    return Promise.reject(new Error(`unexpected fetch: ${url}`));
+  });
+});
+
+afterEach(() => {
+  delete process.env.HAUX_ORIGIN;
+});
+
+describe('tenant identity: the verified header wins, a body claim is refused', () => {
+  it('registers against the header tenant', async () => {
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: ORIGIN });
+
+    expect(res.status).toBe(201);
+    // The registration call went to Haux with the tenant's credential.
+    const hauxCall = httpRequestMock.mock.calls.find(([url]) => String(url).startsWith(ORIGIN));
+    expect(hauxCall).toBeTruthy();
+    expect(hauxCallHeaders(hauxCall).Authorization).toBe(`Bearer ${REG_TOKEN}`);
+  });
+
+  it('a user request with no tenant header is refused', async () => {
+    const app = appWith({ 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: ORIGIN });
+
+    expect(res.status).toBe(403);
+  });
+});
+
+function hauxCallHeaders(call: unknown[] | undefined): Record<string, string> {
+  return ((call?.[1] as { headers?: Record<string, string> })?.headers ?? {}) as Record<string, string>;
+}
+
+describe('register: POST /connection', () => {
+  it('calls Haux, stores both secrets in the vault, writes the settings doc, returns the secret once', async () => {
+    httpRequestMock.mockImplementation((url: string, init?: { method?: string }) => {
+      if (url === `${ORIGIN}/v1/connections`) {
+        return Promise.resolve(new Response(
+          JSON.stringify({ connectionId: CONNECTION_ID, secret: HOOK_SECRET }),
+          { status: 201 },
+        ));
+      }
+      const res = artifactsResponse(url, init?.method ?? 'GET');
+      if (res) return Promise.resolve(res);
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: ORIGIN, displayName: 'acme' });
+
+    expect(res.status).toBe(201);
+    expect(res.body.connectionId).toBe(CONNECTION_ID);
+    expect(res.body.hookUrl).toBe(HOOK_URL);
+    expect(res.body.secret).toBe(HOOK_SECRET); // shown exactly once
+
+    // Both secrets landed in the vault, tenant-scoped.
+    expect(upsertVaultSecretByNameMock).toHaveBeenCalledWith('haux-hook-secret', HOOK_SECRET, TENANT);
+    expect(upsertVaultSecretByNameMock).toHaveBeenCalledWith('haux-registration-token', REG_TOKEN, TENANT);
+
+    // The settings document carries the full hook URL — no derivation.
+    const docCall = httpRequestMock.mock.calls.find(([url, init]) =>
+      String(url).includes('/api/artifacts/documents') && (init as { method?: string })?.method === 'POST');
+    const docBody = JSON.parse((docCall?.[1] as { body: string }).body);
+    expect(docBody.id).toBe('haux/connection');
+    expect(docBody.collection).toBe('settings');
+    expect(docBody.tenantId).toBe(TENANT);
+    expect(docBody.data).toEqual({ connectionId: CONNECTION_ID, hookUrl: HOOK_URL, hauxOrigin: ORIGIN });
+  });
+
+  it('a Haux rejection (bad credential) is a 401 and stores nothing locally', async () => {
+    httpRequestMock.mockImplementation((url: string) => {
+      if (url === `${ORIGIN}/v1/connections`) {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'bad token' }), { status: 401 }));
+      }
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: ORIGIN });
+
+    expect(res.status).toBe(401);
+    expect(upsertVaultSecretByNameMock).not.toHaveBeenCalled();
+  });
+
+  it('a vault refusal leaves no settings document behind', async () => {
+    upsertVaultSecretByNameMock.mockResolvedValue(undefined); // vault refused
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: ORIGIN });
+
+    expect(res.status).toBe(502);
+    const docCall = httpRequestMock.mock.calls.find(([url, init]) =>
+      String(url).includes('/api/artifacts/documents') && (init as { method?: string })?.method === 'POST');
+    expect(docCall).toBeUndefined();
+  });
+});
+
+describe('rotate: POST /connection/rotate', () => {
+  it('calls Haux rotate with the stored credential and stores the new secret', async () => {
+    decryptVaultSecretMock.mockResolvedValue({ ok: true, plaintext: REG_TOKEN });
+    httpRequestMock.mockImplementation((url: string) => {
+      if (url === `${ORIGIN}/v1/connections/${CONNECTION_ID}/rotate`) {
+        return Promise.resolve(new Response(JSON.stringify({ secret: 'rotated-secret' }), { status: 200 }));
+      }
+      if (url.includes('/api/artifacts/documents/')) {
+        return Promise.resolve(new Response(configuredDoc(), { status: 200 }));
+      }
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).post('/api/tool-executor/haux/connection/rotate').send({});
+
+    expect(res.status).toBe(200);
+    expect(res.body.secret).toBe('rotated-secret'); // shown exactly once
+    expect(upsertVaultSecretByNameMock).toHaveBeenCalledWith('haux-hook-secret', 'rotated-secret', TENANT);
+  });
+
+  it('a tenant with no configured connection is a 404', async () => {
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 404 }));
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).post('/api/tool-executor/haux/connection/rotate').send({});
+
+    expect(res.status).toBe(404);
+  });
+
+  it('a missing registration credential is a 409 with the fix named', async () => {
+    decryptVaultSecretMock.mockResolvedValue({ ok: false, status: 404 });
+    httpRequestMock.mockResolvedValue(new Response(configuredDoc(), { status: 200 }));
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).post('/api/tool-executor/haux/connection/rotate').send({});
+
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/registration credential/i);
+  });
+});
+
+describe('remove: DELETE /connection', () => {
+  it('revokes on Haux first, then clears the settings document', async () => {
+    decryptVaultSecretMock.mockResolvedValue({ ok: true, plaintext: REG_TOKEN });
+    const calls: Array<{ url: string; method: string }> = [];
+    httpRequestMock.mockImplementation((url: string, init?: { method?: string }) => {
+      calls.push({ url, method: init?.method ?? 'GET' });
+      if (url === `${ORIGIN}/v1/connections/${CONNECTION_ID}/revoke`) {
+        return Promise.resolve(new Response(null, { status: 200 }));
+      }
+      const res = artifactsResponse(url, init?.method ?? 'GET');
+      if (res) return Promise.resolve(res);
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).delete('/api/tool-executor/haux/connection');
+
+    expect(res.status).toBe(204);
+    const revokeIndex = calls.findIndex((c) => c.url.endsWith('/revoke'));
+    const deleteIndex = calls.findIndex((c) => c.method === 'DELETE' && c.url.includes('/api/artifacts/documents/'));
+    expect(revokeIndex).toBeGreaterThanOrEqual(0);
+    expect(deleteIndex).toBeGreaterThan(revokeIndex); // revoke first
+  });
+
+  it('a Haux revoke failure keeps the local record so the user can retry', async () => {
+    decryptVaultSecretMock.mockResolvedValue({ ok: true, plaintext: REG_TOKEN });
+    httpRequestMock.mockImplementation((url: string) => {
+      if (url.endsWith('/revoke')) {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'nope' }), { status: 500 }));
+      }
+      if (url.includes('/api/artifacts/documents/')) {
+        return Promise.resolve(new Response(configuredDoc(), { status: 200 }));
+      }
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).delete('/api/tool-executor/haux/connection');
+
+    expect(res.status).toBe(502);
+    const docDelete = httpRequestMock.mock.calls.find(([url, init]) =>
+      String(url).includes('/api/artifacts/documents/') && (init as { method?: string })?.method === 'DELETE');
+    expect(docDelete).toBeUndefined();
+  });
+
+  it('an unconfigured tenant removes cleanly (nothing to revoke)', async () => {
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 404 }));
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).delete('/api/tool-executor/haux/connection');
+
+    expect(res.status).toBe(204);
+  });
+});
+
+describe('status: GET /connection never returns secret material', () => {
+  it('reports the configured connection without the hook secret', async () => {
+    httpRequestMock.mockResolvedValue(new Response(configuredDoc(), { status: 200 }));
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).get('/api/tool-executor/haux/connection');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      configured: true,
+      connectionId: CONNECTION_ID,
+      hookUrl: HOOK_URL,
+      hauxOrigin: ORIGIN,
+    });
+    expect(JSON.stringify(res.body)).not.toContain(HOOK_SECRET);
+  });
+
+  it('reports unconfigured for a tenant with no record', async () => {
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({ documents: [] }), { status: 200 }));
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).get('/api/tool-executor/haux/connection');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ configured: false });
+  });
+});
