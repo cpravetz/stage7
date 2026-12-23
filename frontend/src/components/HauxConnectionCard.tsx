@@ -234,7 +234,7 @@ export default function HauxConnectionCard() {
 
 /** The GET shape; a failed read renders as unconfigured with the error shown. */
 async function fetchJSONState(): Promise<HauxConnectionState> {
-  const res = await fetch(CONNECTION_PATH, { headers: withAuthHeaders() });
+  const res = await fetch(CONNECTION_PATH, withAuthHeaders({ cache: 'no-store' }));
   if (!res.ok) throw new Error(`API error: ${res.status} for ${CONNECTION_PATH}`);
   return (await res.json()) as HauxConnectionState;
 }
