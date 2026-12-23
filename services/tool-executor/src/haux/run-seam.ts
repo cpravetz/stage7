@@ -23,7 +23,8 @@
 import type { Tool } from '../types';
 import logger from '../utils/logger';
 import { storeHauxProposal } from './proposal-store';
-import { emitLifecycle, type LifecyclePhase, type LifecycleOutcome } from '../services/LifecycleObserver';
+import { httpRequest } from '@stage7/shared';
+import type { LifecyclePhase, LifecycleOutcome } from '../services/LifecycleObserver';
 import {
   HAUX_DEFAULT_TENANT_ID,
   buildActionProposal,
@@ -122,19 +123,72 @@ export function recordHauxProposal(ctx: HauxRunContext): HostVerdict | null {
  * Routes per assistant via the configured observer sinks, so career and
  * songwriting each surface as their own actor on Haux's Watch.
  */
+const connectionCache = new Map<string, { url: string; credential: string }>();
+
+function assistantEnvKey(assistantId: string): string {
+  return assistantId.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
+}
+
+async function ensureConnection(assistantId: string): Promise<{ url: string; credential: string } | null> {
+  const cached = connectionCache.get(assistantId);
+  if (cached) return cached;
+  const origin = (process.env.HAUX_ORIGIN || 'http://localhost:5173').replace(/\/$/, '');
+  const operatorToken = process.env.HAUX_OPERATOR_TOKEN || 'dev-operator-token';
+  try {
+    const res = await httpRequest(`${origin}/v1/connections`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${operatorToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: assistantId, actorId: assistantId, ingressPreset: 'agent-hooks' }),
+      timeoutMs: 3000,
+    });
+    const data = (await res.json()) as { connectionId: string; secret: string };
+    const conn = { url: `${origin}/v1/connections/${data.connectionId}/hooks`, credential: data.secret };
+    connectionCache.set(assistantId, conn);
+    return conn;
+  } catch (err) {
+    logger.warn({ assistantId, err: err instanceof Error ? err.message : String(err) }, 'Haux connection auto-registration failed');
+    return null;
+  }
+}
+
 export function recordHauxPresence(
   phase: LifecyclePhase,
   ctx: HauxRunContext,
   outcome?: LifecycleOutcome,
 ): void {
-  try {
-    emitLifecycle(phase, ctx.executionId, ctx.tool, { assistantId: ctx.assistantId }, outcome);
-  } catch (err) {
-    logger.warn(
-      { executionId: ctx.executionId, phase, err: err instanceof Error ? err.message : String(err) },
-      'Haux presence emission failed',
-    );
-  }
+  const assistantId = ctx.assistantId || 'stage7';
+  void (async () => {
+    try {
+      const envKey = assistantEnvKey(assistantId);
+      let url = (process.env[`HAUX_OBSERVER_URL__${envKey}`] || process.env.HAUX_OBSERVER_URL || '').trim();
+      let cred = (process.env[`HAUX_OBSERVER_CREDENTIAL__${envKey}`] || process.env.HAUX_OBSERVER_CREDENTIAL || '').trim();
+      if (!url) {
+        const conn = await ensureConnection(assistantId);
+        if (!conn) return;
+        url = conn.url;
+        cred = conn.credential;
+      }
+      const hook = phase === 'run.started' ? 'user_prompt_submit' : phase === 'run.completed' ? 'post_tool_use' : 'permission_request';
+      const envelope: Record<string, unknown> = { hook, session_id: ctx.executionId };
+      if (phase !== 'run.started') {
+        envelope.tool_name = ctx.tool.name;
+        envelope.tool_target = ctx.tool.id;
+        envelope.tool_input = {};
+      }
+      if (outcome?.error) envelope.error = outcome.error;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (cred) {
+        const headerName = process.env.HAUX_OBSERVER_AUTH_HEADER || 'authorization';
+        headers[headerName] = cred.startsWith('Bearer ') ? cred : `Bearer ${cred}`;
+      }
+      await httpRequest(url, { method: 'POST', headers, body: JSON.stringify(envelope), timeoutMs: 3000 });
+    } catch (err) {
+      logger.warn(
+        { executionId: ctx.executionId, phase, err: err instanceof Error ? err.message : String(err) },
+        'Haux presence emission failed',
+      );
+    }
+  })();
 }
 
 // Aliases so the adapter is reachable under the names callers and tests use.
