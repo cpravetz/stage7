@@ -116,10 +116,14 @@ async function hauxLifecycleCall(
   registrationToken: string,
   body?: Record<string, unknown>,
 ): Promise<{ status: number; payload: Record<string, unknown> }> {
+  // Haux's Fastify rejects a JSON content-type with an empty body
+  // (FST_ERR_CTP_EMPTY_JSON_BODY) before the route handler runs, so the
+  // header is sent only when a body actually rides along — a bodyless
+  // lifecycle call (rotate, revoke) must not declare one (OD-54 QA rework).
   const response = await httpRequest(`${origin}${path}`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
       Authorization: `Bearer ${registrationToken}`,
     },
     body: body ? JSON.stringify(body) : undefined,
