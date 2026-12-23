@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { withAuthHeaders } from '../utils/api';
 
+/** The tool-executor status route serving the tenant's connection state. */
+const CONNECTION_PATH = '/api/tool-executor/haux/connection';
+
 /**
  * Where Haux lives, resolved once for every Open-Haux entry point.
  *
@@ -39,15 +42,18 @@ function fetchRuntimeHauxOrigin(): Promise<string | undefined> {
   if (!runtimeOriginPromise) {
     runtimeOriginPromise = (async () => {
       try {
-        const res = await fetch('/api/artifacts/documents/search', {
-          method: 'POST',
-          headers: withAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ collection: 'settings', filter: { id: 'haux/connection' }, limit: 1 }),
-        });
+        // The card's status route, not POST /documents/search: the search
+        // route maps every filter key to data.<key> (an id filter can never
+        // match — the id is top-level) and adds a userId filter the ownerless
+        // settings document fails. The status route reads the tenant's
+        // document server-side, scoped by the verified auth headers.
+        const res = await fetch(CONNECTION_PATH, withAuthHeaders({ cache: 'no-store' }));
         if (!res.ok) return undefined;
-        const payload = (await res.json()) as { documents?: Array<{ data?: { hauxOrigin?: unknown } }> };
-        const origin = payload.documents?.[0]?.data?.hauxOrigin;
-        return typeof origin === 'string' && origin.trim() ? origin.trim() : undefined;
+        const payload = (await res.json()) as { configured?: boolean; hauxOrigin?: unknown };
+        if (!payload.configured) return undefined;
+        return typeof payload.hauxOrigin === 'string' && payload.hauxOrigin.trim()
+          ? payload.hauxOrigin.trim()
+          : undefined;
       } catch {
         return undefined;
       }

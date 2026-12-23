@@ -14,9 +14,11 @@
  * unreachable, malformed record) is warn-and-skip: emission is best-effort by
  * contract and must never fail or delay a run.
  *
- * The artifacts read is service-to-service (no user identity headers), so the
- * documents route scopes it by the body tenant — the same convention the
- * watches route uses for its settings reads.
+ * The artifacts read/delete are service-to-service (no user identity
+ * headers), so the documents route scopes them by the explicit query tenant
+ * (`?tenantId=`) — the channel `documentTenant` honors for headerless
+ * callers on the body-less GET/DELETE routes. The verified-header channel is
+ * unavailable here: there is no user identity to stamp.
  */
 
 import { httpRequest, interServiceTimeoutMs, logger } from '@stage7/shared';
@@ -130,7 +132,14 @@ export async function hauxConnectionForTenant(
   if (tenantId) {
     const config = await readHauxTenantConfig(tenantId);
     if (config) {
-      const credential = (await readHauxHookSecret(tenantId)) ?? '';
+      const credential = await readHauxHookSecret(tenantId);
+      // A configured connection whose secret cannot be read must not push:
+      // an unauthenticated POST is a guaranteed 401 loss at Haux and would
+      // silently leak run metadata to whichever host the hook URL points at.
+      // Skipping is the honest degradation, and env is not consulted — the
+      // tenant explicitly configured a connection; falling beneath it would
+      // send tenant data through the deployment-wide default.
+      if (!credential) return null;
       return { url: config.hookUrl, credential };
     }
   }

@@ -194,6 +194,70 @@ describe('register: POST /connection', () => {
       String(url).includes('/api/artifacts/documents') && (init as { method?: string })?.method === 'POST');
     expect(docCall).toBeUndefined();
   });
+
+  it('a Haux plan-cap refusal (402) surfaces as 402 with the plan state, not a 502', async () => {
+    httpRequestMock.mockImplementation((url: string) => {
+      if (url === `${ORIGIN}/v1/connections`) {
+        return Promise.resolve(new Response(
+          JSON.stringify({ error: 'plan_limit_exceeded', plan: { tier: 'free', connectionLimit: 2 } }),
+          { status: 402 },
+        ));
+      }
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: ORIGIN });
+
+    expect(res.status).toBe(402);
+    expect(res.body.code).toBe('HAUX_PLAN_LIMIT');
+    expect(res.body.plan).toEqual({ tier: 'free', connectionLimit: 2 });
+    expect(upsertVaultSecretByNameMock).not.toHaveBeenCalled();
+  });
+
+  it('a tenant-supplied origin pointing into the private network is refused before any Haux call (SSRF)', async () => {
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: 'http://169.254.169.254:8080' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/private network|https/i);
+    expect(httpRequestMock).not.toHaveBeenCalled();
+  });
+
+  it('a non-https, non-loopback origin is refused before any Haux call', async () => {
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: 'http://haux.example.com' });
+
+    expect(res.status).toBe(400);
+    expect(httpRequestMock).not.toHaveBeenCalled();
+  });
+
+  it('a bare http localhost origin is allowed (self-hosted local Haux)', async () => {
+    httpRequestMock.mockImplementation((url: string) => {
+      if (url === 'http://localhost:5173/v1/connections') {
+        return Promise.resolve(new Response(
+          JSON.stringify({ connectionId: CONNECTION_ID, secret: HOOK_SECRET }),
+          { status: 201 },
+        ));
+      }
+      const res = artifactsResponse(url, 'POST');
+      if (res) return Promise.resolve(res);
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: 'http://localhost:5173/' });
+
+    expect(res.status).toBe(201);
+  });
 });
 
 describe('rotate: POST /connection/rotate', () => {
