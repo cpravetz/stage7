@@ -7,7 +7,7 @@ import {
 } from '../../types';
 import { stripMongoId } from '@stage7/shared';
 
-const VECTOR_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const VECTOR_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 export const MAX_VECTOR_DIM = 4096;
 
 export function checkedVectorId(id: unknown): string {

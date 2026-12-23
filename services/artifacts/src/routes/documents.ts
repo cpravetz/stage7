@@ -39,15 +39,20 @@ router.use((req, res, next) => {
 /**
  * The tenant a document operation is scoped to. The verified header wins; a
  * service caller with no identity header keeps the legacy unscoped behaviour
- * (undefined = no tenant filter), and its body tenant is honoured so the
- * scheduler/mission runner can target a tenant explicitly.
+ * (undefined = no tenant filter), and its body/query tenant is honoured so
+ * the scheduler/mission runner can target a tenant explicitly. GET and DELETE
+ * carry no body, so the query string is the only explicit-tenant channel a
+ * service caller has on those routes (OD-54 rework: without it, a headerless
+ * by-id read/delete was unscoped and matched every tenant's document).
  */
-const documentTenant = (req: { headers: Record<string, unknown>; body?: unknown }): string | undefined => {
+const documentTenant = (req: { headers: Record<string, unknown>; body?: unknown; query?: unknown }): string | undefined => {
   const header = req.headers['x-stage7-tenant-id'];
   const verified = typeof header === 'string' ? header.trim() : '';
   if (verified) return verified;
   const body = req.body && typeof req.body === 'object' ? (req.body as { tenantId?: unknown }).tenantId : undefined;
-  return typeof body === 'string' && body.trim() ? body.trim() : undefined;
+  if (typeof body === 'string' && body.trim()) return body.trim();
+  const query = (req as { query?: { tenantId?: unknown } }).query?.tenantId;
+  return typeof query === 'string' && query.trim() ? query.trim() : undefined;
 };
 
 const CreateDocumentSchema = z.object({
@@ -106,7 +111,7 @@ router.put('/:id', asyncHandler(async (req, res) => {
     req.params.id as string,
     parsed,
     documentOwner(req),
-    documentTenant({ headers: req.headers, body: req.body }),
+    documentTenant(req),
   );
   if (!doc) {
     throw Stage7Error.notFound('Document not found');
@@ -118,7 +123,7 @@ router.delete('/:id', asyncHandler(async (req, res) => {
   const existed = await service.deleteDocument(
     req.params.id as string,
     documentOwner(req),
-    documentTenant({ headers: req.headers, body: req.body }),
+    documentTenant(req),
   );
   if (!existed) {
     throw Stage7Error.notFound('Document not found');

@@ -1,7 +1,7 @@
 import { Collection } from 'mongodb';
 import { PersistenceDocument, PersistenceQuery, PersistenceResult } from '../../types';
 import { MongoCollections } from './connection';
-import { idQuery, checkedVectorId } from './serialization';
+import { idQuery, checkedVectorId, VECTOR_ID_PATTERN } from './serialization';
 import { logger } from '@stage7/shared';
 
 export async function createDocument(
@@ -67,7 +67,12 @@ export async function deleteDocument(
 ): Promise<boolean> {
   const result = await collections.documents.deleteOne(idQuery(id, tenantId, owner) as any);
   if (result.deletedCount > 0) {
-    await collections.vectors.deleteOne({ _id: checkedVectorId(id) } as any);
+    // Vector rows exist only for vector-eligible ids; an id outside the
+    // pattern (e.g. the `haux/connection` settings doc) has none to clean up,
+    // and treating that as an error failed the whole delete after the fact.
+    if (VECTOR_ID_PATTERN.test(id)) {
+      await collections.vectors.deleteOne({ _id: checkedVectorId(id) } as any);
+    }
     logger.debug({ documentId: id }, 'Document deleted');
   }
   return result.deletedCount > 0;
