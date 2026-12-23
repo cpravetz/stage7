@@ -1,27 +1,31 @@
 # Haux Integration — Operator Runbook
 
-Stage7 assistants can report their run lifecycle to [Haux](https://github.com/cpravetz/haux)
-(v0.13), a human-in-the-loop platform where agent work is visible, attributable, and
-gated by human approval. This runbook takes an operator from zero to a visible agent
-actor on Haux's `/watch` page, and covers embedding that Watch view into each
-assistant's EntityWorkspace page in stage7.
+Stage7 assistants report their run lifecycle to [Haux](https://github.com/cpravetz/haux)
+(v0.13.1+), a human-in-the-loop platform where agent work is visible, attributable, and
+gated by human approval. This runbook takes an operator from zero to stage7 appearing as
+**one backend connection** on Haux's `/watch` page — its assistants rendered as robots
+inside that column — and covers the global **Open Haux** entry point in the stage7 app.
 
 What you get at the end:
 
-- One agent actor per assistant on Haux `/watch`, with task entries (run started)
-  and disclosure entries (run completed/failed), and a waiting-for-you signal when a
-  gated run is aborted pending approval.
-- A **Haux** tab on each assistant's EntityWorkspace page embedding the Haux Watch
-  client, with explicit unconfigured/unavailable states when Haux is down or unset.
+- **One connection named for the backend** ("stage7") on Haux `/watch` — one column.
+- **One agent robot per assistant inside that column**: every hook envelope names its
+  own assistant (`actor {id, name}`), so assistants stay distinct without one connection
+  per assistant.
+- Task entries (run started), disclosure entries (run completed), a **failed** signal on
+  the Watch when a run fails, and an observed **waiting-for-you** row — with the wait's
+  reason text — when a run is aborted pending approval or parked on missing credentials.
+- A global **Open Haux** entry in stage7's sidebar that opens the Watch standalone.
+  There is no per-assistant Haux tab or embed anymore.
 
 No prompt text, skill input/output, or credentials ever leave stage7: hook payloads
-carry ids, skill/target names, status, and timestamps only.
+carry ids, tool names, status, wait reason text, and timestamps only.
 
 ---
 
 ## 1. Prerequisites
 
-- **Haux v0.13** running one of two ways:
+- **Haux v0.13.1+** running one of two ways:
   - **Compose:** `docker compose up` in the haux repo. One container serves the API,
     broker, and web client; only port **5173** is published. The API is reachable
     through the same origin's `/v1` proxy (`http://localhost:5173/v1/...`).
@@ -35,162 +39,182 @@ carry ids, skill/target names, status, and timestamps only.
 
 ## 2. How identity works (read this first)
 
-Haux stamps every ingested lifecycle event with the **connection's** identity, not
-anything in the payload: a connection registered with `displayName: "Career Coach"`
-becomes the actor `agent:Career Coach` on `/watch`. Therefore:
+Haux stamps every ingested lifecycle event with identity from two places:
 
-- **One connection per assistant** → each assistant is its own actor row. This is the
-  goal; stage7's observer routes per assistant (§4).
-- **One shared connection** → all assistants collapse into a single actor. This is the
-  zero-config fallback; skill names still show, but the actor row is singular.
+- The **connection** — one connection is one backend column. stage7 uses exactly one,
+  named for the app.
+- The envelope's **`actor {id, name}`** field (Haux wire v0.11) — one connection may
+  carry many assistants; each event names the assistant that emitted it. The actor is
+  stamped `agent:<id>` with `name` as the display name. An envelope without `actor`
+  falls back to the connection-derived identity.
 
-## 3. Register one connection per assistant
+Per-assistant connections — one Haux connection per assistant, the pre-v0.11 topology —
+are retired. Do not register them; the emission path no longer reads per-assistant env.
+
+## 3. Register the ONE backend connection
 
 Registration is operator-token gated. In dev, haux's operator token defaults to
 `dev-operator-token` — **fine for local development only, never production**.
 
-For each assistant (example: Career Coach):
+Register **one** connection, displayed under the backend's name:
 
 ```bash
 curl -X POST http://localhost:5173/v1/connections \
   -H "Authorization: Bearer $HAUX_OPERATOR_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"displayName": "Career Coach", "ingressPreset": "agent-hooks"}'
+  -d '{"displayName": "stage7", "ingressPreset": "agent-hooks"}'
 # → 201 {"connectionId": "conn_...", "secret": "..."}
 
 # Native dev server instead of compose: use http://localhost:8787/v1/connections
 ```
 
-- `displayName` becomes the actor name on `/watch` — use the assistant's display name.
+- `displayName` is the backend **column** header on `/watch` — use the app's name
+  ("stage7"), not an assistant's.
 - **The `secret` is shown exactly once.** Copy it into stage7's environment (§4)
   before moving on. If lost, rotate the connection (`POST /v1/connections/:id/rotate`)
   rather than re-registering.
 - Re-registering the same `(tenant, displayName)` **upserts** — it overwrites the
   existing connection.
+- Assistant display names on the Watch come from each assistant's registry manifest
+  (`assistant.json`'s `name`), carried per-event by the emission path — no per-assistant
+  registration step exists or is needed.
 
-## 4. Configure the stage7 observer
+## 4. Configure stage7
 
-Set these in the **tool-executor's** environment (`.env` when running natively; the
-template lives in [`.env.example`](../.env.example)). The sink is built at **module
-load**, so any env change requires a **tool-executor restart** to take effect.
+Set these in the **tool-executor's** environment for emission (`.env` when running
+natively; the template lives in [`.env.example`](../.env.example)), and in the
+**frontend build** for the Open-Haux entry point.
 
-| Variable | Meaning |
-|---|---|
-| `HAUX_OBSERVER_URL` | **Full hook-ingest URL including the path**: `http://localhost:5173/v1/connections/<connectionId>/hooks`. The wire adapter appends nothing — a bare origin will not work. |
-| `HAUX_OBSERVER_CREDENTIAL` | The connection `secret` from §3. Sent Bearer-prefixed on the auth header. Never logged, never in payloads. |
-| `HAUX_OBSERVER_AUTH_HEADER` | Header name for the credential. Default: `authorization`. Process-wide (shared by all sinks). |
-| `HAUX_OBSERVER_TIMEOUT_MS` | Per-request timeout. Default: `3000`. Process-wide. |
+| Variable | Read by | Meaning |
+|---|---|---|
+| `HAUX_HOOK_URL` | tool-executor | **Full hook-ingest URL including the path**: `http://localhost:5173/v1/connections/<connectionId>/hooks`. One connection — every assistant's events go here. Empty disables emission entirely. |
+| `HAUX_HOOK_SECRET` | tool-executor | The connection `secret` from §3. Sent Bearer-prefixed on `authorization`. Never logged, never in payloads. |
+| `HAUX_ORIGIN` | frontend build | The Haux deployment's origin. Injected at build time (Vite `define`); the sidebar's **Open Haux** entry opens `<HAUX_ORIGIN>/?place=watch`. Put it in `frontend/.env.local`. |
+| `HAUX_OPERATOR_TOKEN` | operator shell only | The token for the §3 registration curl. **No stage7 service reads this** — it belongs in your shell, not a deployed `.env`. |
 
-**Per-assistant routing.** To give each assistant its own connection (§2), add one
-entry pair per assistant, keyed by the assistant id in **upper-snake case**
-(`career` → `CAREER`, `career-coach` → `CAREER_COACH`):
+Emission env is read per run (the connection URL/secret are resolved at push time), but
+the **frontend** variable is baked at build — restart the Vite dev server (or rebuild)
+after changing it. Emission is best-effort by contract: a dropped push costs a warn line
+(ids only) and **never fails a run**.
 
-```bash
-HAUX_OBSERVER_URL__CAREER=http://localhost:5173/v1/connections/<career-connectionId>/hooks
-HAUX_OBSERVER_CREDENTIAL__CAREER=<career connection secret>
-HAUX_OBSERVER_URL__SONGWRITING=http://localhost:5173/v1/connections/<songwriting-connectionId>/hooks
-HAUX_OBSERVER_CREDENTIAL__SONGWRITING=<songwriting connection secret>
-```
-
-Routing rules:
-
-- An assistant with its own `HAUX_OBSERVER_URL__<KEY>` sends events there; its
-  credential falls back to the default `HAUX_OBSERVER_CREDENTIAL` when no
-  per-assistant credential is set.
-- An assistant **without** its own entry falls back to the default
-  `HAUX_OBSERVER_URL` / `HAUX_OBSERVER_CREDENTIAL` — so a single-URL setup behaves
-  exactly as before per-assistant routing existed.
-- Events without an assistant id always take the default sink.
-- A routed event whose sink has no URL is dropped with one warn line (ids only) —
-  observation is best-effort and **never fails a run**.
-- With no observer URL configured anywhere, the observer is fully disabled.
-
-> **`HAUX_CONNECTION_SECRET` is not a stage7 variable.** It does not exist anywhere in
-> the stage7 tree. The connection secret is configured via `HAUX_OBSERVER_CREDENTIAL`
-> (or its per-assistant variant) only.
+> **Retired variables.** `HAUX_OBSERVER_URL`, `HAUX_OBSERVER_CREDENTIAL`,
+> `HAUX_OBSERVER_AUTH_HEADER`, `HAUX_OBSERVER_TIMEOUT_MS`, and their
+> `__<ASSISTANT_ID>` per-assistant variants are no longer read by any stage7 code.
+> Neither is `HAUX_CONNECTION_SECRET` (it never existed in stage7). Remove them from
+> deployment env when you upgrade.
 
 ## 5. Verify
 
-1. **Connections:** open Haux `/ops` (where connection administration lives) or
-   `GET /v1/ops/connections` with the operator token — each registered connection
-   should be listed.
-2. **Live actors:** run a skill from an assistant, then open Haux `/watch` filtered
-   to **agent**. Expected:
-   - one agent actor **per assistant** (with per-assistant routing), e.g.
-     `agent:Career Coach` and `agent:Songwriter` as distinct rows;
-   - a **task** entry when the run starts and a **disclosure** entry when it
-     completes or fails — skill and target names only, no prompt text;
-   - aborting a gated run (one requiring confirmation before send) shows the actor
-     as **waiting-for-you**.
-3. **Restart coupling:** if actors do not appear, confirm the tool-executor was
-   **restarted** after the env change (§4) and that `HAUX_OBSERVER_URL` includes the
-   full `/v1/connections/<id>/hooks` path.
+1. **Connection:** open Haux `/ops` or `GET /v1/ops/connections` with the operator
+   token — the one `stage7` connection should be listed.
+2. **Backend column with robots:** run a skill from an assistant, then open Haux
+   `/watch` (or stage7's **Open Haux** sidebar entry). Expected:
+   - one **stage7** column containing one agent robot per assistant that signaled —
+     e.g. "Career & Executive Search Assistant" from the `career` assistant — with
+     states moving from live pushes (working → waiting/finished/failed);
+   - a **task** entry when the run starts and a **disclosure** entry when it completes
+     — tool and target names only, no prompt text;
+   - a **failed** state on the Watch when a run fails (the failure rides `stop
+     {failure: true}`, not a disclosure);
+   - aborting a gated run (confirmation required, spend limit, invalid config) or a run
+     parked on missing credentials shows the agent as **waiting-for-you** with the
+     wait's reason text (e.g. "missing credentials") on the row.
+3. **Timing:** envelopes carry `occurredAt` (the emission clock), so a push's task and
+   posture timestamps reflect when the run phase actually happened.
+4. **If actors do not appear**, check in order: the tool-executor env has
+   `HAUX_HOOK_URL` **including the `/v1/connections/<id>/hooks` path**; the connection
+   is registered on the same haux stack the Watch reads; something signaled within
+   haux's 3-hour listing window (silence honestly drops agents).
 
 Common failure modes:
 
-- `404 unknown_connection` on hook POST — the credential belongs to a different
+- `404 unknown_connection` on hook POST — the `HAUX_HOOK_SECRET` belongs to a different
   connection than the id in the URL; a connection key manages only its own connection.
-- `422 invalid_ingress_event` — malformed envelope; nothing is created for that event.
+- `422 invalid_hook_envelope` — malformed envelope (e.g. a bad `occurredAt`); nothing is
+  created for that event.
 - Two haux instances (compose + native) — the second web server takes :5174; make sure
-  the URL and the embed origin (§6) point at the instance you registered against.
+  the URL and `HAUX_ORIGIN` point at the instance you registered against.
+- An actor shows the raw assistant id instead of a name — that assistant has no
+  `name` in its `assistant.json` manifest; fix the manifest, never invent a label.
 
-## 6. Embed the Watch in stage7 (the Haux tab)
+## 6. Open Haux — the global entry point (no embed)
 
-Each assistant's EntityWorkspace page has a **Haux** tab that embeds the Haux Watch
-client via Haux's EMBED protocol v1 in an iframe. Configure it with one frontend
-variable:
+Haux is a separate surface, not an embedded panel: the stage7 sidebar has a global
+**Open Haux** entry (app chrome, outside every assistant's page) that opens the Watch in
+a new tab at:
+
+```
+<HAUX_ORIGIN>/?place=watch
+```
+
+Configure the frontend variable (§4), then restart the dev server / rebuild:
 
 ```bash
 # frontend environment (e.g. frontend/.env.local)
 HAUX_ORIGIN=http://localhost:5173
 ```
 
-Then restart the Vite dev server. The tab mounts an iframe at:
+- **No origin configured** (empty): the entry renders muted with the fix named in its
+  tooltip — never a dead link.
+- Haux's EMBED protocol (`?embed=1`, `haux:ready`/`haux:resize` postMessage) remains
+  Haux-side generic delivery capability and is unchanged there; stage7 no longer
+  consumes it — there is no iframe, no watchdog, and no per-assistant `HauxPanel`.
+  The former embed's phase-1 auth note (the frame rendering Haux's own sign-in state)
+  is moot in a standalone tab: you sign in to Haux directly.
+- The phase-2 RS256 handoff (a `config.embed` JWKS at connection registration plus a
+  stage7 token-mint endpoint, so a stage7 user lands in Haux authenticated) remains
+  planned future work and is **not** required by this runbook.
 
-```
-<HAUX_ORIGIN>/?embed=1&place=watch&hostOrigin=<stage7 origin>
-```
-
-The embed URL contract is fixed: `embed=1` selects the chrome-less embed entry,
-`place=watch` opts into the aggregate Watch view, and `hostOrigin` tells Haux where
-to address its postMessage replies (stage7's own origin, added automatically).
-
-Panel states — all explicit, never a blank frame:
-
-- **Unconfigured** — no `HAUX_ORIGIN` set: the tab explains what to set, with a
-  pointer to this document.
-- **Unavailable** — Haux did not signal ready within a 15 s watchdog (or the load
-  failed): the tab says Haux isn't reachable at the configured origin, with a
-  link-out to open Haux directly and a Retry button. Recovery is automatic once
-  Haux is back and the tab is retried or remounted.
-- **Connected** — the Watch renders in-frame (it may show Haux's own sign-in state
-  first; see §7).
-
-## 7. Embed authentication (phase 1)
-
-Without an embed session the frame honestly renders **Haux's own sign-in state** —
-the protocol-correct fallback. The RS256 token exchange (a `config.embed` JWKS at
-connection registration plus a stage7 token-mint endpoint, so a logged-in stage7
-user lands in Haux authenticated) is planned future work and is **not** required by
-this runbook.
-
-## 8. Deployed setups: the https-vs-localhost origin rule
+## 7. Deployed setups: the https-vs-localhost origin rule
 
 Haux's origin validation accepts `http://localhost`, `127.0.0.1`, and `[::1]` freely,
 but requires **https** for any other origin. Consequences:
 
 - Local dev (http on localhost) works out of the box.
-- A deployed **https** stage7 embedding an **http** (non-localhost) Haux will fail
+- A deployed **https** stage7 linking to an **http** (non-localhost) Haux will fail
   Haux's origin check — put Haux behind https, and register its exact https origin.
-- When using the embed token exchange later, the connection's `config.embed.origins`
+- When the phase-2 token handoff lands, the connection's `config.embed.origins`
   must list stage7's exact https origin.
 
-## 9. Hygiene notes
+## 8. Demo hygiene
 
-- Connection secrets live only in stage7's environment. This document and
-  `.env.example` use placeholders only; never commit real tokens or connection keys.
-- Observer logs carry ids and status codes only — never payloads or credentials.
-- The stage7 files involved are `services/tool-executor/src/services/LifecycleObserver.ts`
-  (sink routing), `frontend/src/panels/HauxPanel.tsx` + `frontend/src/panels/useHauxEmbed.ts`
-  (the embed), and the env template. The Haux repository itself is unchanged by this
-  integration.
+**Never run `npm run demo`, `demo:gate`, or `demo:target` against a shared haux stack.**
+Demo scripts register connections named `demo-weekly-<week>` and append events to the
+running API's tenant; registered connections render on the Watch forever, and the fold
+auto-creates artifacts/engagements for them — so fiction survives restarts and pollutes
+the real board. The demo data lives only against a disposable stack.
+
+**One-time flush (if a shared stack already has demo rows).** Delete, per demo week,
+the connection and the artifacts/engagements its pushes auto-created. With the API
+running against the shared `haux_dev` Postgres:
+
+```bash
+# 1. Find the demo connections
+curl -s http://localhost:8787/v1/ops/connections -H "Authorization: Bearer $HAUX_OPERATOR_TOKEN" \
+  | python3 -c "import json,sys; [print(c['connectionId'], c['displayName']) for c in json.load(sys.stdin)['connections'] if c['displayName'].startswith('demo-')]"
+
+# 2. Revoke/delete each demo connection (its presence entries stop rendering once
+#    outside the listing window; the row itself is the durable record)
+curl -X DELETE http://localhost:8787/v1/connections/<connectionId> \
+  -H "Authorization: Bearer $HAUX_OPERATOR_TOKEN"
+
+# 3. Delete the auto-created artifacts/engagements (fold artifacts are titled from
+#    artifact ids, e.g. artifact-weekly-*) — via /ops or the artifacts admin route.
+```
+
+Run this once per polluted environment; the rule above prevents a recurrence. Verify
+afterwards: the Watch against the live dev stack shows no `demo-weekly-*` connections
+or "Ingress — demo" engagements.
+
+## 9. The stage7 files involved
+
+- `services/tool-executor/src/haux/run-seam.ts` — the single emission path (one POST
+  per run phase, per-event actor, occurredAt, wait reason text).
+- `services/tool-executor/src/haux/hook-envelope.ts` — the envelope contract (pure).
+- `services/tool-executor/src/haux/assistant-names.ts` — per-assistant display names
+  from the on-disk registry manifests.
+- `frontend/src/components/OpenHauxNavItem.tsx` + `frontend/src/lib/hauxOrigin.ts` —
+  the global entry point.
+- `.env.example` — the variable template (§4).
+
+The Haux repository itself is unchanged by this integration.

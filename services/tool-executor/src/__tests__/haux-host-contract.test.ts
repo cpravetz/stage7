@@ -17,7 +17,6 @@
  * can tighten the escalation tier but never loosen it).
  */
 
-import { setLifecycleSink } from '../services/LifecycleObserver';
 import { enforceConfirmation } from '../services/tool-executor-approvals';
 import { ConfirmationRequiredError, type Tool } from '../types';
 import {
@@ -98,10 +97,6 @@ const hauxPolicy: Policy = {
   createdBy: { kind: 'human', id: 'tenant-admin' },
   createdAt: NOW.toISOString(),
 };
-
-beforeAll(() => {
-  setLifecycleSink({ emit: () => {} }); // no lifecycle noise during contract tests
-});
 
 beforeEach(() => {
   resetHauxProposals(); // the store is process-level; each test starts empty
