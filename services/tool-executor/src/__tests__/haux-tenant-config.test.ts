@@ -99,23 +99,33 @@ describe('precedence path 1: tenant config wins over env', () => {
     httpRequestMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 404 }));
     await readHauxTenantConfig(TENANT);
     const [url, init] = httpRequestMock.mock.calls[0] as [string, { method?: string }];
-    // The by-id GET carries the tenant in the query string; the server re-derives
-    // it from the verified headers, so a body claim is impossible.
+    // The by-id GET carries the tenant in the query string — the channel the
+    // artifacts route honors for headerless service callers (documentTenant
+    // reads req.query.tenantId). The server re-derives nothing else: this
+    // query param IS the scope, so the URL shape is load-bearing.
     expect(init.method).toBe('GET');
     expect(url).toContain(`/api/artifacts/documents/${encodeURIComponent(HAUX_SETTINGS_DOC_ID)}`);
     expect(url).toContain(`tenantId=${encodeURIComponent(TENANT)}`);
   });
 
-  it('a tenant config without a vault secret still resolves — the credential is empty, not env', async () => {
+  it('a configured connection whose vault secret is unreadable resolves to null — never an unauthenticated push, never env', async () => {
     httpRequestMock.mockResolvedValue(new Response(
       JSON.stringify(settingsDoc({ connectionId: 'conn_acme', hookUrl: TENANT_URL })),
       { status: 200 },
     ));
     decryptVaultSecretMock.mockResolvedValue({ ok: false, status: 404 });
+    process.env.HAUX_HOOK_URL = 'http://env-fallback/v1/connections/conn_env/hooks';
+    process.env.HAUX_HOOK_SECRET = 'env-secret';
 
     const conn = await hauxConnectionForTenant(TENANT);
 
-    expect(conn).toEqual({ url: TENANT_URL, credential: '' });
+    // Skip entirely: an unauthenticated POST would 401 at Haux and leak run
+    // metadata to the hook host, and falling to env would route tenant data
+    // through the deployment-wide default beneath an explicit tenant config.
+    expect(conn).toBeNull();
+
+    delete process.env.HAUX_HOOK_URL;
+    delete process.env.HAUX_HOOK_SECRET;
   });
 });
 
@@ -182,7 +192,7 @@ describe('degradation: a failed source is warn-and-skip, never a throw', () => {
       .toEqual({ url: 'http://env-fallback/v1/connections/conn_env/hooks', credential: '' });
   });
 
-  it('a vault decrypt that throws degrades the credential to empty, not a failure', async () => {
+  it('a vault decrypt that throws skips the push entirely — never an unauthenticated attempt', async () => {
     httpRequestMock.mockResolvedValue(new Response(
       JSON.stringify(settingsDoc({ connectionId: 'conn_acme', hookUrl: TENANT_URL })),
       { status: 200 },
@@ -190,6 +200,8 @@ describe('degradation: a failed source is warn-and-skip, never a throw', () => {
     decryptVaultSecretMock.mockRejectedValue(new Error('vault down'));
 
     const conn = await hauxConnectionForTenant(TENANT);
-    expect(conn).toEqual({ url: TENANT_URL, credential: '' });
+    // Same contract as the refused-decrypt case above: a configured connection
+    // whose secret cannot be read pushes nothing.
+    expect(conn).toBeNull();
   });
 });

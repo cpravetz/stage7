@@ -55,6 +55,38 @@ function hauxOriginFor(fallbackOrigin?: string): string {
   );
 }
 
+/**
+ * SSRF guard (OD-54 rework F3): a tenant-supplied origin is used with the
+ * tenant's registration token in the Authorization header and run metadata in
+ * the body — an attacker-chosen host would receive both. Restrict origins to
+ * https (or http on loopback for local/self-hosted Haux) and refuse
+ * private-network literals unless they are the deployment's own default.
+ */
+export function assertSafeHauxOrigin(rawOrigin: string): string {
+  const origin = rawOrigin.trim().replace(/\/+$/, '');
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    throw new Stage7Error('Haux origin must be a valid URL (e.g. https://haux.example.com)', 400);
+  }
+  if (parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    throw new Stage7Error('Haux origin must be a bare origin — no path, query, or fragment', 400);
+  }
+  const loopback = 'localhost' === parsed.hostname
+    || parsed.hostname === '127.0.0.1'
+    || parsed.hostname === '[::1]';
+  if (parsed.protocol !== 'https:' && !(loopback && parsed.protocol === 'http:')) {
+    throw new Stage7Error('Haux origin must use https (http is allowed only on localhost)', 400);
+  }
+  // Private-network literals other than loopback are unreachable in the
+  // deployment's own network by design; refuse them as SSRF targets.
+  if (!loopback && /^https?:\/\/(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|\[fc|\[fd)/i.test(origin)) {
+    throw new Stage7Error('Haux origin must not point into a private network range', 400);
+  }
+  return origin;
+}
+
 /** Call one of Haux's lifecycle routes with the tenant's registration token. */
 async function hauxLifecycleCall(
   origin: string,
@@ -168,7 +200,7 @@ router.post('/connection', asyncHandler(async (req, res) => {
     throw new Stage7Error('Tenant context is required', 403);
   }
   const body = RegisterSchema.parse(req.body ?? {});
-  const origin = body.hauxOrigin.trim().replace(/\/+$/, '');
+  const origin = assertSafeHauxOrigin(body.hauxOrigin);
 
   // Register against Haux first: the minted secret exists only after a
   // successful registration, and a failed registration must not leave a
@@ -178,6 +210,17 @@ router.post('/connection', asyncHandler(async (req, res) => {
     ingressPreset: 'agent-hooks',
   });
   if (registration.status !== 201) {
+    // A 402 is Haux's deliberate plan-cap refusal (D1): its body names the
+    // tenant's plan state, so surface it as such instead of a generic 502
+    // that reads as "Haux is down".
+    if (registration.status === 402) {
+      res.status(402).json({
+        error: 'Haux refused the registration: this tenant has reached its plan connection limit',
+        code: 'HAUX_PLAN_LIMIT',
+        plan: registration.payload.plan ?? null,
+      });
+      return;
+    }
     res.status(registration.status === 401 || registration.status === 403 ? 401 : 502).json({
       error:
         registration.status === 401 || registration.status === 403
