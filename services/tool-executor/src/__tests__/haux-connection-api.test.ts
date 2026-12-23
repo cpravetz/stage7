@@ -17,6 +17,13 @@ jest.mock('@stage7/shared', () => {
   return { ...actual, httpRequest: (...args: unknown[]) => httpRequestMock(...args) };
 });
 
+// F8: the origin guard resolves non-literal hostnames; pin it to a public
+// answer so register tests never touch the OS resolver.
+jest.mock('../utils/hostname', () => ({
+  ...jest.requireActual('../utils/hostname'),
+  resolveHostnameAddresses: jest.fn().mockResolvedValue(['93.184.216.34']),
+}));
+
 const decryptVaultSecretMock = jest.fn();
 const upsertVaultSecretByNameMock = jest.fn();
 

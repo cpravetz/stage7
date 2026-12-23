@@ -17,8 +17,11 @@
  * the vault writes succeed.
  */
 
+import net from 'node:net';
+
 import { Router } from 'express';
 import { z } from 'zod';
+import { isPrivateAddress, resolveHostnameAddresses } from '../utils/hostname';
 import {
   asyncHandler,
   httpRequest,
@@ -56,13 +59,14 @@ function hauxOriginFor(fallbackOrigin?: string): string {
 }
 
 /**
- * SSRF guard (OD-54 rework F3): a tenant-supplied origin is used with the
- * tenant's registration token in the Authorization header and run metadata in
- * the body — an attacker-chosen host would receive both. Restrict origins to
- * https (or http on loopback for local/self-hosted Haux) and refuse
- * private-network literals unless they are the deployment's own default.
+ * SSRF guard (OD-54 rework F3, extended by follow-up F8): a tenant-supplied
+ * origin is used with the tenant's registration token in the Authorization
+ * header and run metadata in the body — an attacker-chosen host would receive
+ * both. Restrict origins to https (or http on loopback for local/self-hosted
+ * Haux) and refuse private-network targets — IP literals and resolved
+ * hostnames alike — unless they are the deployment's own default.
  */
-export function assertSafeHauxOrigin(rawOrigin: string): string {
+export async function assertSafeHauxOrigin(rawOrigin: string): Promise<string> {
   const origin = rawOrigin.trim().replace(/\/+$/, '');
   let parsed: URL;
   try {
@@ -83,6 +87,24 @@ export function assertSafeHauxOrigin(rawOrigin: string): string {
   // deployment's own network by design; refuse them as SSRF targets.
   if (!loopback && /^https?:\/\/(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|\[fc|\[fd)/i.test(origin)) {
     throw new Stage7Error('Haux origin must not point into a private network range', 400);
+  }
+  // F8: internal DNS names (https://vault:4000) pass a literal-only check.
+  // Resolve the hostname and refuse anything that answers with a private,
+  // reserved, or link-local address — before any Haux call carries the
+  // tenant's registration token there.
+  if (!loopback && !net.isIP(parsed.hostname)) {
+    let addresses: string[];
+    try {
+      addresses = await resolveHostnameAddresses(parsed.hostname);
+    } catch (err) {
+      throw new Stage7Error(
+        `Haux origin host ${parsed.hostname} does not resolve (${err instanceof Error ? err.message : 'dns failure'})`,
+        400,
+      );
+    }
+    if (addresses.some((ip) => isPrivateAddress(ip))) {
+      throw new Stage7Error('Haux origin must not point into a private network range', 400);
+    }
   }
   return origin;
 }
@@ -200,7 +222,7 @@ router.post('/connection', asyncHandler(async (req, res) => {
     throw new Stage7Error('Tenant context is required', 403);
   }
   const body = RegisterSchema.parse(req.body ?? {});
-  const origin = assertSafeHauxOrigin(body.hauxOrigin);
+  const origin = await assertSafeHauxOrigin(body.hauxOrigin);
 
   // Register against Haux first: the minted secret exists only after a
   // successful registration, and a failed registration must not leave a
