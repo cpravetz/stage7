@@ -286,7 +286,11 @@ describe('ToolExecutor', () => {
       if (target.includes('/api/auth/')) {
         return { ok: true, status: 200, json: async () => ({ success: true, token: 'test-service-token' }) } as Response
       }
-      storedBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      // The vault-store bodies are the assertion; other inter-service POSTs
+      // (e.g. the Haux tenant-config settings search, OD-54 D2) are not.
+      if (target.includes('/api/vault/secrets')) {
+        storedBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      }
       return {
         ok: true,
         status: 201,
