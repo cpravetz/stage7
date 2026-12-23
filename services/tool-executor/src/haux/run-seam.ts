@@ -34,7 +34,9 @@
  * Topology: ONE backend connection carries every assistant. Each
  * envelope names its own assistant via `actor {id, name}` — the display
  * name comes from the assistant registry (`assistant-names.ts`), the
- * raw id only when no registry name exists. Connection auto-registration
+ * raw id only when no registry name exists, and the field is omitted
+ * entirely when a run carries no assistant id (haux then stamps
+ * connection-derived identity). Connection auto-registration
  * (`ensureConnection`, one connection per assistant) is retired with the
  * per-assistant topology it served; the backend connection and its hook
  * URL/secret are operator-configured (HAUX_HOOK_URL / HAUX_HOOK_SECRET).
@@ -45,7 +47,6 @@ import logger from '../utils/logger';
 import { storeHauxProposal } from './proposal-store';
 import { httpRequest } from '@stage7/shared';
 import {
-  HAUX_DEFAULT_ACTOR_ID,
   assistantDisplayName,
   hauxConnectionFor,
 } from './assistant-names';
@@ -193,7 +194,7 @@ export function pushHauxHook(
 ): void {
   const conn = hauxConnectionFor();
   if (!conn) return;
-  const actorId = ctx.assistantId || HAUX_DEFAULT_ACTOR_ID;
+  const actorId = ctx.assistantId;
   const actorName = assistantDisplayName(ctx.assistantId);
   const envelope = buildHookEnvelope({
     hook: hookForPhase(phase),

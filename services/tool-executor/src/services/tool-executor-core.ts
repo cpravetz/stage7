@@ -427,8 +427,12 @@ export async function executeOrRequestCredentials(config: ToolExecutorConfig, st
   } catch (error) {
     const completedAt = new Date();
     if (isCredentialRequiredError(error)) {
-      dispatchOutcomeEvent(state, tool, 'aborted', 'missing credentials', opts?.workspaceId, opts?.assistantId, executionId);
       const request = (error as any).request as CredentialRequest;
+      // The wait reason is the sourced CredentialRequest.message — the
+      // missing-credential labels built at request construction — so the
+      // Watch rail shows what is actually being asked, never a static
+      // literal.
+      dispatchOutcomeEvent(state, tool, 'aborted', request.message, opts?.workspaceId, opts?.assistantId, executionId);
       request.executionId = executionId;
       request.idempotencyKey = executionId;
       request.workspaceId = opts?.workspaceId;

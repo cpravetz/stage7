@@ -60,8 +60,10 @@ export async function pauseForClarification(
   };
   await config.clarificationCheckpoints.save(checkpoint);
   transitionTo(config, executionId, 'waiting-on-user');
+  // The wait reason is the sourced clarification question — the thing the
+  // member is actually being asked — not a static placeholder.
   dispatchOutcomeEvent(
-    config, tool, 'aborted', 'awaiting user input', opts?.workspaceId, opts?.assistantId, executionId,
+    config, tool, 'aborted', awaitingInput.question, opts?.workspaceId, opts?.assistantId, executionId,
     loopOf(config, { ...opts, executionId }),
   );
   recordRunTrace({

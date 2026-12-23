@@ -26,8 +26,13 @@ export type HauxHookKind = 'user_prompt_submit' | 'post_tool_use' | 'stop' | 'pe
 export interface HauxHookEnvelope {
   hook: HauxHookKind;
   session_id: string;
-  /** The event's own assistant. `name` is present only when a registry display name exists — never invented from the raw id. */
-  actor: { id: string; name?: string };
+  /**
+   * The event's own assistant, when the run carries an assistant id. Omitted
+   * when absent — haux then stamps connection-derived identity (the v0.11
+   * amendment's documented absent-actor path). `name` is present only when a
+   * registry display name exists — never invented from the raw id.
+   */
+  actor?: { id: string; name?: string };
   /** RFC3339 — when the event really happened (here: the emission clock). */
   occurredAt: string;
   tool_name?: string;
@@ -40,7 +45,8 @@ export interface HauxHookEnvelope {
 export interface HookEnvelopeInput {
   hook: HauxHookKind;
   sessionId: string;
-  actorId: string;
+  /** The run's assistant id, when one exists. Absent → the envelope omits `actor`. */
+  actorId?: string;
   /** The assistant's registry display name, when one is known. */
   actorName?: string;
   occurredAt: string;
@@ -55,12 +61,14 @@ export function buildHookEnvelope(input: HookEnvelopeInput): HauxHookEnvelope {
   const envelope: HauxHookEnvelope = {
     hook: input.hook,
     session_id: input.sessionId,
-    actor:
-      input.actorName !== undefined && input.actorName !== ''
-        ? { id: input.actorId, name: input.actorName }
-        : { id: input.actorId },
     occurredAt: input.occurredAt,
   };
+  if (input.actorId !== undefined) {
+    envelope.actor =
+      input.actorName !== undefined && input.actorName !== ''
+        ? { id: input.actorId, name: input.actorName }
+        : { id: input.actorId };
+  }
   if (input.toolName !== undefined) envelope.tool_name = input.toolName;
   if (input.toolTarget !== undefined) envelope.tool_target = input.toolTarget;
   if (input.toolInput !== undefined) envelope.tool_input = input.toolInput;

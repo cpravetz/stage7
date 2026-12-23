@@ -72,6 +72,3 @@ export function hauxConnectionFor(): { url: string; credential: string } | null 
   if (url) return { url, credential };
   return null;
 }
-
-/** The actor id used when a run carries no assistant id at all. */
-export const HAUX_DEFAULT_ACTOR_ID = 'stage7-assistant';
