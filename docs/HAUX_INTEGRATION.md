@@ -118,7 +118,16 @@ There are two configuration paths, and they can coexist:
 neither exists emission is disabled (a silent no-op — runs are never affected). An
 env-only deployment behaves exactly as it did before per-tenant configuration existed;
 saving a tenant connection switches that tenant's pushes to the stored config on the
-next run.
+next run. Two deliberate degradation rules inside the tenant path:
+
+- A configured tenant connection whose **vault secret cannot be read** (vault
+  unreachable, secret missing) skips the push entirely — it never attempts an
+  unauthenticated POST and never falls through to the env pair (tenant data must not
+  route through the deployment-wide default beneath an explicit tenant config). Still
+  warn-and-skip: the run is never failed or delayed.
+- The **register call can fail with `402 HAUX_PLAN_LIMIT`** — Haux's plan-cap refusal
+  (D1), passed through with the plan state so the tenant sees "you hit your connection
+  limit" instead of a generic upstream error.
 
 Set these in the **tool-executor's** environment for emission (`.env` when running
 natively; the template lives in [`.env.example`](../.env.example)), and in the
@@ -145,7 +154,7 @@ artifacts unreachable) degrades to the env fallback, never to an error.
 | `hauxr_…` registration credential | Minted by a **Haux operator** for the tenant (haux's registration-token route, D1) | stage7 vault, tenant-scoped (`haux-registration-token`) | The Settings card's register/rotate/remove calls (server-side) |
 | connection `secret` | Minted by the registration call itself — `POST /v1/connections` returns it in the `201`, **shown exactly once** | stage7 vault, tenant-scoped (`haux-hook-secret`) | tool-executor, per run (tenant config path) |
 | connection id + full hook URL | Returned by the same registration call; the card assembles the URL | Tenant settings document (`haux/connection`) | tool-executor, per run; the Settings card's status view |
-| Haux origin (tenant) | Entered by the tenant in the Settings card | Tenant settings document (`haux/connection`) | The Open-Haux sidebar link (runtime); lifecycle calls' default origin |
+| Haux origin (tenant) | Entered by the tenant in the Settings card (validated: https, or http on localhost for a self-hosted local Haux — private-network targets refused) | Tenant settings document (`haux/connection`) | The Open-Haux sidebar link (runtime); lifecycle calls' default origin |
 | `HAUX_OPERATOR_TOKEN` | Set by the **haux deployer** in Haux's own `.env` (dev default `dev-operator-token`) | The operator's shell | Only the §3/§8 registration/ops curls — **no stage7 service** |
 | connection `secret` (env path) | Minted by the registration call itself — the `201` response from `POST /v1/connections` | stage7 tool-executor env | tool-executor, per run (env fallback path) |
 | `HAUX_HOOK_URL` (env path) | Assembled by the operator from the `connectionId` returned by the same registration call | stage7 tool-executor env | tool-executor, per run (env fallback path) |
