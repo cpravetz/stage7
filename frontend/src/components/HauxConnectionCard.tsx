@@ -12,10 +12,10 @@ import { deleteResource, postJSON, withAuthHeaders } from '../utils/api';
  * Rotation notes Haux's grace window; removal revokes the connection so the
  * backend leaves the Watch, then clears the card.
  *
- * The env-fallback idiom the other cards use applies here too: a deployment
- * that never configures a connection keeps its operator env behavior
- * (HAUX_HOOK_URL / HAUX_HOOK_SECRET) — this card configures the tenant's own
- * connection, which takes precedence over env when both exist.
+ * The tenant's own connection is the only source of push configuration:
+ * a tenant that never configures one has emission disabled (no env fallback,
+ * no deployment-wide default) — this card is where the connection comes
+ * from.
  */
 
 interface HauxConnectionState {

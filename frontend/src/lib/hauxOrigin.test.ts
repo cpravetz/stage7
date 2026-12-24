@@ -1,10 +1,9 @@
 /**
- * Haux origin resolution tests (OD-54 D2).
+ * Haux origin resolution tests (OD-54 D2; env fallback removed, OD-55 D6).
  *
  * Pins the pure origin resolution (unchanged contract) and the runtime-origin
- * hook: tenant config first, the build-time env define second — the env
- * define is kept as fallback for deployments that never configure a tenant
- * connection.
+ * hook: the tenant's saved connection is the only source — unconfigured is
+ * the disabled state (undefined). There is no build-time env fallback.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,7 +37,7 @@ describe('resolveHauxOrigin: the pure rule (unchanged)', () => {
   });
 });
 
-describe('useHauxOrigin: tenant config first, env define second', () => {
+describe('useHauxOrigin: the tenant config is the only source', () => {
   it('resolves the tenant runtime origin when configured', async () => {
     searchMock.mockResolvedValue(new Response(
       JSON.stringify({ configured: true, connectionId: 'conn_x', hauxOrigin: 'https://tenant.haux.example' }),
@@ -50,32 +49,31 @@ describe('useHauxOrigin: tenant config first, env define second', () => {
     await waitFor(() => expect(result.current).toBe('https://tenant.haux.example'));
   });
 
-  it('falls back to the env define when the tenant has no connection', async () => {
+  it('is undefined (disabled) when the tenant has no connection', async () => {
     searchMock.mockResolvedValue(new Response(JSON.stringify({ configured: false }), { status: 200 }));
 
     const { result } = renderHook(() => useHauxOrigin());
 
     await waitFor(() => {
-      // The build-time define's dev default (vite.config injects it in tests
-      // too) answers when the tenant has no config.
-      expect(result.current).toBe('http://localhost:5173');
+      // No env fallback exists: an unconfigured tenant stays unconfigured.
+      expect(result.current).toBeUndefined();
     });
   });
 
-  it('falls back to the env define when the status read is unauthorized', async () => {
+  it('is undefined (disabled) when the status read is unauthorized', async () => {
     searchMock.mockResolvedValue(new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }));
 
     const { result } = renderHook(() => useHauxOrigin());
 
-    await waitFor(() => expect(result.current).toBe('http://localhost:5173'));
+    await waitFor(() => expect(result.current).toBeUndefined());
   });
 
-  it('a failed runtime read falls back to the env define without throwing', async () => {
+  it('a failed runtime read stays undefined (disabled) without throwing', async () => {
     searchMock.mockRejectedValue(new Error('network down'));
 
     const { result } = renderHook(() => useHauxOrigin());
 
-    await waitFor(() => expect(result.current).toBe('http://localhost:5173'));
+    await waitFor(() => expect(result.current).toBeUndefined());
   });
 
   it('the runtime read targets the tenant-scoped status route with auth headers', async () => {

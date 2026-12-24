@@ -8,11 +8,12 @@
  * and the tenant's Haux registration token (`hauxr_…`, minted by Haux's
  * operator; D1).
  *
- * Resolution precedence, per push: the tenant's stored config first, then the
- * self-hosted operator's environment variables (the pre-OD-54 contract,
- * unchanged), then null — the silent no-op. A resolution failure (vault
- * unreachable, malformed record) is warn-and-skip: emission is best-effort by
- * contract and must never fail or delay a run.
+ * Resolution, per push: the tenant's stored config — the settings document
+ * plus the tenant-scoped vault secret — and nothing else. Unconfigured (no
+ * document, or a secret that cannot be read) is null — the silent no-op:
+ * disabled, not degraded. A resolution failure (vault unreachable, malformed
+ * record) is warn-and-skip: emission is best-effort by contract and must
+ * never fail or delay a run.
  *
  * The artifacts read/delete are service-to-service (no user identity
  * headers), so the documents route scopes them by the explicit query tenant
@@ -103,7 +104,8 @@ export async function readHauxTenantConfig(tenantId: string): Promise<HauxTenant
 
 /**
  * The tenant's hook secret from the vault. Undefined when absent or when the
- * vault cannot serve the read — the caller falls back (env, then no-op).
+ * vault cannot serve the read — the caller treats the connection as disabled
+ * (no push), never an unauthenticated attempt.
  */
 export async function readHauxHookSecret(tenantId: string): Promise<string | undefined> {
   try {
@@ -122,34 +124,22 @@ export async function readHauxHookSecret(tenantId: string): Promise<string | und
 }
 
 /**
- * The connection for a run's tenant: stored tenant config first, env second,
- * null last (the disabled contract). Never throws — a resolution failure
- * degrades to the next source, and a total miss is a silent no-op upstream.
+ * The connection for a run's tenant: the tenant's stored config only —
+ * settings document + vault secret. Null when unconfigured (the disabled
+ * contract). Never throws — a resolution failure degrades to the disabled
+ * no-op, and a total miss is a silent no-op upstream.
  */
 export async function hauxConnectionForTenant(
   tenantId: string | undefined,
 ): Promise<HauxConnection | null> {
-  if (tenantId) {
-    const config = await readHauxTenantConfig(tenantId);
-    if (config) {
-      const credential = await readHauxHookSecret(tenantId);
-      // A configured connection whose secret cannot be read must not push:
-      // an unauthenticated POST is a guaranteed 401 loss at Haux and would
-      // silently leak run metadata to whichever host the hook URL points at.
-      // Skipping is the honest degradation, and env is not consulted — the
-      // tenant explicitly configured a connection; falling beneath it would
-      // send tenant data through the deployment-wide default.
-      if (!credential) return null;
-      return { url: config.hookUrl, credential };
-    }
-  }
-  return envHauxConnection();
-}
-
-/** The env fallback — the pre-OD-54 operator contract, verbatim. */
-export function envHauxConnection(): HauxConnection | null {
-  const url = (process.env.HAUX_HOOK_URL || '').trim();
-  const credential = (process.env.HAUX_HOOK_SECRET || '').trim();
-  if (url) return { url, credential };
-  return null;
+  if (!tenantId) return null;
+  const config = await readHauxTenantConfig(tenantId);
+  if (!config) return null;
+  const credential = await readHauxHookSecret(tenantId);
+  // A configured connection whose secret cannot be read must not push:
+  // an unauthenticated POST is a guaranteed 401 loss at Haux and would
+  // silently leak run metadata to whichever host the hook URL points at.
+  // Skipping is the honest degradation — disabled, not degraded.
+  if (!credential) return null;
+  return { url: config.hookUrl, credential };
 }

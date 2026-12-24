@@ -9,9 +9,9 @@
  * wait's reason text. The transport is a recording fake; no server runs.
  *
  * Since OD-54 D2 the connection resolves inside the fire-and-forget IIFE
- * (tenant config first, env fallback second), so assertions drain the
- * resolution microtasks first and count hook POSTs by URL — the tenant-config
- * search also rides the fake.
+ * (tenant settings document + vault secret — and nothing else since OD-55
+ * D6), so assertions drain the resolution microtasks first and count hook
+ * POSTs by URL — the tenant-config read also rides the fake.
  */
 
 import { readFileSync } from 'fs';
@@ -23,6 +23,13 @@ jest.mock('@stage7/shared', () => {
   const actual = jest.requireActual('@stage7/shared');
   return { ...actual, httpRequest: (...args: unknown[]) => httpRequestMock(...args) };
 });
+
+const decryptVaultSecretMock = jest.fn();
+
+jest.mock('../utils/vaultClient', () => ({
+  ...jest.requireActual('../utils/vaultClient'),
+  decryptVaultSecret: (...args: unknown[]) => decryptVaultSecretMock(...args),
+}));
 
 import {
   ensureConnection,
@@ -82,16 +89,26 @@ function postedBody(n = 1): HauxHookEnvelope {
 
 const HOOK_URL = 'http://localhost:5173/v1/connections/conn_backend/hooks';
 
+/** The settings-document response for the configured tenant (beforeEach). */
+function artifactsDocResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), { status });
+}
+
 beforeEach(() => {
   httpRequestMock.mockReset();
-  httpRequestMock.mockResolvedValue(new Response('{}', { status: 200 }));
-  process.env.HAUX_HOOK_URL = HOOK_URL;
-  process.env.HAUX_HOOK_SECRET = 'test-connection-key';
-});
-
-afterEach(() => {
-  delete process.env.HAUX_HOOK_URL;
-  delete process.env.HAUX_HOOK_SECRET;
+  decryptVaultSecretMock.mockReset();
+  // The tenant's configured connection (settings document + vault secret) —
+  // the only resolution source.
+  httpRequestMock.mockImplementation((url: string) => {
+    if (String(url).includes('/api/artifacts/documents/')) {
+      return Promise.resolve(artifactsDocResponse(
+        { data: { connectionId: 'conn_backend', hookUrl: HOOK_URL } },
+        200,
+      ));
+    }
+    return Promise.resolve(new Response('{}', { status: 200 }));
+  });
+  decryptVaultSecretMock.mockResolvedValue({ ok: true, plaintext: 'test-connection-key' });
 });
 
 describe('emission: one POST per run phase (no double-posts)', () => {
@@ -189,8 +206,8 @@ describe('emission: per-agent actor identity on every envelope', () => {
 });
 
 describe('emission: transport discipline', () => {
-  it('no HAUX_HOOK_URL configured → no hook POST and nothing throws (the disabled contract)', async () => {
-    delete process.env.HAUX_HOOK_URL;
+  it('no tenant connection configured → no hook POST and nothing throws (the disabled contract)', async () => {
+    httpRequestMock.mockResolvedValue(new Response('{}', { status: 404 }));
     expect(() => recordHauxPresence('run.started', runContext())).not.toThrow();
     await flush();
     expect(hookPosts()).toHaveLength(0);
@@ -216,8 +233,8 @@ describe('emission: the retired paths stay retired', () => {
     expect(() => emitLifecycle()).toThrow(/only Haux emission path/);
   });
 
-  it('ensureConnection fails loudly — one operator-configured connection', () => {
-    expect(() => ensureConnection()).toThrow(/one operator-configured connection/);
+  it('ensureConnection fails loudly — one tenant-configured connection', () => {
+    expect(() => ensureConnection()).toThrow(/one tenant-configured connection/);
   });
 });
 

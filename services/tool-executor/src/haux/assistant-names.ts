@@ -61,14 +61,3 @@ export function assistantDisplayName(assistantId: string | undefined): string | 
   if (!assistantId) return undefined;
   return manifestName(assistantId) ?? undefined;
 }
-
-/**
- * The connection to post through. With the D4 topology one connection
- * carries every assistant: `HAUX_HOOK_URL` + `HAUX_HOOK_SECRET`.
- */
-export function hauxConnectionFor(): { url: string; credential: string } | null {
-  const url = (process.env.HAUX_HOOK_URL || '').trim();
-  const credential = (process.env.HAUX_HOOK_SECRET || '').trim();
-  if (url) return { url, credential };
-  return null;
-}

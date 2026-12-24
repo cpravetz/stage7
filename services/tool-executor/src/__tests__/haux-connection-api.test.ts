@@ -84,7 +84,6 @@ beforeEach(() => {
   decryptVaultSecretMock.mockReset();
   upsertVaultSecretByNameMock.mockReset();
   upsertVaultSecretByNameMock.mockResolvedValue({ id: 'secret-1' });
-  delete process.env.HAUX_ORIGIN;
   httpRequestMock.mockImplementation((url: string, init?: { method?: string }) => {
     // Haux lifecycle calls (the tenant's configured origin) vs artifacts calls.
     if (url === `${ORIGIN}/v1/connections`) {
@@ -100,10 +99,6 @@ beforeEach(() => {
     if (res) return Promise.resolve(res);
     return Promise.reject(new Error(`unexpected fetch: ${url}`));
   });
-});
-
-afterEach(() => {
-  delete process.env.HAUX_ORIGIN;
 });
 
 describe('tenant identity: the verified header wins, a body claim is refused', () => {
@@ -295,6 +290,23 @@ describe('rotate: POST /connection/rotate', () => {
     const res = await request(app).post('/api/tool-executor/haux/connection/rotate').send({});
 
     expect(res.status).toBe(404);
+  });
+
+  it('a stored connection with no origin is a 400 naming Settings — no env default', async () => {
+    decryptVaultSecretMock.mockResolvedValue({ ok: true, plaintext: REG_TOKEN });
+    httpRequestMock.mockResolvedValue(new Response(
+      JSON.stringify({
+        id: HAUX_DOC_ID,
+        data: { connectionId: CONNECTION_ID, hookUrl: HOOK_URL }, // no hauxOrigin
+      }),
+      { status: 200 },
+    ));
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).post('/api/tool-executor/haux/connection/rotate').send({});
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/Settings/i);
   });
 
   it('a missing registration credential is a 409 with the fix named', async () => {
