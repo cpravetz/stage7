@@ -47,13 +47,11 @@ import {
 const router: Router = Router();
 router.use(requireTenantContext());
 
-/** The Haux deployment's origin — the tenant's stored value, or the env default. */
+/** The Haux deployment's origin — the tenant's stored value only. */
 function hauxOriginFor(fallbackOrigin?: string): string {
   if (fallbackOrigin) return fallbackOrigin.replace(/\/+$/, '');
-  const envOrigin = (process.env.HAUX_ORIGIN || '').trim().replace(/\/+$/, '');
-  if (envOrigin) return envOrigin;
   throw new Stage7Error(
-    'No Haux origin configured: save a Haux connection first, or set HAUX_ORIGIN',
+    'No Haux origin is stored for this connection: re-save the Haux connection in Settings to store its origin',
     400,
   );
 }

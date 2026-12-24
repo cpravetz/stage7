@@ -25,11 +25,10 @@
  * phase, shaped by `hook-envelope.ts` within the documented hook
  * vocabulary plus the v0.11 amendment (per-event `actor`, `occurredAt`,
  * wait reason text). The former second path — the observer-side duplicate
- * envelope this file once posted to `HAUX_OBSERVER_URL`, and the
- * LifecycleObserver adapter behind it — is retired; envelopes from the
- * two no longer diverge on `tool_target`/`tool_input` semantics, and a
- * failed run reaches haux as `stop {failure: true}`, which drives the
- * Watch's Failed overlay instead of a bare disclosure.
+ * envelope and the LifecycleObserver adapter behind it — is retired;
+ * envelopes from the two no longer diverge on `tool_target`/`tool_input`
+ * semantics, and a failed run reaches haux as `stop {failure: true}`, which
+ * drives the Watch's Failed overlay instead of a bare disclosure.
  *
  * Topology: ONE backend connection carries every assistant. Each
  * envelope names its own assistant via `actor {id, name}` — the display
@@ -39,7 +38,7 @@
  * connection-derived identity). Connection auto-registration
  * (`ensureConnection`, one connection per assistant) is retired with the
  * per-assistant topology it served; the backend connection and its hook
- * URL/secret are operator-configured (HAUX_HOOK_URL / HAUX_HOOK_SECRET).
+ * URL/secret are tenant-configured (settings document + vault secret).
  */
 
 import type { Tool } from '../types';
@@ -179,8 +178,8 @@ function statusForPhase(phase: LifecyclePhase): 'completed' | 'failed' | undefin
  * finished, waiting). Best-effort by contract: never throws, never rejects.
  *
  * One envelope per phase, posted once — to the run tenant's configured
- * connection (per-tenant settings first, `HAUX_HOOK_URL` with
- * `HAUX_HOOK_SECRET` as its Bearer credential second; OD-54 D2). Every
+ * connection (per-tenant settings document + tenant-scoped vault secret;
+ * OD-54 D2). Every
  * envelope names its assistant (`actor`); the run phase maps onto the
  * documented hook vocabulary (`hookForPhase`), and an aborted run carries its
  * wait reason when the registry or the abort text supplies one. No connection
@@ -255,5 +254,5 @@ export function emitLifecycle(): never {
   throw new Error('emitLifecycle was retired (OD-53 D4): recordHauxPresence is the only Haux emission path');
 }
 export function ensureConnection(): never {
-  throw new Error('ensureConnection was retired (OD-53 D4): one operator-configured connection (HAUX_HOOK_URL) carries every assistant');
+  throw new Error('ensureConnection was retired (OD-53 D4): one tenant-configured connection carries every assistant');
 }

@@ -15,6 +15,13 @@ jest.mock('@stage7/shared', () => {
   return { ...actual, httpRequest: (...args: unknown[]) => httpRequestMock(...args) };
 });
 
+const decryptVaultSecretMock = jest.fn();
+
+jest.mock('../utils/vaultClient', () => ({
+  ...jest.requireActual('../utils/vaultClient'),
+  decryptVaultSecret: (...args: unknown[]) => decryptVaultSecretMock(...args),
+}));
+
 import { dispatchOutcomeEvent } from '../services/tool-executor-events';
 import type { ToolExecutorState } from '../services/tool-executor-state';
 import type { Tool } from '../types';
@@ -64,14 +71,24 @@ function hookPosts(): Array<[string, { body: string }]> {
 
 beforeEach(() => {
   httpRequestMock.mockReset();
-  httpRequestMock.mockResolvedValue(new Response('{}', { status: 200 }));
-  process.env.HAUX_HOOK_URL = 'http://localhost:5173/v1/connections/conn_backend/hooks';
-  process.env.HAUX_HOOK_SECRET = 'test-connection-key';
-});
-
-afterEach(() => {
-  delete process.env.HAUX_HOOK_URL;
-  delete process.env.HAUX_HOOK_SECRET;
+  decryptVaultSecretMock.mockReset();
+  // The tenant's configured connection (settings document + vault secret) —
+  // the only resolution source.
+  httpRequestMock.mockImplementation((url: string) => {
+    if (String(url).includes('/api/artifacts/documents/')) {
+      return Promise.resolve(new Response(
+        JSON.stringify({
+          data: {
+            connectionId: 'conn_backend',
+            hookUrl: 'http://localhost:5173/v1/connections/conn_backend/hooks',
+          },
+        }),
+        { status: 200 },
+      ));
+    }
+    return Promise.resolve(new Response('{}', { status: 200 }));
+  });
+  decryptVaultSecretMock.mockResolvedValue({ ok: true, plaintext: 'test-connection-key' });
 });
 
 describe('dispatchOutcomeEvent: the failed/aborted path resolves the run tenant (events:17)', () => {
@@ -100,25 +117,26 @@ describe('dispatchOutcomeEvent: the failed/aborted path resolves the run tenant 
     expect(body.hook).toBe('permission_request');
   });
 
-  it('a run whose context carries no tenant falls back to env without throwing', async () => {
+  it('a run whose context carries no tenant emits nothing — an unresolvable tenant is disabled', async () => {
     dispatchOutcomeEvent(
       stateWith({}), // context recorded, no tenantId in it
       makeTool(), 'failed', 'boom', undefined, 'career', 'exec_tenant_1',
     );
     await flush();
 
-    // The env fallback answered (URL configured in beforeEach).
-    expect(hookPosts()).toHaveLength(1);
+    // No tenant → no connection → the disabled contract, not a push to a
+    // deployment-wide default.
+    expect(hookPosts()).toHaveLength(0);
   });
 
-  it('a run with no recorded context still emits via the env fallback', async () => {
+  it('a run with no recorded context emits nothing for the same reason', async () => {
     dispatchOutcomeEvent(
       stateWith(), // nothing recorded for this execution
       makeTool(), 'failed', 'boom', undefined, 'career', 'exec_unknown_1',
     );
     await flush();
 
-    expect(hookPosts()).toHaveLength(1);
+    expect(hookPosts()).toHaveLength(0);
   });
 
   it('no executionId emits nothing — unchanged contract', async () => {

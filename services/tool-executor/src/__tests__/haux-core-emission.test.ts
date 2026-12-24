@@ -18,6 +18,13 @@ jest.mock('@stage7/shared', () => {
   return { ...actual, httpRequest: (...args: unknown[]) => httpRequestMock(...args) };
 });
 
+const decryptVaultSecretMock = jest.fn();
+
+jest.mock('../utils/vaultClient', () => ({
+  ...jest.requireActual('../utils/vaultClient'),
+  decryptVaultSecret: (...args: unknown[]) => decryptVaultSecretMock(...args),
+}));
+
 import { ToolExecutor } from '../services/ToolExecutor';
 import { dispatchOutcomeEvent } from '../services/tool-executor-events';
 import { pauseForClarification } from '../services/tool-executor-credentials';
@@ -27,6 +34,14 @@ import type { ToolExecutorState } from '../services/tool-executor-state';
 import type { HauxHookEnvelope } from '../haux/hook-envelope';
 
 const HOOK_URL = 'http://localhost:5173/v1/connections/conn_backend/hooks';
+
+/** Run options carrying the tenant the fake settings document is scoped to. */
+const RUN_OPTS = { assistantId: 'career', context: { tenantId: 'tenant-test' } };
+
+/** Record the run's execution context so the failed/aborted seam finds the tenant. */
+function seedTenantContext(executor: ToolExecutor, executionId: string): void {
+  stateOf(executor).executionContexts.set(executionId, { context: { tenantId: 'tenant-test' } });
+}
 
 const NOW = new Date('2026-12-23T00:00:00.000Z');
 
@@ -63,14 +78,22 @@ async function flush(): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
 }
 
-/** The posted envelope of the nth call, parsed. Calls are 1-based. */
+/** The hook POSTs only — the tenant-config settings reads also ride the fake. */
+function hookPosts(): Array<[string, { body: string }]> {
+  return httpRequestMock.mock.calls.filter(([, init]) => {
+    const body = (init as { body?: unknown } | undefined)?.body;
+    return typeof body === 'string' && (body as string).includes('"hook"');
+  }) as Array<[string, { body: string }]>;
+}
+
+/** The posted envelope of the nth hook POST, parsed. Calls are 1-based. */
 function postedBody(n = 1): HauxHookEnvelope {
-  const raw = httpRequestMock.mock.calls[n - 1][1].body as string;
+  const raw = hookPosts()[n - 1][1].body as string;
   return JSON.parse(raw) as HauxHookEnvelope;
 }
 
 function postedHooks(): string[] {
-  return httpRequestMock.mock.calls.map((call) => (JSON.parse(call[1].body as string) as HauxHookEnvelope).hook);
+  return hookPosts().map((call) => (JSON.parse(call[1].body as string) as HauxHookEnvelope).hook);
 }
 
 function credentialRequest(overrides: Partial<CredentialRequest> = {}): CredentialRequest {
@@ -86,14 +109,22 @@ function credentialRequest(overrides: Partial<CredentialRequest> = {}): Credenti
 
 beforeEach(() => {
   httpRequestMock.mockReset();
-  httpRequestMock.mockResolvedValue(new Response('{}', { status: 200 }));
-  process.env.HAUX_HOOK_URL = HOOK_URL;
-  process.env.HAUX_HOOK_SECRET = 'test-connection-key';
+  decryptVaultSecretMock.mockReset();
+  // The run tenant's configured connection (settings document + vault
+  // secret) — the only resolution source.
+  httpRequestMock.mockImplementation((url: string) => {
+    if (String(url).includes('/api/artifacts/documents/')) {
+      return Promise.resolve(new Response(
+        JSON.stringify({ data: { connectionId: 'conn_backend', hookUrl: HOOK_URL } }),
+        { status: 200 },
+      ));
+    }
+    return Promise.resolve(new Response('{}', { status: 200 }));
+  });
+  decryptVaultSecretMock.mockResolvedValue({ ok: true, plaintext: 'test-connection-key' });
 });
 
 afterEach(() => {
-  delete process.env.HAUX_HOOK_URL;
-  delete process.env.HAUX_HOOK_SECRET;
   jest.restoreAllMocks();
 });
 
@@ -102,11 +133,11 @@ describe('execute: run.started → run.completed reaches the wire (core:79/215)'
     const executor = new ToolExecutor();
     dispatcherOf(executor).mockResolvedValue({ status: 'ok' });
 
-    const result = await executor.execute(makeTool(), {}, { assistantId: 'career' });
+    const result = await executor.execute(makeTool(), {}, RUN_OPTS);
     await flush();
 
     expect(result.status).toBe('completed');
-    expect(httpRequestMock).toHaveBeenCalledTimes(2);
+    expect(hookPosts()).toHaveLength(2);
     expect(postedHooks()).toEqual(['user_prompt_submit', 'post_tool_use']);
     expect(postedBody(2).tool_input).toEqual({ status: 'completed' });
     expect(postedBody(2).actor).toEqual({ id: 'career', name: 'Career & Executive Search Assistant' });
@@ -118,11 +149,11 @@ describe('execute: a failed run reaches the wire as stop {failure: true} (core:2
     const executor = new ToolExecutor();
     dispatcherOf(executor).mockRejectedValue(new Error('provider exploded'));
 
-    const result: ToolExecution = await executor.execute(makeTool(), {}, { assistantId: 'career' });
+    const result: ToolExecution = await executor.execute(makeTool(), {}, RUN_OPTS);
     await flush();
 
     expect(result.status).toBe('failed');
-    expect(httpRequestMock).toHaveBeenCalledTimes(2);
+    expect(hookPosts()).toHaveLength(2);
     expect(postedHooks()).toEqual(['user_prompt_submit', 'stop']);
     const failure = postedBody(2);
     expect(failure.failure).toBe(true);
@@ -136,11 +167,11 @@ describe('executeOrRequestCredentials: a credential-parked run carries the sourc
     const request = credentialRequest({ executionId: 'exec_cred_1' });
     dispatcherOf(executor).mockRejectedValue(new CredentialRequiredError(request));
 
-    const result = await executor.executeOrRequestCredentials(makeTool(), {}, undefined, { assistantId: 'career' });
+    const result = await executor.executeOrRequestCredentials(makeTool(), {}, undefined, RUN_OPTS);
     await flush();
 
     expect(result).toBeInstanceOf(CredentialRequiredError);
-    expect(httpRequestMock).toHaveBeenCalledTimes(2);
+    expect(hookPosts()).toHaveLength(2);
     expect(postedHooks()).toEqual(['user_prompt_submit', 'permission_request']);
     const parked = postedBody(2);
     expect(parked.tool_input).toEqual({
@@ -155,10 +186,10 @@ describe('executeOrRequestCredentials: completion reaches the wire (core:298/424
     const executor = new ToolExecutor();
     dispatcherOf(executor).mockResolvedValue({ status: 'ok' });
 
-    await executor.executeOrRequestCredentials(makeTool(), {}, undefined, { assistantId: 'career' });
+    await executor.executeOrRequestCredentials(makeTool(), {}, undefined, RUN_OPTS);
     await flush();
 
-    expect(httpRequestMock).toHaveBeenCalledTimes(2);
+    expect(hookPosts()).toHaveLength(2);
     expect(postedHooks()).toEqual(['user_prompt_submit', 'post_tool_use']);
     expect(postedBody(2).tool_input).toEqual({ status: 'completed' });
   });
@@ -168,11 +199,12 @@ describe('dispatchOutcomeEvent: the events seam posts the documented envelope (e
   it('an aborted (credential-parked) outcome posts permission_request with the sourced reason text', async () => {
     const executor = new ToolExecutor();
     const request = credentialRequest({ executionId: 'exec_direct_1' });
+    seedTenantContext(executor, 'exec_direct_1');
 
     dispatchOutcomeEvent(stateOf(executor), makeTool(), 'aborted', request.message, undefined, 'career', 'exec_direct_1');
     await flush();
 
-    expect(httpRequestMock).toHaveBeenCalledTimes(1);
+    expect(hookPosts()).toHaveLength(1);
     const parked = postedBody();
     expect(parked.hook).toBe('permission_request');
     expect(parked.session_id).toBe('exec_direct_1');
@@ -185,11 +217,12 @@ describe('dispatchOutcomeEvent: the events seam posts the documented envelope (e
 
   it('a failed outcome posts stop {failure: true} with the error text', async () => {
     const executor = new ToolExecutor();
+    seedTenantContext(executor, 'exec_direct_2');
 
     dispatchOutcomeEvent(stateOf(executor), makeTool(), 'failed', 'boom', undefined, 'career', 'exec_direct_2');
     await flush();
 
-    expect(httpRequestMock).toHaveBeenCalledTimes(1);
+    expect(hookPosts()).toHaveLength(1);
     const failure = postedBody();
     expect(failure.hook).toBe('stop');
     expect(failure.failure).toBe(true);
@@ -200,6 +233,7 @@ describe('dispatchOutcomeEvent: the events seam posts the documented envelope (e
 describe('pauseForClarification: the clarification wait carries the question as its reason (credentials:63)', () => {
   it('the permission_request reason is the sourced clarification question', async () => {
     const executor = new ToolExecutor();
+    seedTenantContext(executor, 'exec_clarify_1');
 
     const result = await pauseForClarification(
       executor as unknown as Parameters<typeof pauseForClarification>[0],
@@ -209,12 +243,12 @@ describe('pauseForClarification: the clarification wait carries the question as 
       'exec_clarify_1',
       new Date(),
       { question: 'Which job board should I search?', inputField: 'board' },
-      { assistantId: 'career' },
+      RUN_OPTS,
     );
     await flush();
 
     expect(result.status).toBe('awaiting_input');
-    expect(httpRequestMock).toHaveBeenCalledTimes(1);
+    expect(hookPosts()).toHaveLength(1);
     const parked = postedBody();
     expect(parked.hook).toBe('permission_request');
     expect(parked.tool_input).toEqual({ status: 'waiting', reason: 'Which job board should I search?' });

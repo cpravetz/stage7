@@ -9,10 +9,10 @@ const CONNECTION_PATH = '/api/tool-executor/haux/connection';
  *
  * The stage7→Haux delivery model is a global entry point, not a per-assistant
  * embed: the link opens Haux's Watch at the configured origin. The origin is
- * injected at build time via Vite's `import.meta.env.HAUX_ORIGIN` define
- * (vite.config.ts, dev default http://localhost:5173); a deployment that set
- * nothing gets the dev default, and an explicitly empty value means
- * unconfigured — the entry explains itself rather than pointing nowhere.
+ * the tenant's saved Haux connection, read at runtime from the tenant's
+ * settings document (the Settings card's status route); a tenant with no
+ * saved connection is unconfigured — the entry explains itself rather than
+ * pointing nowhere. There is no build-time default: no env var, no fallback.
  */
 
 export interface HauxOriginResolution {
@@ -31,10 +31,9 @@ export function resolveHauxOrigin(configured: string | undefined): HauxOriginRes
 
 /**
  * The tenant's runtime Haux origin, read once per session from the settings
- * document the Haux-connection card writes (OD-54 D2). The build-time
- * `import.meta.env.HAUX_ORIGIN` define stays as the fallback for deployments
- * that never configure a tenant connection — the pre-OD-54 behavior,
- * unchanged. A failed or unconfigured read resolves to the env define.
+ * document the Haux-connection card writes (OD-54 D2) — the only source:
+ * there is no build-time or env fallback. A failed or unconfigured read
+ * resolves to undefined (the unconfigured state).
  */
 let runtimeOriginPromise: Promise<string | undefined> | null = null;
 
@@ -68,12 +67,12 @@ export function resetRuntimeHauxOriginCache(): void {
 }
 
 /**
- * React hook: the effective Haux origin — tenant config first, the build-time
- * env define second. Undefined while the runtime read is in flight.
+ * React hook: the tenant's saved Haux origin — the only source. Undefined
+ * while the runtime read is in flight and when the tenant has no saved
+ * connection (the unconfigured state).
  */
 export function useHauxOrigin(): string | undefined {
-  const envOrigin = import.meta.env.HAUX_ORIGIN as string | undefined;
-  const [runtimeOrigin, setRuntimeOrigin] = useState<string | undefined | null>(null);
+  const [runtimeOrigin, setRuntimeOrigin] = useState<string | undefined>(null);
   useEffect(() => {
     let cancelled = false;
     fetchRuntimeHauxOrigin().then((origin) => {
@@ -81,8 +80,5 @@ export function useHauxOrigin(): string | undefined {
     });
     return () => { cancelled = true; };
   }, []);
-  // While the runtime read is in flight (null), the env define answers; once
-  // it lands, tenant config wins over the define.
-  if (runtimeOrigin === null) return envOrigin;
-  return runtimeOrigin ?? envOrigin;
+  return runtimeOrigin ?? undefined;
 }
