@@ -44,9 +44,13 @@ from a Haux session (§3, a one-time step in Haux's UI), and paste it into the t
 - **stage7** with the tool-executor built and running (see the
   [local dev recipe](../README.md#local-dev-without-docker-verified-recipe) in the README).
 - **Topology note:** haux's compose file has **no** `mcs_network` wiring and no
-  `STAGE7_URL` — the two stacks integrate over **localhost URLs** in dev. Run one
-  haux instance per setup (a native instance and a compose instance both bind :5173,
-  and the second one lands on :5174 — pick one topology per runbook and stick to it).
+  `STAGE7_URL`. The integration is runtime: the tenant enters the Haux origin in
+  Settings and stage7 calls it directly. There is no origin allowlist, hosts-file
+  entry, or environment-defined host list, and no rebuild when a new Haux server is
+  used — stage7 may connect to any Haux server it can reach. For SaaS, use the
+  provider's public HTTPS URL. If both run in Docker and Haux is not published, give
+  stage7 a route to Haux (for example, attach it to the same network); that is a
+  deployment topology decision, not per-connection configuration.
 
 ## 2. How identity works (read this first)
 
@@ -124,7 +128,7 @@ unreachable) degrades to disabled, never to an error.
 | `hauxr_…` registration credential | Minted by a **logged-in Haux user** for the tenant (Haux's Operations panel, §3) | stage7 vault, tenant-scoped (`haux-registration-token`) | The Settings card's register/rotate/remove calls (server-side) |
 | connection `secret` | Minted by the registration call itself — returns it in the `201`, **shown exactly once** | stage7 vault, tenant-scoped (`haux-hook-secret`) | tool-executor, per run (tenant config path) |
 | connection id + full hook URL | Returned by the same registration call; the card assembles the URL | Tenant settings document (`haux/connection`) | tool-executor, per run; the Settings card's status view |
-| Haux origin (tenant) | Entered by the tenant in the Settings card (validated: https, or http on localhost for a self-hosted local Haux — private-network targets refused) | Tenant settings document (`haux/connection`) | The Open-Haux sidebar link (runtime); lifecycle calls' origin |
+| Haux origin (tenant) | Entered by the tenant in the Settings card (validated: bare http/https origin, no path/query/fragment or credentials; no allowlist or host list) | Tenant settings document (`haux/connection`) | The Open-Haux sidebar link (runtime); lifecycle calls' origin |
 
 Two distinctions worth being explicit about:
 

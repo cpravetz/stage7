@@ -17,13 +17,6 @@ jest.mock('@stage7/shared', () => {
   return { ...actual, httpRequest: (...args: unknown[]) => httpRequestMock(...args) };
 });
 
-// F8: the origin guard resolves non-literal hostnames; pin it to a public
-// answer so register tests never touch the OS resolver.
-jest.mock('../utils/hostname', () => ({
-  ...jest.requireActual('../utils/hostname'),
-  resolveHostnameAddresses: jest.fn().mockResolvedValue(['93.184.216.34']),
-}));
-
 const decryptVaultSecretMock = jest.fn();
 const upsertVaultSecretByNameMock = jest.fn();
 
@@ -35,6 +28,7 @@ jest.mock('../utils/vaultClient', () => ({
 
 import express from 'express';
 import request from 'supertest';
+import { errorHandler } from '@stage7/shared';
 import hauxConnectionRoutes from '../routes/haux-connection';
 
 const TENANT = 'tenant-acme';
@@ -52,6 +46,7 @@ function appWith(headers: Record<string, string>) {
     next();
   });
   app.use('/api/tool-executor/haux', hauxConnectionRoutes);
+  app.use(errorHandler());
   return app;
 }
 
@@ -157,6 +152,15 @@ describe('register: POST /connection', () => {
     expect(upsertVaultSecretByNameMock).toHaveBeenCalledWith('haux-hook-secret', HOOK_SECRET, TENANT);
     expect(upsertVaultSecretByNameMock).toHaveBeenCalledWith('haux-registration-token', REG_TOKEN, TENANT);
 
+    // The registration call to Haux carries the agent declarations.
+    const hauxRegCall = httpRequestMock.mock.calls.find(([url]) => String(url) === `${ORIGIN}/v1/connections`);
+    const regBody = JSON.parse((hauxRegCall?.[1] as { body: string }).body);
+    expect(Array.isArray(regBody.agents)).toBe(true);
+    expect(regBody.agents.length).toBeGreaterThan(0);
+    expect(regBody.agents[0].commands).toEqual(['run.start']);
+    expect(regBody.agents[0].purpose).toBeTruthy();
+    expect(regBody.agents[0].inputSchema).toBeTruthy();
+
     // The settings document carries the full hook URL — no derivation.
     const docCall = httpRequestMock.mock.calls.find(([url, init]) =>
       String(url).includes('/api/artifacts/documents') && (init as { method?: string })?.method === 'POST');
@@ -182,6 +186,64 @@ describe('register: POST /connection', () => {
 
     expect(res.status).toBe(401);
     expect(upsertVaultSecretByNameMock).not.toHaveBeenCalled();
+  });
+
+  it('a 403 from Haux stays 403 with a generic refusal', async () => {
+    httpRequestMock.mockImplementation((url: string) => {
+      if (url === `${ORIGIN}/v1/connections`) {
+        return Promise.resolve(
+          new Response('Blocked request. This host is not allowed.', { status: 403 }),
+        );
+      }
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: ORIGIN });
+
+    expect(res.status).toBe(403);
+    expect(res.body.error).toContain('Haux refused the registration (HTTP 403)');
+    expect(upsertVaultSecretByNameMock).not.toHaveBeenCalled();
+  });
+
+  it('an unreachable Haux origin is a 502 naming the origin and cause, not a 500', async () => {
+    httpRequestMock.mockRejectedValueOnce(
+      Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }),
+    );
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: ORIGIN });
+
+    expect(res.status).toBe(502);
+    expect(res.body.error).toContain(`Could not reach Haux at ${ORIGIN}`);
+    expect(res.body.error).toContain('ECONNREFUSED');
+    expect(upsertVaultSecretByNameMock).not.toHaveBeenCalled();
+  });
+
+  it('accepts an arbitrary http origin at runtime (no allowlist, no env)', async () => {
+    const CUSTOM_ORIGIN = 'http://haux.example.com:8443';
+    httpRequestMock.mockImplementation((url: string, init?: { method?: string }) => {
+      if (url === `${CUSTOM_ORIGIN}/v1/connections`) {
+        return Promise.resolve(new Response(
+          JSON.stringify({ connectionId: CONNECTION_ID, secret: HOOK_SECRET }),
+          { status: 201 },
+        ));
+      }
+      const res = artifactsResponse(url, init?.method ?? 'GET');
+      if (res) return Promise.resolve(res);
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: CUSTOM_ORIGIN });
+
+    expect(res.status).toBe(201);
+    expect(res.body.connectionId).toBe(CONNECTION_ID);
   });
 
   it('a vault refusal leaves no settings document behind', async () => {
@@ -219,36 +281,16 @@ describe('register: POST /connection', () => {
     expect(upsertVaultSecretByNameMock).not.toHaveBeenCalled();
   });
 
-  it('a tenant-supplied origin pointing into the private network is refused before any Haux call (SSRF)', async () => {
-    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
-    const res = await request(app)
-      .post('/api/tool-executor/haux/connection')
-      .send({ registrationToken: REG_TOKEN, hauxOrigin: 'http://169.254.169.254:8080' });
-
-    expect(res.status).toBe(400);
-    expect(res.body.error).toMatch(/private network|https/i);
-    expect(httpRequestMock).not.toHaveBeenCalled();
-  });
-
-  it('a non-https, non-loopback origin is refused before any Haux call', async () => {
-    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
-    const res = await request(app)
-      .post('/api/tool-executor/haux/connection')
-      .send({ registrationToken: REG_TOKEN, hauxOrigin: 'http://haux.example.com' });
-
-    expect(res.status).toBe(400);
-    expect(httpRequestMock).not.toHaveBeenCalled();
-  });
-
-  it('a bare http localhost origin is allowed (self-hosted local Haux)', async () => {
-    httpRequestMock.mockImplementation((url: string) => {
-      if (url === 'http://localhost:5173/v1/connections') {
+  it('accepts a private-network origin (no SSRF block)', async () => {
+    const PRIVATE_ORIGIN = 'http://169.254.169.254:8080';
+    httpRequestMock.mockImplementation((url: string, init?: { method?: string }) => {
+      if (url === `${PRIVATE_ORIGIN}/v1/connections`) {
         return Promise.resolve(new Response(
           JSON.stringify({ connectionId: CONNECTION_ID, secret: HOOK_SECRET }),
           { status: 201 },
         ));
       }
-      const res = artifactsResponse(url, 'POST');
+      const res = artifactsResponse(url, init?.method ?? 'GET');
       if (res) return Promise.resolve(res);
       return Promise.reject(new Error(`unexpected fetch: ${url}`));
     });
@@ -256,9 +298,33 @@ describe('register: POST /connection', () => {
     const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
     const res = await request(app)
       .post('/api/tool-executor/haux/connection')
-      .send({ registrationToken: REG_TOKEN, hauxOrigin: 'http://localhost:5173/' });
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: PRIVATE_ORIGIN });
 
     expect(res.status).toBe(201);
+    expect(res.body.connectionId).toBe(CONNECTION_ID);
+  });
+
+  it('accepts an http origin on any host (no https-only restriction)', async () => {
+    const HTTP_ORIGIN = 'http://haux.example.com';
+    httpRequestMock.mockImplementation((url: string, init?: { method?: string }) => {
+      if (url === `${HTTP_ORIGIN}/v1/connections`) {
+        return Promise.resolve(new Response(
+          JSON.stringify({ connectionId: CONNECTION_ID, secret: HOOK_SECRET }),
+          { status: 201 },
+        ));
+      }
+      const res = artifactsResponse(url, init?.method ?? 'GET');
+      if (res) return Promise.resolve(res);
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app)
+      .post('/api/tool-executor/haux/connection')
+      .send({ registrationToken: REG_TOKEN, hauxOrigin: HTTP_ORIGIN });
+
+    expect(res.status).toBe(201);
+    expect(res.body.connectionId).toBe(CONNECTION_ID);
   });
 });
 
@@ -345,7 +411,7 @@ describe('remove: DELETE /connection', () => {
     expect(deleteIndex).toBeGreaterThan(revokeIndex); // revoke first
   });
 
-  it('a Haux revoke failure keeps the local record so the user can retry', async () => {
+  it('a Haux revoke failure still clears the local record and reports the warning', async () => {
     decryptVaultSecretMock.mockResolvedValue({ ok: true, plaintext: REG_TOKEN });
     httpRequestMock.mockImplementation((url: string) => {
       if (url.endsWith('/revoke')) {
@@ -360,10 +426,11 @@ describe('remove: DELETE /connection', () => {
     const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
     const res = await request(app).delete('/api/tool-executor/haux/connection');
 
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(200);
+    expect(res.body.warning).toContain('Haux-side connection may still be active');
     const docDelete = httpRequestMock.mock.calls.find(([url, init]) =>
       String(url).includes('/api/artifacts/documents/') && (init as { method?: string })?.method === 'DELETE');
-    expect(docDelete).toBeUndefined();
+    expect(docDelete).toBeDefined();
   });
 
   it('an unconfigured tenant removes cleanly (nothing to revoke)', async () => {

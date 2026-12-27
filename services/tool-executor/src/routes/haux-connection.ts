@@ -17,13 +17,11 @@
  * the vault writes succeed.
  */
 
-import net from 'node:net';
-
 import { Router } from 'express';
 import { z } from 'zod';
-import { isPrivateAddress, resolveHostnameAddresses } from '../utils/hostname';
 import {
   asyncHandler,
+  describeRequestError,
   httpRequest,
   interServiceTimeoutMs,
   logger,
@@ -43,6 +41,8 @@ import {
   artifactsBaseUrl,
   readHauxTenantConfig,
 } from '../haux/tenant-config';
+import { AGENTS } from '../haux/agent-declarations';
+import { startHauxChannel, DECLARATION } from '../haux/adapter';
 
 const router: Router = Router();
 router.use(requireTenantContext());
@@ -57,14 +57,14 @@ function hauxOriginFor(fallbackOrigin?: string): string {
 }
 
 /**
- * SSRF guard (OD-54 rework F3, extended by follow-up F8): a tenant-supplied
- * origin is used with the tenant's registration token in the Authorization
- * header and run metadata in the body — an attacker-chosen host would receive
- * both. Restrict origins to https (or http on loopback for local/self-hosted
- * Haux) and refuse private-network targets — IP literals and resolved
- * hostnames alike — unless they are the deployment's own default.
+ * Validate the tenant-supplied Haux origin. The integration is runtime: a
+ * tenant can point stage7 at any Haux server it can reach, so there is no
+ * origin allowlist, private-IP block, or environment-defined host list. The
+ * only constraints are URL shape — a bare http/https origin, no path/query/
+ * fragment, no embedded credentials. Egress/SSRF policy, if the deployment
+ * needs it, belongs in the network layer, not in this app's configuration.
  */
-export async function assertSafeHauxOrigin(rawOrigin: string): Promise<string> {
+export function assertSafeHauxOrigin(rawOrigin: string): string {
   const origin = rawOrigin.trim().replace(/\/+$/, '');
   let parsed: URL;
   try {
@@ -75,34 +75,11 @@ export async function assertSafeHauxOrigin(rawOrigin: string): Promise<string> {
   if (parsed.pathname !== '/' || parsed.search || parsed.hash) {
     throw new Stage7Error('Haux origin must be a bare origin — no path, query, or fragment', 400);
   }
-  const loopback = 'localhost' === parsed.hostname
-    || parsed.hostname === '127.0.0.1'
-    || parsed.hostname === '[::1]';
-  if (parsed.protocol !== 'https:' && !(loopback && parsed.protocol === 'http:')) {
-    throw new Stage7Error('Haux origin must use https (http is allowed only on localhost)', 400);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Stage7Error('Haux origin must use http or https', 400);
   }
-  // Private-network literals other than loopback are unreachable in the
-  // deployment's own network by design; refuse them as SSRF targets.
-  if (!loopback && /^https?:\/\/(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|\[fc|\[fd)/i.test(origin)) {
-    throw new Stage7Error('Haux origin must not point into a private network range', 400);
-  }
-  // F8: internal DNS names (https://vault:4000) pass a literal-only check.
-  // Resolve the hostname and refuse anything that answers with a private,
-  // reserved, or link-local address — before any Haux call carries the
-  // tenant's registration token there.
-  if (!loopback && !net.isIP(parsed.hostname)) {
-    let addresses: string[];
-    try {
-      addresses = await resolveHostnameAddresses(parsed.hostname);
-    } catch (err) {
-      throw new Stage7Error(
-        `Haux origin host ${parsed.hostname} does not resolve (${err instanceof Error ? err.message : 'dns failure'})`,
-        400,
-      );
-    }
-    if (addresses.some((ip) => isPrivateAddress(ip))) {
-      throw new Stage7Error('Haux origin must not point into a private network range', 400);
-    }
+  if (parsed.username || parsed.password) {
+    throw new Stage7Error('Haux origin must not contain credentials', 400);
   }
   return origin;
 }
@@ -118,15 +95,28 @@ async function hauxLifecycleCall(
   // (FST_ERR_CTP_EMPTY_JSON_BODY) before the route handler runs, so the
   // header is sent only when a body actually rides along — a bodyless
   // lifecycle call (rotate, revoke) must not declare one (OD-54 QA rework).
-  const response = await httpRequest(`${origin}${path}`, {
-    method: 'POST',
-    headers: {
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      Authorization: `Bearer ${registrationToken}`,
-    },
-    body: body ? JSON.stringify(body) : undefined,
-    timeoutMs: interServiceTimeoutMs(),
-  });
+  let response: Response;
+  try {
+    response = await httpRequest(`${origin}${path}`, {
+      method: 'POST',
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        Authorization: `Bearer ${registrationToken}`,
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      timeoutMs: interServiceTimeoutMs(),
+    });
+  } catch (err) {
+    // A refused/unresolvable origin (for example localhost inside a
+    // container, where localhost is the caller itself) currently surfaces
+    // as an opaque 500. Make the failure actionable and keep it a 502:
+    // the upstream was not reached, so no Haux-side record was created.
+    throw new Stage7Error(
+      `Could not reach Haux at ${origin}: ${describeRequestError(err)}. ` +
+        'Check that the origin is reachable from this service.',
+      502,
+    );
+  }
   let payload: Record<string, unknown> = {};
   try {
     payload = (await response.json()) as Record<string, unknown>;
@@ -232,6 +222,7 @@ router.post('/connection', asyncHandler(async (req, res) => {
   const registration = await hauxLifecycleCall(origin, '/v1/connections', body.registrationToken, {
     displayName: body.displayName,
     ingressPreset: 'agent-hooks',
+    agents: AGENTS,
   });
   if (registration.status !== 201) {
     // A 402 is Haux's deliberate plan-cap refusal (D1): its body names the
@@ -245,11 +236,26 @@ router.post('/connection', asyncHandler(async (req, res) => {
       });
       return;
     }
-    res.status(registration.status === 401 || registration.status === 403 ? 401 : 502).json({
-      error:
-        registration.status === 401 || registration.status === 403
-          ? 'Haux rejected the registration credential'
-          : `Haux registration failed (status ${registration.status})`,
+    if (registration.status === 401) {
+      res.status(401).json({
+        error: 'Haux rejected the registration credential',
+        code: 'HAUX_REGISTRATION_FAILED',
+      });
+      return;
+    }
+    if (registration.status === 403) {
+      // A 403 can be Haux refusing the credential/tenant or the local Vite
+      // dev server rejecting an unlisted Host. Keep the upstream status and
+      // point at the common local-dev cause instead of a misleading 401.
+      res.status(403).json({
+        error:
+          'Haux refused the registration (HTTP 403). Check the Haux origin and registration credential.',
+        code: 'HAUX_REGISTRATION_FAILED',
+      });
+      return;
+    }
+    res.status(502).json({
+      error: `Haux registration failed (status ${registration.status})`,
       code: 'HAUX_REGISTRATION_FAILED',
     });
     return;
@@ -269,6 +275,9 @@ router.post('/connection', asyncHandler(async (req, res) => {
     hookUrl,
     hauxOrigin: origin,
   });
+
+  // Open the outbound Haux channel now that the connection is registered.
+  void startHauxChannel(origin, connectionId, hookSecret);
 
   // The secret is shown exactly once — in this response, never again (the
   // stored copy lives only in the vault).
@@ -317,29 +326,46 @@ router.delete('/connection', asyncHandler(async (req, res) => {
     throw new Stage7Error('Tenant context is required', 403);
   }
   const config = await readHauxTenantConfig(tenantId);
+  let hauxStillActive = false;
   if (config) {
-    // Revoke on the Haux side first: the credential dies and the backend
-    // leaves the Watch. A Haux-side failure leaves the local record intact so
-    // the user can retry — removal is not silently half-done.
-    const registrationToken = await requireRegistrationToken(tenantId);
-    const origin = hauxOriginFor(config.hauxOrigin);
-    const revoke = await hauxLifecycleCall(
-      origin,
-      `/v1/connections/${encodeURIComponent(config.connectionId)}/revoke`,
-      registrationToken,
-    );
-    if (revoke.status !== 200 && revoke.status !== 204) {
-      res.status(502).json({
-        error: `Haux revoke failed (status ${revoke.status})`,
-        code: 'HAUX_REVOKE_FAILED',
-      });
-      return;
+    // Revoke on the Haux side best-effort: the credential may already be lost
+    // (for example a Haux DB refresh wiped tokens). A revoke failure means the
+    // Haux-side connection and its credential may still be active — the local
+    // record is cleared so the tenant can re-register, but Haux must be told
+    // separately to fully remove it.
+    try {
+      const registrationToken = await requireRegistrationToken(tenantId);
+      const origin = hauxOriginFor(config.hauxOrigin);
+      const revoke = await hauxLifecycleCall(
+        origin,
+        `/v1/connections/${encodeURIComponent(config.connectionId)}/revoke`,
+        registrationToken,
+      );
+      if (revoke.status !== 200 && revoke.status !== 204) {
+        hauxStillActive = true;
+        logger.warn(
+          { tenantId, connectionId: config.connectionId, status: revoke.status },
+          'Haux revoke failed during connection removal; Haux-side connection may still be active',
+        );
+      }
+    } catch (err) {
+      hauxStillActive = true;
+      logger.warn(
+        { tenantId, err: err instanceof Error ? err.message : String(err) },
+        'Haux revoke unreachable during connection removal; Haux-side connection may still be active',
+      );
     }
   }
   // Local cleanup: the settings document goes, the vault secrets stay until
-  // the tenant saves a new connection over them (the registration token is
-  // still good for the next registration).
+  // the tenant saves a new connection over them.
   await deleteConnectionConfig(tenantId);
+  if (hauxStillActive) {
+    res.status(200).json({
+      warning: 'Haux-side connection may still be active. The revocation failed — remove the connection from Haux\u2019s Operations panel (/ops) using the same connection id, or re-register to rotate the credential.',
+      connectionId: config ? config.connectionId : undefined,
+    });
+    return;
+  }
   res.status(204).send();
 }));
 
@@ -360,6 +386,37 @@ router.get('/connection', asyncHandler(async (req, res) => {
     hookUrl: config.hookUrl,
     hauxOrigin: config.hauxOrigin,
   });
+}));
+
+/** Declare (or update) the agent declaration on Haux. Uses the connection
+ * secret. Publishes the full declaration — agents, commands, inputSchema,
+ * coverage — so Haux knows what stage7 can do and how it starts runs. */
+router.put('/connection/agents', asyncHandler(async (req, res) => {
+  const tenantId = requestTenantId(req);
+  if (!tenantId) {
+    throw new Stage7Error('Tenant context is required', 403);
+  }
+  const config = await readHauxTenantConfig(tenantId);
+  if (!config) {
+    throw new Stage7Error('No Haux connection is configured for this tenant', 404);
+  }
+  const registrationToken = await requireRegistrationToken(tenantId);
+  const origin = hauxOriginFor(config.hauxOrigin);
+
+  const declarationResult = await hauxLifecycleCall(
+    origin,
+    `/v1/connections/${encodeURIComponent(config.connectionId)}/agents`,
+    registrationToken,
+    DECLARATION as unknown as Record<string, unknown>,
+  );
+  if (declarationResult.status !== 200) {
+    res.status(502).json({
+      error: `Haux declaration failed (status ${declarationResult.status})`,
+      code: 'HAUX_DECLARATION_FAILED',
+    });
+    return;
+  }
+  res.json({ ok: true, connectionId: config.connectionId });
 }));
 
 export default router;

@@ -14,6 +14,10 @@ import harnessRoutes from './routes/harness';
 import skillCompilationRoutes from './routes/skill-compilation';
 import batchExecutionRoutes from './routes/batch-execution';
 import hauxConnectionRoutes from './routes/haux-connection';
+import { startHauxChannel } from './haux/adapter';
+import { readHauxTenantConfig } from './haux/tenant-config';
+import { readHauxHookSecret } from './haux/tenant-config';
+import { HAUX_DEFAULT_TENANT_ID } from './haux/host-contract';
 import { Tool } from './types';
 import { toolRegistry, toolStore, triggerScheduler } from './utils/sharedInstance';
 import logger from './utils/logger';
@@ -208,6 +212,23 @@ if (require.main === module) {
   app.listen(PORT, () => {
     logger.info({ port: PORT, tools: toolRegistry.list().length }, 'Tool Executor service listening');
   });
+
+  // Open the Haux outbound channel for the default tenant if a connection is
+  // already configured (survives restarts). Haux opens commands over this
+  // channel; stage7 never calls Haux webhooks.
+  void (async () => {
+    try {
+      const config = await readHauxTenantConfig(HAUX_DEFAULT_TENANT_ID);
+      if (config) {
+        const secret = await readHauxHookSecret(HAUX_DEFAULT_TENANT_ID);
+        if (secret) {
+          await startHauxChannel(config.hauxOrigin ?? '', config.connectionId, secret);
+        }
+      }
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Haux channel boot startup failed');
+    }
+  })();
 
   // One-time claim of ownerless store files into per-user roots (OD-25 D2,
   // Decision 2). Non-blocking: boot and the trigger scheduler never wait on
