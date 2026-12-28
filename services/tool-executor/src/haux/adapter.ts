@@ -51,6 +51,15 @@ interface ChannelState {
   reconnectTimer: NodeJS.Timeout | null;
   commandIds: Set<string>;
   stopped: boolean;
+  /** Heartbeat interval handle (WS ping loop); null when not connected. */
+  heartbeat: NodeJS.Timeout | null;
+  /** Watchdog interval handle (SSE liveness); null when not connected. */
+  sseWatchdog: NodeJS.Timeout | null;
+  /** Consecutive failed connection attempts, for the backoff delay. */
+  reconnectAttempts: number;
+  /** Monotonic id of the current connection attempt; stale close/error
+   * events from a superseded socket must not kill the live one. */
+  generation: number;
 }
 
 const channel: ChannelState = {
@@ -60,7 +69,21 @@ const channel: ChannelState = {
   reconnectTimer: null,
   commandIds: new Set(),
   stopped: false,
+  heartbeat: null,
+  sseWatchdog: null,
+  reconnectAttempts: 0,
+  generation: 0,
 };
+
+/** Heartbeat cadence: ping every 30s; a peer silent past 10s after a ping is
+ * dead (the socket is terminated, which fires close → reconnect). */
+const HEARTBEAT_INTERVAL_MS = 30_000;
+const HEARTBEAT_PONG_TIMEOUT_MS = 10_000;
+/** SSE liveness: no bytes for 90s is a dead stream — abort and reconnect. */
+const SSE_IDLE_TIMEOUT_MS = 90_000;
+/** Reconnect backoff: 1s doubling to a 30s cap, ±20% jitter. */
+const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
 
 /** Whether the channel is currently connected. */
 export function isHauxChannelOpen(): boolean {
@@ -69,10 +92,25 @@ export function isHauxChannelOpen(): boolean {
   return false;
 }
 
+/** Stop and clear both keep-alive timers. */
+function clearKeepAlives(): void {
+  if (channel.heartbeat) { clearInterval(channel.heartbeat); channel.heartbeat = null; }
+  if (channel.sseWatchdog) { clearInterval(channel.sseWatchdog); channel.sseWatchdog = null; }
+}
+
+/** Next reconnect delay: exponential with a cap, ±20% jitter so a fleet of
+ * restarts does not synchronize its retry storms against a recovering Haux. */
+function nextReconnectDelayMs(): number {
+  const exp = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** channel.reconnectAttempts);
+  const jitter = exp * 0.2 * (Math.random() * 2 - 1);
+  return Math.max(RECONNECT_BASE_MS, Math.round(exp + jitter));
+}
+
 /** Start the Haux channel for a configured connection. Idempotent. */
 export async function startHauxChannel(origin: string, connectionId: string, secret: string): Promise<void> {
   stopHauxChannel();
   channel.stopped = false;
+  channel.generation += 1;
   const channelUrl = channelUrlFor(origin, connectionId, 'channel');
   const sseUrl = channelUrlFor(origin, connectionId, 'events');
   logger.info({ connectionId, origin }, 'Opening Haux channel');
@@ -98,6 +136,8 @@ export async function startHauxChannel(origin: string, connectionId: string, sec
 /** Stop the channel. */
 export function stopHauxChannel(): void {
   channel.stopped = true;
+  channel.generation += 1;
+  clearKeepAlives();
   if (channel.reconnectTimer) {
     clearTimeout(channel.reconnectTimer);
     channel.reconnectTimer = null;
@@ -118,6 +158,8 @@ export function stopHauxChannel(): void {
 export function resetChannelState(): void {
   channel.stopped = true;
   channel.commandIds.clear();
+  clearKeepAlives();
+  channel.reconnectAttempts = 0;
   if (channel.reconnectTimer) {
     clearTimeout(channel.reconnectTimer);
     channel.reconnectTimer = null;
@@ -155,6 +197,10 @@ async function openWebSocket(url: string, connectionId: string, secret: string):
     });
     channel.ws = ws;
     channel.mode = 'ws';
+    // This attempt's generation: close/error events from a socket that has
+    // since been superseded (a newer start, or a stop) must not schedule a
+    // reconnect that would tear down the live connection.
+    const generation = channel.generation;
 
     let settled = false;
     const timer = setTimeout(() => {
@@ -164,6 +210,35 @@ async function openWebSocket(url: string, connectionId: string, secret: string):
     ws.on('open', () => {
       if (!settled) { settled = true; clearTimeout(timer); resolve(); }
       logger.info({ connectionId }, 'Haux WebSocket channel open');
+      // A successful attempt resets the backoff ladder.
+      channel.reconnectAttempts = 0;
+      // Keep-alive: a protocol-level ping every HEARTBEAT_INTERVAL_MS; a peer
+      // that does not answer within HEARTBEAT_PONG_TIMEOUT_MS is dead —
+      // terminate so the close event fires and the reconnect path takes over.
+      // Half-open sockets otherwise sit OPEN forever and silently drop
+      // commands (the "connected but never receives" failure).
+      clearKeepAlives();
+      let awaitingPong = false;
+      let pongTimer: NodeJS.Timeout | null = null;
+      channel.heartbeat = setInterval(() => {
+        if (channel.ws !== ws || ws.readyState !== WebSocket.OPEN) {
+          clearKeepAlives();
+          if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
+          return;
+        }
+        awaitingPong = true;
+        ws.ping();
+        pongTimer = setTimeout(() => {
+          if (awaitingPong) {
+            logger.warn({ connectionId }, 'Haux WebSocket heartbeat unanswered; terminating half-open socket');
+            ws.terminate();
+          }
+        }, HEARTBEAT_PONG_TIMEOUT_MS);
+      }, HEARTBEAT_INTERVAL_MS);
+      ws.on('pong', () => {
+        awaitingPong = false;
+        if (pongTimer) { clearTimeout(pongTimer); pongTimer = null; }
+      });
     });
 
     ws.on('message', (data) => {
@@ -178,7 +253,12 @@ async function openWebSocket(url: string, connectionId: string, secret: string):
     });
 
     ws.on('close', () => {
+      if (generation !== channel.generation) {
+        logger.info({ connectionId }, 'Stale Haux WebSocket close ignored (superseded attempt)');
+        return;
+      }
       if (!settled) { settled = true; clearTimeout(timer); reject(new Error('WebSocket closed before open')); }
+      clearKeepAlives();
       channel.ws = null;
       channel.mode = null;
       logger.info({ connectionId }, 'Haux WebSocket channel closed');
@@ -198,6 +278,9 @@ async function openSSE(url: string, connectionId: string, secret: string): Promi
   const controller = new AbortController();
   channel.sseController = controller;
   channel.mode = 'sse';
+  // This attempt's generation — same stale-event rule as the WS path.
+  const generation = channel.generation;
+  let lastBytesAt = Date.now();
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -220,6 +303,22 @@ async function openSSE(url: string, connectionId: string, secret: string): Promi
 
     const req = parsed.protocol === 'https:' ? https.request(parsed, options) : http.request(parsed, options);
 
+    // Watchdog: a healthy stream carries at least Haux's `retry:` comment at
+    // connect (and any frames after); no bytes for SSE_IDLE_TIMEOUT_MS means
+    // the TCP connection is dead in a way the response events never report —
+    // abort it so the close path schedules the reconnect.
+    clearKeepAlives();
+    channel.sseWatchdog = setInterval(() => {
+      if (generation !== channel.generation || channel.sseController !== controller) {
+        clearKeepAlives();
+        return;
+      }
+      if (Date.now() - lastBytesAt > SSE_IDLE_TIMEOUT_MS) {
+        logger.warn({ connectionId }, 'Haux SSE stream idle past liveness window; aborting');
+        controller.abort();
+      }
+    }, 15_000);
+
     let buffer = '';
 
     req.on('response', (res) => {
@@ -227,6 +326,7 @@ async function openSSE(url: string, connectionId: string, secret: string): Promi
       logger.info({ connectionId }, 'Haux SSE channel open');
 
       res.on('data', (chunk) => {
+        lastBytesAt = Date.now();
         buffer += chunk.toString();
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? '';
@@ -245,20 +345,26 @@ async function openSSE(url: string, connectionId: string, secret: string): Promi
       });
 
       res.on('close', () => {
+        if (generation !== channel.generation) return;
+        clearKeepAlives();
         channel.sseController = null;
         channel.mode = null;
         logger.info({ connectionId }, 'Haux SSE channel closed');
-        if (!channel.stopped && !controller.signal.aborted) {
+        // An abort here is the watchdog's (a real stop bumps generation and
+        // short-circuits above), so it must reconnect too.
+        if (!channel.stopped) {
           scheduleReconnectFromOrigin(url, connectionId, secret);
         }
       });
 
       res.on('error', (err) => {
         if (!settled) { settled = true; clearTimeout(timer); reject(err); }
+        if (generation !== channel.generation) return;
+        clearKeepAlives();
         channel.sseController = null;
         channel.mode = null;
         logger.warn({ connectionId, err: err instanceof Error ? err.message : String(err) }, 'Haux SSE error');
-        if (!channel.stopped && !controller.signal.aborted) {
+        if (!channel.stopped) {
           scheduleReconnectFromOrigin(url, connectionId, secret);
         }
       });
@@ -266,10 +372,12 @@ async function openSSE(url: string, connectionId: string, secret: string): Promi
 
     req.on('error', (err) => {
       if (!settled) { settled = true; clearTimeout(timer); reject(err); }
+      if (generation !== channel.generation) return;
+      clearKeepAlives();
       channel.sseController = null;
       channel.mode = null;
       logger.warn({ connectionId, err: err instanceof Error ? err.message : String(err) }, 'Haux SSE request error');
-      if (!controller.signal.aborted) {
+      if (!channel.stopped) {
         scheduleReconnectFromOrigin(url, connectionId, secret);
       }
     });
@@ -278,9 +386,17 @@ async function openSSE(url: string, connectionId: string, secret: string): Promi
   });
 }
 
-/** Derive the origin from a ws/http URL. */
+/** Derive the http(s) origin from a ws/http URL. The command handlers post
+ * results back over HTTP, so a ws:// origin derived from the channel URL must
+ * be converted back to its http form — a fetch against ws:// fails with a
+ * bare 'fetch failed' and the command result is silently lost. */
 function originFor(url: string): string {
-  try { return new URL(url).origin; } catch { return ''; }
+  try {
+    const origin = new URL(url).origin;
+    if (origin.startsWith('wss://')) return `https://${origin.slice(6)}`;
+    if (origin.startsWith('ws://')) return `http://${origin.slice(5)}`;
+    return origin;
+  } catch { return ''; }
 }
 
 function scheduleReconnectFromOrigin(url: string, connectionId: string, secret: string): void {
@@ -290,10 +406,13 @@ function scheduleReconnectFromOrigin(url: string, connectionId: string, secret: 
 
 function scheduleReconnect(origin: string, connectionId: string, secret: string): void {
   if (channel.reconnectTimer) return;
+  const delay = nextReconnectDelayMs();
+  channel.reconnectAttempts += 1;
+  logger.info({ connectionId, delayMs: delay, attempt: channel.reconnectAttempts }, 'Haux channel reconnect scheduled');
   channel.reconnectTimer = setTimeout(() => {
     channel.reconnectTimer = null;
     void startHauxChannel(origin, connectionId, secret);
-  }, 5000);
+  }, delay);
 }
 
 /** Handle an inbound command from Haux. */
