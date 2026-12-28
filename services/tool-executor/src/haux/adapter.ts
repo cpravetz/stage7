@@ -16,6 +16,8 @@ import { httpRequest as postToHaux } from '@stage7/shared';
 import { toolRegistry, executor } from '../utils/sharedInstance';
 import logger from '../utils/logger';
 import { AGENTS } from './agent-declarations';
+import { applySettingsToRunInput, validateSettings } from './assistant-settings';
+import { loadAssistantSettings, saveAssistantSettings } from './assistant-settings-store';
 import * as http from 'http';
 import * as https from 'https';
 
@@ -28,6 +30,8 @@ export interface DeclaredAgent {
   inputSchema?: unknown;
   settingsSchema?: unknown;
   secretFields?: string[];
+  /** Tool ids the assistant can use — omitted when discovery found none. */
+  tools?: string[];
   reports: string[];
 }
 
@@ -327,7 +331,17 @@ async function handleCommand(
     return;
   }
 
-  // Only run.start is declared. Reject the rest until they work.
+  // Settings changes: apply to the assistant's persisted settings document
+  // and acknowledge. Everything else except run.start is rejected until it
+  // has a handler.
+  if (type === 'agent.update') {
+    channel.commandIds.add(commandId);
+    await postResult({ commandId, status: 'accepted' }, connectionId, secret, origin);
+    await applySettingsCommand(commandId, agentId, c.payload, connectionId, secret, origin);
+    return;
+  }
+
+  // Only run.start and agent.update are handled. Reject the rest until they work.
   if (type !== 'run.start') {
     channel.commandIds.add(commandId);
     await postResult({ commandId, status: 'rejected', error: 'no handler' }, connectionId, secret, origin);
@@ -344,7 +358,10 @@ async function handleCommand(
   try {
     const payload = c.payload as Record<string, unknown> | undefined;
     const toolId = typeof payload?.toolId === 'string' ? payload.toolId : undefined;
-    const input = payload?.input && typeof payload.input === 'object' ? (payload.input as Record<string, unknown>) : {};
+    const rawInput = payload?.input && typeof payload.input === 'object' ? (payload.input as Record<string, unknown>) : {};
+    // Saved Haux settings become defaults for the run: the run payload always wins.
+    const storedSettings = agentId ? loadAssistantSettings(agentId) : undefined;
+    const input = applySettingsToRunInput(agentId, rawInput, storedSettings);
 
     if (!toolId) {
       await postResult({ commandId, status: 'failed', error: 'run.start payload requires toolId' }, connectionId, secret, origin);
@@ -381,6 +398,40 @@ async function handleCommand(
   }
 }
 
+/** Apply a Haux `agent.update` settings change to an assistant's persisted
+ * settings document. Values are validated against the assistant's authored
+ * schema: an unknown key or wrong-typed value is refused with a named error
+ * and never saved. The result reports the settings now in force. */
+async function applySettingsCommand(
+  commandId: string,
+  agentId: string | undefined,
+  payload: unknown,
+  connectionId: string,
+  secret: string,
+  origin: string,
+): Promise<void> {
+  try {
+    if (!agentId) {
+      await postResult({ commandId, status: 'failed', error: 'agent.update requires an agentId' }, connectionId, secret, origin);
+      return;
+    }
+    const settings = (payload as Record<string, unknown> | undefined)?.settings;
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+      await postResult({ commandId, status: 'failed', error: 'agent.update payload requires a settings object' }, connectionId, secret, origin);
+      return;
+    }
+    const outcome = validateSettings(agentId, settings as Record<string, unknown>);
+    if (!outcome.ok) {
+      await postResult({ commandId, status: 'failed', error: outcome.error }, connectionId, secret, origin);
+      return;
+    }
+    saveAssistantSettings(agentId, outcome.value);
+    await postResult({ commandId, status: 'completed', result: { settings: outcome.value } }, connectionId, secret, origin);
+  } catch (err) {
+    await postResult({ commandId, status: 'failed', error: err instanceof Error ? err.message : String(err) }, connectionId, secret, origin);
+  }
+}
+
 /** Post a command result back to Haux via POST /v1/connections/:id/channel. */
 async function postResult(
   result: Record<string, unknown>,
@@ -409,7 +460,9 @@ function agentDeclared(agentId: string): boolean {
   return AGENTS.some((a) => a.id === agentId);
 }
 
-/** The published declaration — only run.start is declared, coverage is partial. */
+/** The published declaration — only run.start is declared, coverage is partial.
+ * `tools` and `settingsSchema` pass through from discovery when populated; a
+ * declaration that found neither omits the fields rather than sending empties. */
 export const DECLARATION: BackendDeclaration = {
   displayName: 'stage7',
   agents: AGENTS.map((a) => ({
@@ -418,6 +471,8 @@ export const DECLARATION: BackendDeclaration = {
     purpose: a.purpose,
     commands: ['run.start'] as const,
     inputSchema: a.inputSchema,
+    ...(a.tools ? { tools: a.tools } : {}),
+    ...(a.settingsSchema !== undefined ? { settingsSchema: a.settingsSchema } : {}),
     secretFields: [],
     reports: [],
   })),

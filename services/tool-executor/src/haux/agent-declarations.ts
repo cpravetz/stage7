@@ -6,6 +6,10 @@
 
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
+import logger from '../utils/logger';
+import { buildCatalog } from '../adk/bootstrap';
+import { getBlueprint, type AssistantId } from '../adk/catalog';
+import { settingsSchemaFor } from './assistant-settings';
 
 export interface HauxAgentDeclaration {
   id: string;
@@ -15,6 +19,8 @@ export interface HauxAgentDeclaration {
   inputSchema?: unknown;
   settingsSchema?: unknown;
   secretFields?: string[];
+  /** Tool ids the assistant can use — its full catalog capability set. */
+  tools?: string[];
   reports: string[];
 }
 
@@ -35,7 +41,39 @@ export function discoverAssistants(baseDir: string): HauxAgentDeclaration[] {
       });
     } catch { /* skip */ }
   }
+  // Capabilities and authored settings attach after discovery, so a failure
+  // degrades to a declaration without the field — never to a crashed
+  // discovery or a fabricated one.
+  const catalog = tryBuildCatalog();
+  for (const a of out) {
+    const tools = catalog ? catalogToolIds(catalog, a.id) : undefined;
+    if (tools) a.tools = tools;
+    const schema = settingsSchemaFor(a.id);
+    if (schema) a.settingsSchema = schema;
+  }
   return out;
+}
+
+/** The ADK catalog, or null when it cannot be built — a declaration without
+ * `tools` is honest; a wrong one is not. */
+function tryBuildCatalog(): ReturnType<typeof buildCatalog> | null {
+  try {
+    return buildCatalog();
+  } catch (err) {
+    logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Assistant catalog unavailable, Haux declarations will omit tools');
+    return null;
+  }
+}
+
+/** An assistant's tool ids from its catalog blueprint: canonical skills plus
+ * lower-order tools. Undefined when the catalog has no blueprint for the id. */
+function catalogToolIds(catalog: ReturnType<typeof buildCatalog>, assistantId: string): string[] | undefined {
+  const blueprint = getBlueprint(catalog, assistantId as AssistantId);
+  if (!blueprint) return undefined;
+  const ids = [...blueprint.canonicalSkills, ...blueprint.lowerOrderTools]
+    .map((t) => t.id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+  return ids.length > 0 ? ids : undefined;
 }
 
 export const AGENTS = discoverAssistants(join(__dirname, '..', 'assistants')).map((a) => ({

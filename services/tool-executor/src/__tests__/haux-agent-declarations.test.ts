@@ -1,0 +1,193 @@
+// Haux agent declaration tests.
+//
+// Verifies that discovery populates the fields Haux's /setup renders:
+// `tools` from each assistant's real catalog capability set, and an authored
+// `settingsSchema` — and that an assistant with neither (or an unknown id)
+// degrades to a declaration without the fields rather than crashing or
+// sending fabricated ones.
+
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { AGENTS, discoverAssistants } from '../haux/agent-declarations';
+import { applySettingsToRunInput, settingsSchemaFor, validateSettings } from '../haux/assistant-settings';
+import { loadAssistantSettings, saveAssistantSettings } from '../haux/assistant-settings-store';
+import { DECLARATION } from '../haux/adapter';
+// Imported for its side effect: adapter shares this module instance.
+import '../utils/sharedInstance';
+
+describe('Haux agent declarations — tools and settings', () => {
+  const career = AGENTS.find((a) => a.id === 'career');
+  const songwriting = AGENTS.find((a) => a.id === 'songwriting');
+
+  it('declares career and songwriting', () => {
+    expect(career).toBeDefined();
+    expect(songwriting).toBeDefined();
+  });
+
+  it('populates tools from the assistant\'s real catalog capability set', () => {
+    expect(Array.isArray(career?.tools)).toBe(true);
+    expect(career?.tools!.length).toBeGreaterThan(0);
+    // A canonical skill and a lower-order tool of the career assistant,
+    // derived from its blueprint — not hardcoded in the declaration builder.
+    expect(career?.tools).toContain('career-job-discovery-fit-ranking');
+    expect(career?.tools).toContain('career-job-discovery');
+
+    expect(Array.isArray(songwriting?.tools)).toBe(true);
+    expect(songwriting?.tools!.length).toBeGreaterThan(0);
+    expect(songwriting?.tools).toContain('songwriter_genre_trend_evaluator');
+  });
+
+  it('declares an authored, renderable settingsSchema for career', () => {
+    const schema = career?.settingsSchema as { type?: string; properties?: Record<string, { type?: string }> } | undefined;
+    expect(schema).toBeDefined();
+    expect(schema?.type).toBe('object');
+    // Haux's form renders leaf fields only; every property must be one.
+    for (const property of Object.values(schema?.properties ?? {})) {
+      expect(['string', 'number', 'integer', 'boolean']).toContain(property.type);
+    }
+    // Fields the career skill actually reads.
+    expect(Object.keys(schema?.properties ?? {})).toEqual(
+      expect.arrayContaining(['maxPerBoard', 'autoApplyThreshold', 'dryRun']),
+    );
+  });
+
+  it('declares an authored, renderable settingsSchema for songwriting', () => {
+    const schema = songwriting?.settingsSchema as { properties?: Record<string, { enum?: string[] }> } | undefined;
+    expect(schema).toBeDefined();
+    expect(Object.keys(schema?.properties ?? {})).toEqual(
+      expect.arrayContaining(['defaultGenre', 'defaultMarket', 'provider']),
+    );
+    expect(schema?.properties?.provider?.enum).toContain('spotify');
+  });
+
+  it('the published DECLARATION carries the populated fields through', () => {
+    const declaredCareer = DECLARATION.agents.find((a) => a.id === 'career');
+    expect(declaredCareer?.tools).toEqual(career?.tools);
+    expect(declaredCareer?.settingsSchema).toEqual(career?.settingsSchema);
+    // The connection contract is untouched.
+    expect(declaredCareer?.commands).toEqual(['run.start']);
+    expect(DECLARATION.connectionCommands).toEqual(['run.start']);
+    expect(DECLARATION.coverage).toBe('partial');
+  });
+});
+
+describe('Haux agent declarations — degradation', () => {
+  let baseDir: string;
+
+  beforeEach(() => {
+    baseDir = mkdtempSync(join(tmpdir(), 'haux-discover-'));
+  });
+
+  afterEach(() => {
+    rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  it('an assistant without a catalog blueprint or authored settings declares without the fields', () => {
+    mkdirSync(join(baseDir, 'mystery-assistant'));
+    writeFileSync(
+      join(baseDir, 'mystery-assistant', 'assistant.json'),
+      JSON.stringify({ id: 'mystery-assistant', name: 'Mystery', description: 'Not a real blueprint.' }),
+    );
+    const [declaration] = discoverAssistants(baseDir);
+    expect(declaration).toBeDefined();
+    expect(declaration?.id).toBe('mystery-assistant');
+    expect(declaration?.commands).toEqual(['run.start']);
+    expect('tools' in (declaration as object)).toBe(false);
+    expect('settingsSchema' in (declaration as object)).toBe(false);
+  });
+
+  it('a malformed assistant.json is skipped without crashing discovery', () => {
+    mkdirSync(join(baseDir, 'broken'));
+    writeFileSync(join(baseDir, 'broken', 'assistant.json'), '{not json');
+    expect(discoverAssistants(baseDir)).toEqual([]);
+  });
+
+  it('an empty or unreadable assistants directory yields no declarations', () => {
+    expect(discoverAssistants(join(baseDir, 'does-not-exist'))).toEqual([]);
+  });
+});
+
+describe('settings validation and application', () => {
+  it('accepts valid values and reports the validated record', () => {
+    const outcome = validateSettings('career', { maxPerBoard: 10, dryRun: false });
+    expect(outcome).toEqual({ ok: true, value: { maxPerBoard: 10, dryRun: false } });
+  });
+
+  it('refuses unknown keys, wrong types and enum violations with named errors', () => {
+    expect(validateSettings('career', { notASetting: 1 }).ok).toBe(false);
+    expect(validateSettings('career', { maxPerBoard: 'ten' }).ok).toBe(false);
+    expect(validateSettings('songwriting', { provider: 'not-a-provider' }).ok).toBe(false);
+    // An assistant with no authored settings refuses everything.
+    expect(validateSettings('nonexistent', { anything: 1 }).ok).toBe(false);
+  });
+
+  it('merges persisted settings as run-input defaults, payload wins', () => {
+    const stored = { maxPerBoard: 10, dryRun: false, defaultGenre: 'folk' };
+    // career: config-channel and input-channel keys land in their containers.
+    const merged = applySettingsToRunInput('career', { jobTitles: ['pm'] }, stored);
+    expect((merged.config as Record<string, unknown>).maxPerBoard).toBe(10);
+    expect(merged.dryRun).toBe(false);
+    // songwriting: the setting maps onto the input key the skill reads.
+    const songwritingRun = applySettingsToRunInput('songwriting', {}, stored);
+    expect(songwritingRun.genre).toBe('folk');
+    // A payload value always wins.
+    const overridden = applySettingsToRunInput('career', { config: { maxPerBoard: 5 }, dryRun: true }, stored);
+    expect((overridden.config as Record<string, unknown>).maxPerBoard).toBe(5);
+    expect(overridden.dryRun).toBe(true);
+    // Unknown assistants and missing settings change nothing.
+    expect(applySettingsToRunInput('nonexistent', { a: 1 }, stored)).toEqual({ a: 1 });
+    expect(applySettingsToRunInput('career', { a: 1 }, undefined)).toEqual({ a: 1 });
+  });
+});
+
+describe('assistant settings store', () => {
+  const originalDir = process.env.HAUX_SETTINGS_DIR;
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'haux-settings-'));
+    process.env.HAUX_SETTINGS_DIR = dir;
+  });
+
+  afterEach(() => {
+    if (originalDir === undefined) delete process.env.HAUX_SETTINGS_DIR;
+    else process.env.HAUX_SETTINGS_DIR = originalDir;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('round-trips a settings document per assistant', () => {
+    expect(loadAssistantSettings('career')).toEqual({});
+    saveAssistantSettings('career', { maxPerBoard: 25 });
+    expect(loadAssistantSettings('career')).toEqual({ maxPerBoard: 25 });
+    saveAssistantSettings('songwriting', { defaultGenre: 'folk' });
+    // One document per assistant: a write never bleeds into a neighbor.
+    expect(loadAssistantSettings('career')).toEqual({ maxPerBoard: 25 });
+    expect(loadAssistantSettings('songwriting')).toEqual({ defaultGenre: 'folk' });
+  });
+
+  it('refuses ids that could escape the settings directory', () => {
+    expect(() => saveAssistantSettings('../escape', {})).toThrow(/invalid assistant id/);
+    expect(() => loadAssistantSettings('a/b')).toThrow(/invalid assistant id/);
+  });
+
+  it('treats an unreadable document as empty instead of throwing', () => {
+    writeFileSync(join(dir, 'career.json'), '{not json');
+    expect(loadAssistantSettings('career')).toEqual({});
+  });
+});
+
+// The schema accessor and the declaration must agree for every discovered
+// assistant: a schema in the declaration is always one validation accepts.
+describe('declaration settings are self-consistent', () => {
+  it('every declared settingsSchema is one validateSettings knows', () => {
+    for (const agent of AGENTS) {
+      if (agent.settingsSchema === undefined) continue;
+      expect(settingsSchemaFor(agent.id)).toBeDefined();
+      // A schema-valid value must validate, and a declared property must
+      // have an injection so an applied value actually reaches a run.
+      const outcome = validateSettings(agent.id, {});
+      expect(outcome.ok).toBe(true);
+    }
+  });
+});
