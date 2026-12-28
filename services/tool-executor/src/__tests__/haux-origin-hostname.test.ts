@@ -1,29 +1,19 @@
 /**
- * Haux origin hostname validation (OD-54 follow-up F8).
+ * Haux origin validation.
  *
- * The rework's SSRF guard checked IP literals only, so an internal DNS name
- * (https://vault:4000) passed and would be fetched with the tenant's
- * registration token attached. The guard now resolves the hostname and
- * refuses private/reserved/link-local answers before any Haux call. DNS is
- * mocked — these tests pin the classification and the guard's decisions, not
- * the OS resolver.
+ * The OD-52 base commit (67466c38) retired the async DNS-resolution SSRF
+ * guard: the integration is runtime by design — a tenant can point stage7 at
+ * any Haux server it can reach, and egress policy belongs in the network
+ * layer, not in this app's configuration. assertSafeHauxOrigin is therefore
+ * synchronous and validates URL shape only. The isPrivateAddress
+ * classification table is still pinned (the util remains for other callers);
+ * the origin tests below pin the current shape contract, not the retired
+ * guard.
  */
-
-const resolveHostnameAddressesMock = jest.fn();
-
-jest.mock('../utils/hostname', () => ({
-  ...jest.requireActual('../utils/hostname'),
-  resolveHostnameAddresses: (...args: unknown[]) => resolveHostnameAddressesMock(...args),
-}));
 
 import { isPrivateAddress } from '../utils/hostname';
 import { assertSafeHauxOrigin } from '../routes/haux-connection';
-
-beforeEach(() => {
-  resolveHostnameAddressesMock.mockReset();
-  // Default: the host resolves to a public address (the happy path).
-  resolveHostnameAddressesMock.mockResolvedValue(['93.184.216.34']);
-});
+import { Stage7Error } from '@stage7/shared';
 
 describe('isPrivateAddress: the classification table', () => {
   it('refuses this-host, loopback, private, CGNAT, metadata, benchmarking, multicast', () => {
@@ -59,37 +49,31 @@ describe('isPrivateAddress: the classification table', () => {
   });
 });
 
-describe('assertSafeHauxOrigin: hostname forms', () => {
-  it('refuses a vault:4000-style internal DNS name that resolves private', async () => {
-    resolveHostnameAddressesMock.mockResolvedValue(['10.0.0.5']);
-    await expect(assertSafeHauxOrigin('https://vault:4000')).rejects.toMatchObject({ statusCode: 400 });
-    expect(resolveHostnameAddressesMock).toHaveBeenCalledWith('vault');
+describe('assertSafeHauxOrigin: origin shape contract', () => {
+  it('accepts a bare https origin and strips a trailing slash', () => {
+    expect(assertSafeHauxOrigin('https://haux.example.com')).toBe('https://haux.example.com');
+    expect(assertSafeHauxOrigin('https://haux.example.com/')).toBe('https://haux.example.com');
   });
 
-  it('refuses an internal name even when only one of several answers is private', async () => {
-    resolveHostnameAddressesMock.mockResolvedValue(['93.184.216.34', '192.168.1.10']);
-    await expect(assertSafeHauxOrigin('https://haux.internal')).rejects.toMatchObject({ statusCode: 400 });
+  it('accepts the localhost alias for a self-hosted local Haux', () => {
+    expect(assertSafeHauxOrigin('http://localhost:5173/')).toBe('http://localhost:5173');
   });
 
-  it('refuses a host that does not resolve', async () => {
-    resolveHostnameAddressesMock.mockRejectedValue(new Error('ENOTFOUND'));
-    await expect(assertSafeHauxOrigin('https://no-such-host.example')).rejects.toMatchObject({
-      statusCode: 400,
-      message: expect.stringContaining('does not resolve'),
-    });
+  it('refuses a value that is not a URL', () => {
+    expect(() => assertSafeHauxOrigin('not a url')).toThrow(Stage7Error);
   });
 
-  it('allows a public hostname without consulting the literal checks', async () => {
-    await expect(assertSafeHauxOrigin('https://haux.example.com')).resolves.toBe('https://haux.example.com');
+  it('refuses a path, query, or fragment on the origin', () => {
+    expect(() => assertSafeHauxOrigin('https://haux.example.com/v1')).toThrow(Stage7Error);
+    expect(() => assertSafeHauxOrigin('https://haux.example.com/?x=1')).toThrow(Stage7Error);
+    expect(() => assertSafeHauxOrigin('https://haux.example.com/#frag')).toThrow(Stage7Error);
   });
 
-  it('allows the localhost alias (http, self-hosted local Haux) without DNS', async () => {
-    await expect(assertSafeHauxOrigin('http://localhost:5173/')).resolves.toBe('http://localhost:5173');
-    expect(resolveHostnameAddressesMock).not.toHaveBeenCalled();
+  it('refuses non-http protocols', () => {
+    expect(() => assertSafeHauxOrigin('ftp://haux.example.com')).toThrow(Stage7Error);
   });
 
-  it('still refuses private IP literals before any DNS work', async () => {
-    await expect(assertSafeHauxOrigin('http://169.254.169.254:8080')).rejects.toMatchObject({ statusCode: 400 });
-    expect(resolveHostnameAddressesMock).not.toHaveBeenCalled();
+  it('refuses embedded credentials', () => {
+    expect(() => assertSafeHauxOrigin('https://user:pass@haux.example.com')).toThrow(Stage7Error);
   });
 });

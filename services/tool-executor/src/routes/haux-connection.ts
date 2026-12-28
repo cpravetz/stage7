@@ -40,6 +40,7 @@ import {
   HAUX_SETTINGS_DOC_ID,
   artifactsBaseUrl,
   readHauxTenantConfig,
+  readHauxHookSecret,
 } from '../haux/tenant-config';
 import { AGENTS } from '../haux/agent-declarations';
 import { startHauxChannel, DECLARATION } from '../haux/adapter';
@@ -84,12 +85,15 @@ export function assertSafeHauxOrigin(rawOrigin: string): string {
   return origin;
 }
 
-/** Call one of Haux's lifecycle routes with the tenant's registration token. */
+/** Call one of Haux's lifecycle routes with the tenant's registration token.
+ * `method` defaults to POST (register/revoke/rotate); the adapter-surface
+ * declaration route passes PUT to match Haux's PUT /connections/:id/agents. */
 async function hauxLifecycleCall(
   origin: string,
   path: string,
   registrationToken: string,
   body?: Record<string, unknown>,
+  method: 'POST' | 'PUT' = 'POST',
 ): Promise<{ status: number; payload: Record<string, unknown> }> {
   // Haux's Fastify rejects a JSON content-type with an empty body
   // (FST_ERR_CTP_EMPTY_JSON_BODY) before the route handler runs, so the
@@ -98,7 +102,7 @@ async function hauxLifecycleCall(
   let response: Response;
   try {
     response = await httpRequest(`${origin}${path}`, {
-      method: 'POST',
+      method,
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
         Authorization: `Bearer ${registrationToken}`,
@@ -389,8 +393,10 @@ router.get('/connection', asyncHandler(async (req, res) => {
 }));
 
 /** Declare (or update) the agent declaration on Haux. Uses the connection
- * secret. Publishes the full declaration — agents, commands, inputSchema,
- * coverage — so Haux knows what stage7 can do and how it starts runs. */
+ * secret — Haux's PUT /v1/connections/:id/agents is an adapter-surface route
+ * keyed on the connection key, not the registration token. Publishes the full
+ * declaration — agents, commands, inputSchema, coverage — so Haux knows what
+ * stage7 can do and how it starts runs. */
 router.put('/connection/agents', asyncHandler(async (req, res) => {
   const tenantId = requestTenantId(req);
   if (!tenantId) {
@@ -400,14 +406,21 @@ router.put('/connection/agents', asyncHandler(async (req, res) => {
   if (!config) {
     throw new Stage7Error('No Haux connection is configured for this tenant', 404);
   }
-  const registrationToken = await requireRegistrationToken(tenantId);
+  const hookSecret = await readHauxHookSecret(tenantId);
+  if (!hookSecret) {
+    throw new Stage7Error(
+      'The Haux hook secret cannot be read from the vault; the agent declaration cannot be published',
+      409,
+    );
+  }
   const origin = hauxOriginFor(config.hauxOrigin);
 
   const declarationResult = await hauxLifecycleCall(
     origin,
     `/v1/connections/${encodeURIComponent(config.connectionId)}/agents`,
-    registrationToken,
+    hookSecret,
     DECLARATION as unknown as Record<string, unknown>,
+    'PUT',
   );
   if (declarationResult.status !== 200) {
     res.status(502).json({

@@ -68,15 +68,24 @@ export function parseHauxTenantConfig(data: unknown): HauxTenantConfig | null {
   return { connectionId, hookUrl, ...(hauxOrigin ? { hauxOrigin } : {}) };
 }
 
+/** Why a tenant config read came back empty. */
+export type HauxConfigReadStatus = 'configured' | 'unconfigured' | 'unavailable';
+
+export interface HauxConfigReadResult {
+  status: HauxConfigReadStatus;
+  config: HauxTenantConfig | null;
+}
+
 /**
- * Read the tenant's Haux connection settings document from the artifacts
- * service. Null when unconfigured, the service is unreachable, or the record
- * is malformed — a config read never throws into the push path.
+ * Read the tenant's config with the empty cause distinguished: boot needs it
+ * because the two empties want opposite treatment — 'unconfigured' is the
+ * tenant's choice (do not retry, do not warn beyond a line), while
+ * 'unavailable' is a transient outage of artifacts/vault at boot (retry —
+ * a one-shot read that fails during compose startup would leave the channel
+ * closed until the next register/rotate even though the tenant configured
+ * everything correctly).
  */
-export async function readHauxTenantConfig(tenantId: string): Promise<HauxTenantConfig | null> {
-  // The by-id GET, not POST /search: the search route maps every filter key
-  // to data.<key>, and the settings document's id is top-level — a search on
-  // { id } would query data.id and never match.
+export async function readHauxTenantConfigWithStatus(tenantId: string): Promise<HauxConfigReadResult> {
   const target = new URL(
     `/api/artifacts/documents/${encodeURIComponent(HAUX_SETTINGS_DOC_ID)}?tenantId=${encodeURIComponent(tenantId)}`,
     artifactsBaseUrl(),
@@ -86,20 +95,32 @@ export async function readHauxTenantConfig(tenantId: string): Promise<HauxTenant
       method: 'GET',
       timeoutMs: interServiceTimeoutMs(),
     });
-    if (response.status === 404) return null;
+    if (response.status === 404) return { status: 'unconfigured', config: null };
     if (!response.ok) {
       logger.warn({ tenantId, status: response.status }, 'Haux tenant config read failed');
-      return null;
+      return { status: 'unavailable', config: null };
     }
     const doc = (await response.json()) as { data?: unknown };
-    return parseHauxTenantConfig(doc?.data) ?? null;
+    const config = parseHauxTenantConfig(doc?.data);
+    return config
+      ? { status: 'configured', config }
+      : { status: 'unconfigured', config: null };
   } catch (err) {
     logger.warn(
       { tenantId, err: err instanceof Error ? err.message : String(err) },
       'Haux tenant config read failed',
     );
-    return null;
+    return { status: 'unavailable', config: null };
   }
+}
+
+/**
+ * Read the tenant's Haux connection settings document from the artifacts
+ * service. Null when unconfigured, the service is unreachable, or the record
+ * is malformed — a config read never throws into the push path.
+ */
+export async function readHauxTenantConfig(tenantId: string): Promise<HauxTenantConfig | null> {
+  return (await readHauxTenantConfigWithStatus(tenantId)).config;
 }
 
 /**
