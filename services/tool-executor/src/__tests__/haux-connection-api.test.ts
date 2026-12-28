@@ -161,6 +161,18 @@ describe('register: POST /connection', () => {
     expect(regBody.agents[0].purpose).toBeTruthy();
     expect(regBody.agents[0].inputSchema).toBeTruthy();
 
+    // The populated declaration fields reach the registration wire: the
+    // career agent carries its catalog tool ids and its authored settings
+    // schema, so Haux's /setup can render both.
+    const regCareer = regBody.agents.find((a: { id: string }) => a.id === 'career');
+    expect(regCareer).toBeDefined();
+    expect(Array.isArray(regCareer.tools)).toBe(true);
+    expect(regCareer.tools).toContain('career-job-discovery-fit-ranking');
+    expect(regCareer.settingsSchema).toMatchObject({ type: 'object' });
+    expect(Object.keys(regCareer.settingsSchema.properties)).toEqual(
+      expect.arrayContaining(['maxPerBoard', 'autoApplyThreshold', 'dryRun']),
+    );
+
     // The settings document carries the full hook URL — no derivation.
     const docCall = httpRequestMock.mock.calls.find(([url, init]) =>
       String(url).includes('/api/artifacts/documents') && (init as { method?: string })?.method === 'POST');

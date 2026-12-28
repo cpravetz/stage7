@@ -6,6 +6,10 @@
 // `accepted` then `completed`/`failed` with the actual outcome, and posts
 // results back via POST /v1/connections/:id/channel.
 
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
 const postResultMock = jest.fn();
 const executeOrRequestCredentialsMock = jest.fn();
 
@@ -249,6 +253,83 @@ describe('Haux backend channel', () => {
 
       const failed = postedResults('cmd-fail');
       expect(failed[failed.length - 1]).toMatchObject({ commandId: 'cmd-fail', status: 'failed' });
+    });
+  });
+
+  // The settings round trip: Haux writes settings with `agent.update`
+  // commands; stage7 validates against the authored schema, persists them,
+  // and reports the settings now in force.
+  describe('agent.update (settings round trip)', () => {
+    let settingsDir: string;
+
+    beforeEach(() => {
+      settingsDir = mkdtempSync(join(tmpdir(), 'haux-channel-settings-'));
+      process.env.HAUX_SETTINGS_DIR = settingsDir;
+    });
+
+    afterEach(() => {
+      delete process.env.HAUX_SETTINGS_DIR;
+      rmSync(settingsDir, { recursive: true, force: true });
+    });
+
+    async function sendAgentUpdate(commandId: string, payload: unknown): Promise<void> {
+      await startHauxChannel(ORIGIN, CONNECTION_ID, SECRET);
+      postFrame({
+        kind: 'command',
+        command: { commandId, type: 'agent.update', agentId: 'career', payload },
+      });
+      await flush();
+    }
+
+    it('accepts, persists, and acknowledges valid settings', async () => {
+      await sendAgentUpdate('cmd-settings', { settings: { maxPerBoard: 10, dryRun: false } });
+
+      const results = postedResults('cmd-settings');
+      expect(results[0]).toMatchObject({ commandId: 'cmd-settings', status: 'accepted' });
+      expect(results[1]).toMatchObject({
+        commandId: 'cmd-settings',
+        status: 'completed',
+        result: { settings: { maxPerBoard: 10, dryRun: false } },
+      });
+      // The settings actually persisted to the assistant's document.
+      expect(JSON.parse(readFileSync(join(settingsDir, 'career.json'), 'utf8'))).toEqual({
+        maxPerBoard: 10,
+        dryRun: false,
+      });
+    });
+
+    it('refuses invalid values without persisting', async () => {
+      await sendAgentUpdate('cmd-invalid', { settings: { maxPerBoard: 'ten' } });
+      expect(postedResults('cmd-invalid')[1]).toMatchObject({ status: 'failed', error: /maxPerBoard/ });
+      expect(existsSync(join(settingsDir, 'career.json'))).toBe(false);
+
+      await sendAgentUpdate('cmd-unknown-key', { settings: { notASetting: 1 } });
+      expect(postedResults('cmd-unknown-key')[1]).toMatchObject({ status: 'failed', error: /notASetting/ });
+
+      await sendAgentUpdate('cmd-no-settings', { something: 'else' });
+      expect(postedResults('cmd-no-settings')[1]).toMatchObject({ status: 'failed', error: /settings/ });
+    });
+
+    it('applies persisted settings as defaults on a later run.start, payload wins', async () => {
+      executeOrRequestCredentialsMock.mockResolvedValue({ status: 'completed', output: {}, error: undefined });
+      await sendAgentUpdate('cmd-store', { settings: { maxPerBoard: 10, dryRun: false } });
+
+      await startHauxChannel(ORIGIN, CONNECTION_ID, SECRET);
+      postFrame({
+        kind: 'command',
+        command: {
+          commandId: 'cmd-run',
+          type: 'run.start',
+          agentId: 'career',
+          payload: { toolId: 'career-test', input: { config: { maxPerBoard: 5 } } },
+        },
+      });
+      await flush();
+
+      const runInput = executeOrRequestCredentialsMock.mock.calls.at(-1)![1] as Record<string, unknown>;
+      // Stored setting applied where the payload left it unset; payload value kept.
+      expect((runInput.config as Record<string, unknown>).maxPerBoard).toBe(5);
+      expect(runInput.dryRun).toBe(false);
     });
   });
 });
