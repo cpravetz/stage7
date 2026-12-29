@@ -17,6 +17,10 @@ What you get at the end:
   reason text — when a run is aborted pending approval or parked on missing credentials.
 - A global **Open Haux** entry in stage7's sidebar that opens the Watch standalone.
   There is no per-assistant Haux tab or embed anymore.
+- Haux's agent screen and Setup list the assistant's canonical skills as
+  **capabilities**. The Start screen offers human-readable actions with each
+  skill's own input schema; it no longer asks people to choose a tool ID or
+  complete an opaque input box.
 
 No prompt text, skill input/output, or credentials ever leave stage7: hook payloads
 carry ids, tool names, status, wait reason text, and timestamps only.
@@ -82,6 +86,12 @@ Both must share one absolute origin (https outside loopback). The default
 sets it to its public https origin. The same value is used at registration and on
 every declaration update, so an update cannot silently drop it.
 
+The Haux connection itself (origin + hook URL + secret) is a tenant setting entered
+in Settings → Haux Connection and stored in the tenant's settings document — it is
+not an environment variable. `http` works for the connection origin in local dev
+(`http://localhost:5173`); the https-outside-loopback rule is Haux's validation of
+the auth page URLs (`userAuth`), not of the connection origin.
+
 What this means in practice:
 
 - The pages are dedicated and standalone. `/login` posts to stage7's auth service
@@ -121,6 +131,36 @@ stored vault-encrypted and never touches a shell or `.env`.
 - Assistant display names on the Watch come from each assistant's registry manifest
   (`assistant.json`'s `name`), carried per-event by the emission path — no per-assistant
   registration step exists or is needed.
+
+### 3.1 Skills and skill configuration
+
+The registration and full declaration publish canonical skills as `capabilities`,
+with stable IDs, names, descriptions, `enabled`, and a `settingsSchema` when safe
+configuration fields exist. The same skills are published as `actions`, with their
+human-readable names and action-specific `inputSchema`; `tools` remains a legacy
+fallback list that also includes lower-order tools. `capability.set` is declared
+when an assistant has canonical skills. Haux sends `{ capabilityId, enabled?,
+settings? }`: stage7 validates the fields, persists the change per tenant and
+assistant, and confirms the effective state. Disabled skills refuse Haux-started
+runs; other runs are unaffected. Settings are merged as defaults on Haux-started
+runs, and explicit action input wins. Existing `agent.update` settings remain
+supported; capability-specific changes take precedence for the same setting.
+
+Haux's configuration UI supports leaf settings (strings, numbers and booleans).
+Secret-backed fields, nested objects and arrays are not exposed as capability
+settings: they remain in stage7's existing configuration/vault surfaces. Stage7
+presentation annotations are translated into standard Haux schema fields; action
+forms preserve nested structured input and convert primitive lists entered as
+comma-separated text into arrays. Unsupported schema constructs are reported
+rather than silently stripped.
+
+The full declaration is published at registration, restart and secret rotation;
+explicit updates use `POST /api/tool-executor/haux/connection/declaration`
+(`PUT /connection/agents` remains an alias). Capability state is stored under
+`HAUX_SETTINGS_DIR` (default `/tmp/stage7-haux-settings`); mount a durable path
+if it must survive tool-executor restarts.
+Haux accepts optional schedule instructions, but stage7 does not currently declare
+or handle `schedule.set`; it does not advertise schedule configuration it cannot apply.
 
 ## 4. Configure stage7
 
@@ -308,7 +348,12 @@ or "Ingress — demo" engagements.
   from the on-disk registry manifests.
 - `services/tool-executor/src/haux/adapter.ts` — builds the published
   declaration, including the `userAuth` login/logout URLs from
-  `STAGE7_PUBLIC_ORIGIN`.
+  `STAGE7_PUBLIC_ORIGIN`, and handles skill configuration commands.
+- `services/tool-executor/src/haux/agent-declarations.ts` and
+  `services/tool-executor/src/haux/skill-contract.ts` — discover canonical skills
+  and translate their authored inputs and safe configuration for Haux.
+- `services/tool-executor/src/haux/assistant-settings-store.ts` — persists
+  tenant/assistant/capability configuration independently of legacy agent settings.
 - `services/tool-executor/src/routes/haux-connection.ts` — the tenant-scoped
   register/rotate/remove API and the declaration publish (OD-54 D2). Registration
   carries the agent list and `userAuth`; the full declaration (coverage,

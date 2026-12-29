@@ -157,7 +157,7 @@ describe('register: POST /connection', () => {
     const regBody = JSON.parse((hauxRegCall?.[1] as { body: string }).body);
     expect(Array.isArray(regBody.agents)).toBe(true);
     expect(regBody.agents.length).toBeGreaterThan(0);
-    expect(regBody.agents[0].commands).toEqual(['run.start']);
+    expect(regBody.agents[0].commands).toEqual(['run.start', 'capability.set']);
     expect(regBody.agents[0].purpose).toBeTruthy();
     expect(regBody.agents[0].inputSchema).toBeTruthy();
 
@@ -169,6 +169,8 @@ describe('register: POST /connection', () => {
     expect(Array.isArray(regCareer.tools)).toBe(true);
     expect(regCareer.tools).toContain('career-job-discovery-fit-ranking');
     expect(regCareer.settingsSchema).toMatchObject({ type: 'object' });
+    expect(regCareer.capabilities).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'career-job-discovery-fit-ranking', name: 'Job Search & Fit Ranking' })]));
+    expect(regCareer.actions).toEqual(expect.arrayContaining([expect.objectContaining({ toolId: 'career-job-discovery-fit-ranking', inputSchema: expect.objectContaining({ type: 'object' }) })]));
     expect(Object.keys(regCareer.settingsSchema.properties)).toEqual(
       expect.arrayContaining(['maxPerBoard', 'autoApplyThreshold', 'dryRun']),
     );
@@ -217,6 +219,15 @@ describe('register: POST /connection', () => {
 
     expect(res.status).toBe(403);
     expect(res.body.error).toContain('Haux refused the registration (HTTP 403)');
+    expect(upsertVaultSecretByNameMock).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a Haux declaration validation field as 422 without saving secrets', async () => {
+    httpRequestMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'invalid_body', detail: 'career.actions[0].inputSchema' }), { status: 422 }));
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).post('/api/tool-executor/haux/connection').send({ registrationToken: REG_TOKEN, hauxOrigin: ORIGIN });
+    expect(res.status).toBe(422);
+    expect(res.body.detail).toBe('career.actions[0].inputSchema');
     expect(upsertVaultSecretByNameMock).not.toHaveBeenCalled();
   });
 

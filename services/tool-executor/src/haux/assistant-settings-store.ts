@@ -13,6 +13,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import logger from '../utils/logger';
+import type { HauxCapability } from './skill-contract';
 
 const DEFAULT_SETTINGS_DIR = '/tmp/stage7-haux-settings';
 
@@ -53,4 +54,47 @@ export function saveAssistantSettings(assistantId: string, settings: Record<stri
   const tmp = `${file}.tmp`;
   writeFileSync(tmp, JSON.stringify(settings, null, 2), 'utf8');
   renameSync(tmp, file);
+}
+
+export interface CapabilityState {
+  enabled?: boolean;
+  settings?: Record<string, unknown>;
+}
+
+function capabilityPath(tenantId: string, assistantId: string, capabilityId: string): string {
+  const dir = process.env.HAUX_SETTINGS_DIR || DEFAULT_SETTINGS_DIR;
+  return join(dir, 'capabilities', encodeURIComponent(tenantId), safeAssistantId(assistantId), `${safeAssistantId(capabilityId)}.json`);
+}
+
+export function loadCapabilityState(tenantId: string, assistantId: string, capabilityId: string): CapabilityState {
+  const file = capabilityPath(tenantId, assistantId, capabilityId);
+  try {
+    if (!existsSync(file)) return {};
+    const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      const state = value as Record<string, unknown>;
+      return {
+        ...(typeof state.enabled === 'boolean' ? { enabled: state.enabled } : {}),
+        ...(state.settings !== null && typeof state.settings === 'object' && !Array.isArray(state.settings) ? { settings: state.settings as Record<string, unknown> } : {}),
+      };
+    }
+    logger.warn({ file }, 'Haux capability settings document is not an object');
+  } catch (err) {
+    logger.warn({ file, err: err instanceof Error ? err.message : String(err) }, 'Haux capability settings unreadable');
+  }
+  return {};
+}
+
+export function saveCapabilityState(tenantId: string, assistantId: string, capabilityId: string, state: CapabilityState): void {
+  const file = capabilityPath(tenantId, assistantId, capabilityId);
+  mkdirSync(join(file, '..'), { recursive: true });
+  const tmp = `${file}.tmp`;
+  writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
+  renameSync(tmp, file);
+}
+
+export function declaredCapability(capability: HauxCapability, tenantId: string | undefined, assistantId: string): HauxCapability {
+  if (!tenantId) return capability;
+  const state = loadCapabilityState(tenantId, assistantId, capability.id);
+  return { ...capability, ...(state.enabled !== undefined ? { enabled: state.enabled } : {}) };
 }

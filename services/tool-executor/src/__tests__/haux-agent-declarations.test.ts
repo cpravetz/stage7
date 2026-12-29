@@ -13,6 +13,7 @@ import { AGENTS, discoverAssistants } from '../haux/agent-declarations';
 import { applySettingsToRunInput, settingsSchemaFor, validateSettings } from '../haux/assistant-settings';
 import { loadAssistantSettings, saveAssistantSettings } from '../haux/assistant-settings-store';
 import { DECLARATION } from '../haux/adapter';
+import { coerceActionInput, hauxActionSchema, hauxSettingsSchema } from '../haux/skill-contract';
 // Imported for its side effect: adapter shares this module instance.
 import '../utils/sharedInstance';
 
@@ -66,9 +67,37 @@ describe('Haux agent declarations — tools and settings', () => {
     expect(declaredCareer?.tools).toEqual(career?.tools);
     expect(declaredCareer?.settingsSchema).toEqual(career?.settingsSchema);
     // The connection contract is untouched.
-    expect(declaredCareer?.commands).toEqual(['run.start']);
+    expect(declaredCareer?.commands).toEqual(['run.start', 'capability.set']);
     expect(DECLARATION.connectionCommands).toEqual(['run.start']);
     expect(DECLARATION.coverage).toBe('partial');
+  });
+
+  it('declares canonical skills as capabilities and actions, never opaque action inputs', () => {
+    expect(career?.capabilities).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'career-job-discovery-fit-ranking', name: 'Job Search & Fit Ranking', enabled: true, settingsSchema: expect.objectContaining({ properties: expect.objectContaining({ maxPerBoard: expect.anything() }) }) }),
+    ]));
+    expect(career?.capabilities?.some((capability) => capability.id === 'career-job-discovery')).toBe(false);
+    const action = career?.actions?.find((entry) => entry.id === 'career-job-discovery-fit-ranking');
+    expect(action).toMatchObject({ name: 'Job Search & Fit Ranking', toolId: 'career-job-discovery-fit-ranking', inputSchema: { type: 'object', properties: { jobTitles: { type: 'array', items: { type: 'string' } } } } });
+    expect(action?.inputSchema).not.toHaveProperty('properties.profileId.format');
+    expect(songwriting?.capabilities?.find((entry) => entry.id === 'songwriter_genre_trend_evaluator')).toMatchObject({
+      settingsSchema: { properties: { defaultGenre: expect.anything(), provider: expect.anything(), updateCadence: expect.anything() } },
+    });
+    expect(songwriting?.capabilities?.find((entry) => entry.id === 'songwriter_genre_trend_evaluator')?.settingsSchema?.properties).not.toHaveProperty('apiKey');
+    expect(songwriting?.actions?.find((entry) => entry.id === 'songwriter_genre_trend_evaluator')).toMatchObject({ name: 'Songwriter Genre & Market Trend Fit Evaluator', inputSchema: { required: ['genre'] } });
+  });
+
+  it('translates known stage7 schema annotations and primitive lists without stripping unknown keywords', () => {
+    const schema = hauxActionSchema({
+      type: 'object', properties: {
+        list: { type: 'array', items: { type: 'string' }, minItems: 1, title: 'List', hint: 'help' },
+      },
+    });
+    expect(schema?.properties?.list).toEqual({ type: 'array', title: 'List', items: { type: 'string' } });
+    expect(coerceActionInput({ list: 'folk, pop' }, schema)).toEqual({ list: ['folk', 'pop'] });
+    expect(coerceActionInput({ list: '["rock"]' }, schema)).toEqual({ list: ['rock'] });
+    expect(() => hauxActionSchema({ type: 'object', properties: { bad: { type: 'string', inventedKeyword: true } } })).toThrow(/inventedKeyword/);
+    expect(hauxSettingsSchema({ type: 'object', properties: { safe: { type: 'string' }, secret: { type: 'string', envVar: 'SECRET' }, nested: { type: 'object' } } })).toEqual({ type: 'object', properties: { safe: { type: 'string' } } });
   });
 });
 

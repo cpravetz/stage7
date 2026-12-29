@@ -53,7 +53,9 @@ jest.mock('ws', () => {
 jest.mock('../utils/sharedInstance', () => ({
   toolRegistry: {
     get: (id: string) =>
-      id === 'career-test' ? { id: 'career-test', name: 'Career Test', inputSchema: {} } : null,
+      id === 'career-test' ? { id: 'career-test', name: 'Career Test', inputSchema: {} } :
+      id === 'career-job-discovery-fit-ranking' ? { id, name: 'Job Search & Fit Ranking', inputSchema: {}, externalConfig: { prior: true } } :
+      id === 'songwriter_genre_trend_evaluator' ? { id, name: 'Songwriter Genre & Market Trend Fit Evaluator', inputSchema: {} } : null,
   },
   executor: { executeOrRequestCredentials: (...args: unknown[]) => executeOrRequestCredentialsMock(...args) },
 }));
@@ -108,14 +110,14 @@ describe('Haux backend channel', () => {
   });
 
   describe('declaration', () => {
-    it('declares only run.start and partial coverage', () => {
+    it('declares run.start and capability.set with partial coverage', () => {
       expect(DECLARATION.connectionCommands).toEqual(['run.start']);
       expect(DECLARATION.coverage).toBe('partial');
       for (const agent of DECLARATION.agents) {
-        expect(agent.commands).toEqual(['run.start']);
+        expect(agent.commands).toEqual(agent.capabilities?.length ? ['run.start', 'capability.set'] : ['run.start']);
         expect(agent.purpose).toBeTruthy();
         expect(agent.reports).toEqual([]);
-        expect(agent.inputSchema).toBeTruthy();
+        if (agent.actions?.length) expect(agent.inputSchema).toBeTruthy();
       }
     });
 
@@ -124,7 +126,7 @@ describe('Haux backend channel', () => {
       expect(career).toBeDefined();
       expect(career?.name).toBe('Career & Executive Search Assistant');
       expect(career?.purpose).toBeTruthy();
-      expect(career?.commands).toEqual(['run.start']);
+      expect(career?.commands).toEqual(['run.start', 'capability.set']);
     });
   });
 
@@ -334,6 +336,60 @@ describe('Haux backend channel', () => {
         dryRun: false,
       });
     });
+
+      describe('capability.set (skill configuration)', () => {
+        let settingsDir: string;
+
+        beforeEach(() => {
+          settingsDir = mkdtempSync(join(tmpdir(), 'haux-capability-'));
+          process.env.HAUX_SETTINGS_DIR = settingsDir;
+        });
+
+        afterEach(() => {
+          delete process.env.HAUX_SETTINGS_DIR;
+          rmSync(settingsDir, { recursive: true, force: true });
+        });
+
+        async function send(commandId: string, type: string, agentId: string, payload: unknown) {
+          await startHauxChannel(ORIGIN, CONNECTION_ID, SECRET, 'tenant-skill');
+          postFrame({ kind: 'command', command: { commandId, type, agentId, payload } });
+          await flush();
+        }
+
+        it('persists settings, applies them to the actual skill, and refuses disabled runs', async () => {
+          executeOrRequestCredentialsMock.mockResolvedValue({ status: 'completed', output: {} });
+          await send('skill-config', 'capability.set', 'career', { capabilityId: 'career-job-discovery-fit-ranking', settings: { maxPerBoard: 12, dryRun: false } });
+          expect(postedResults('skill-config')[1]).toMatchObject({ status: 'completed', result: { capability: { id: 'career-job-discovery-fit-ranking', settings: { maxPerBoard: 12, dryRun: false } } } });
+          await send('skill-run', 'run.start', 'career', { toolId: 'career-job-discovery-fit-ranking', input: { jobTitles: 'engineer, manager', dryRun: true } });
+          const args = executeOrRequestCredentialsMock.mock.calls.at(-1)!;
+          expect(args[0]).toMatchObject({ externalConfig: { prior: true, maxPerBoard: 12, dryRun: false } });
+          expect(args[1]).toEqual({ jobTitles: ['engineer', 'manager'], dryRun: true, config: { maxPerBoard: 12 } });
+          await send('skill-disable', 'capability.set', 'career', { capabilityId: 'career-job-discovery-fit-ranking', enabled: false });
+          expect(postedResults('skill-disable')[1]).toMatchObject({ status: 'completed', result: { capability: { enabled: false } } });
+          await send('skill-disabled-run', 'run.start', 'career', { toolId: 'career-job-discovery-fit-ranking', input: {} });
+          expect(postedResults('skill-disabled-run')[1]).toMatchObject({ status: 'failed', error: /disabled/ });
+          expect(executeOrRequestCredentialsMock).toHaveBeenCalledTimes(1);
+        });
+
+        it('refuses invalid and unknown settings without saving; aliases share the canonical capability', async () => {
+          await send('skill-invalid', 'capability.set', 'career', { capabilityId: 'career-job-discovery-fit-ranking', settings: { maxPerBoard: 'wrong' } });
+          expect(postedResults('skill-invalid')[1]).toMatchObject({ status: 'failed', error: /maxPerBoard/ });
+          await send('skill-unknown', 'capability.set', 'career', { capabilityId: 'missing', enabled: true });
+          expect(postedResults('skill-unknown')[1]).toMatchObject({ status: 'failed', error: /unknown capability/ });
+          await send('song-config', 'capability.set', 'songwriter', { capabilityId: 'songwriter_genre_trend_evaluator', settings: { defaultGenre: 'folk' } });
+          expect(postedResults('song-config')[1]).toMatchObject({ status: 'completed', result: { capability: { settings: { defaultGenre: 'folk' } } } });
+          expect(existsSync(join(settingsDir, 'capabilities', 'tenant-skill', 'songwriting', 'songwriter_genre_trend_evaluator.json'))).toBe(true);
+        });
+
+        it('keeps a capability change scoped to its connection tenant', async () => {
+          await send('skill-tenant', 'capability.set', 'career', { capabilityId: 'career-job-discovery-fit-ranking', enabled: false });
+          await startHauxChannel(ORIGIN, 'conn_other', SECRET, 'tenant-other');
+          executeOrRequestCredentialsMock.mockResolvedValue({ status: 'completed', output: {} });
+          postFrame({ kind: 'command', command: { commandId: 'skill-other', type: 'run.start', agentId: 'career', payload: { toolId: 'career-job-discovery-fit-ranking', input: {} } } });
+          await flush();
+          expect(executeOrRequestCredentialsMock).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined, expect.objectContaining({ context: { tenantId: 'tenant-other' } }));
+        });
+      });
 
     it('refuses invalid values without persisting', async () => {
       await sendAgentUpdate('cmd-invalid', { settings: { maxPerBoard: 'ten' } });

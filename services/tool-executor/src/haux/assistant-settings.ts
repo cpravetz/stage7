@@ -21,7 +21,7 @@
 // state rather than a form that saves nowhere.
 
 /** A leaf field Haux's settings form can render (haux protocol v0.13.2). */
-export interface HauxSettingsProperty {
+export interface HauxSettingsProperty extends Record<string, unknown> {
   type: 'string' | 'number' | 'integer' | 'boolean';
   title: string;
   description: string;
@@ -30,7 +30,7 @@ export interface HauxSettingsProperty {
 }
 
 /** The schema shape Haux's Setup expects: an object with leaf properties. */
-export interface HauxSettingsSchema {
+export interface HauxSettingsSchema extends Record<string, unknown> {
   type: 'object';
   properties: Record<string, HauxSettingsProperty>;
 }

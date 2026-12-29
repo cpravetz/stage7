@@ -1,8 +1,8 @@
 // Agent declarations for the Haux backend contract.
 // Each assistant in stage7's registry is declared as a Haux agent with a
 // stable id, name, purpose, and the commands it supports.
-// Only `run.start` is declared — run.stop, run.pause, run.resume are
-// rejected until stage7 implements them.
+// `run.start` and canonical-skill `capability.set` are declared; run.stop,
+// run.pause and run.resume are rejected until stage7 implements them.
 
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
@@ -10,6 +10,7 @@ import logger from '../utils/logger';
 import { buildCatalog } from '../adk/bootstrap';
 import { getBlueprint, type AssistantId } from '../adk/catalog';
 import { settingsSchemaFor } from './assistant-settings';
+import { actionFor, capabilityFor, type HauxAction, type HauxCapability } from './skill-contract';
 
 export interface HauxAgentDeclaration {
   id: string;
@@ -21,7 +22,24 @@ export interface HauxAgentDeclaration {
   secretFields?: string[];
   /** Tool ids the assistant can use — its full catalog capability set. */
   tools?: string[];
+  capabilities?: HauxCapability[];
+  actions?: HauxAction[];
   reports: string[];
+}
+
+const skillTargets: Record<string, string> = {
+  career: 'career-job-discovery-fit-ranking',
+  songwriting: 'songwriter_genre_trend_evaluator',
+};
+
+const agentAliases: Record<string, string> = { songwriter: 'songwriting', scriptwriter: 'scriptwriting' };
+
+export function canonicalAgentId(agentId: string): string {
+  return agentAliases[agentId] ?? agentId;
+}
+
+export function skillTargetFor(assistantId: string): string | undefined {
+  return skillTargets[assistantId];
 }
 
 export function discoverAssistants(baseDir: string): HauxAgentDeclaration[] {
@@ -48,6 +66,30 @@ export function discoverAssistants(baseDir: string): HauxAgentDeclaration[] {
   for (const a of out) {
     const tools = catalog ? catalogToolIds(catalog, a.id) : undefined;
     if (tools) a.tools = tools;
+    const blueprint = catalog ? getBlueprint(catalog, a.id as AssistantId) : undefined;
+    if (blueprint) {
+      const capabilities = blueprint.canonicalSkills.map((tool) => {
+        try {
+          return capabilityFor(tool, skillTargetFor(a.id) === tool.id ? settingsSchemaFor(a.id) : undefined);
+        } catch (err) {
+          logger.warn({ assistantId: a.id, toolId: tool.id, err: err instanceof Error ? err.message : String(err) }, 'Haux capability settings schema unavailable; declaring the capability without settings');
+          return { id: tool.id, name: tool.name, ...(tool.description ? { description: tool.description } : {}), enabled: true };
+        }
+      });
+      if (capabilities.length) {
+        a.capabilities = capabilities;
+        a.commands.push('capability.set');
+      }
+      const actions = blueprint.canonicalSkills.map((tool) => {
+        try {
+          return actionFor(tool);
+        } catch (err) {
+          logger.warn({ assistantId: a.id, toolId: tool.id, err: err instanceof Error ? err.message : String(err) }, 'Haux action input schema unavailable; not advertising a start form');
+          return undefined;
+        }
+      }).filter((action): action is HauxAction => action !== undefined);
+      if (actions.length) a.actions = actions;
+    }
     const schema = settingsSchemaFor(a.id);
     if (schema) a.settingsSchema = schema;
   }
@@ -55,10 +97,12 @@ export function discoverAssistants(baseDir: string): HauxAgentDeclaration[] {
 }
 
 /** The ADK catalog, or null when it cannot be built — a declaration without
- * `tools` is honest; a wrong one is not. */
+ * `tools`/`capabilities` is honest; a wrong one is not. */
+let catalogCache: ReturnType<typeof buildCatalog> | undefined;
 function tryBuildCatalog(): ReturnType<typeof buildCatalog> | null {
+  if (catalogCache) return catalogCache;
   try {
-    return buildCatalog();
+    return catalogCache = buildCatalog();
   } catch (err) {
     logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Assistant catalog unavailable, Haux declarations will omit tools');
     return null;
@@ -78,12 +122,12 @@ function catalogToolIds(catalog: ReturnType<typeof buildCatalog>, assistantId: s
 
 export const AGENTS = discoverAssistants(join(__dirname, '..', 'assistants')).map((a) => ({
   ...a,
-  inputSchema: {
+  ...(a.actions?.length ? { inputSchema: {
     type: 'object',
     properties: {
       toolId: { type: 'string', title: 'Tool', description: 'Id of the tool the agent runs' },
       input: { type: 'object', title: 'Input', description: 'The tool execution input' },
     },
     required: ['toolId'],
-  },
+  } } : {}),
 }));

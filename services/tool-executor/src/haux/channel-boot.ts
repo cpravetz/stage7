@@ -37,7 +37,7 @@ export interface ChannelBootDeps {
    * present it runs after the channel opens so a restart re-declares the
    * backend's auth pages without needing a re-registration. Returns the
    * upstream status (0 = network failure) so boot can log refusals. */
-  publishDeclaration?: (origin: string, connectionId: string, secret: string) => Promise<{ status: number }>;
+  publishDeclaration?: (origin: string, connectionId: string, secret: string, tenantId?: string) => Promise<{ status: number }>;
   /** Lists every tenant that has a Haux connection configured (multi-tenant
    * boot: startup must open the channel for whichever tenant registered, not
    * only the hard-coded default). */
@@ -52,8 +52,8 @@ function defaultDeps(): ChannelBootDeps {
     readConfig: readHauxTenantConfigWithStatus,
     readSecret: readHauxHookSecret,
     startChannel: startHauxChannel,
-    publishDeclaration: async (origin, connectionId, secret) => ({
-      status: (await publishHauxDeclaration(origin, connectionId, secret, buildDeclaration())).status,
+    publishDeclaration: async (origin, connectionId, secret, tenantId) => ({
+      status: (await publishHauxDeclaration(origin, connectionId, secret, buildDeclaration(undefined, tenantId))).status,
     }),
     listTenants: listConfiguredHauxTenants,
     delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -103,7 +103,7 @@ export async function openChannelAtBoot(
     await deps.startChannel(result.config!.hauxOrigin ?? '', result.config!.connectionId, secret, tenantId);
     if (deps.publishDeclaration) {
       try {
-        const published = await deps.publishDeclaration(result.config!.hauxOrigin ?? '', result.config!.connectionId, secret);
+        const published = await deps.publishDeclaration(result.config!.hauxOrigin ?? '', result.config!.connectionId, secret, tenantId);
         if (published.status !== 200) {
           logger.warn(
             { tenantId, connectionId: result.config!.connectionId, status: published.status },

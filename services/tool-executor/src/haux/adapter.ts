@@ -8,17 +8,19 @@
 // (connectionId + secret + origin). It reconnects on disconnect and stops on
 // shutdown / connection removal.
 //
-// Only `run.start` is declared and handled. `run.stop`, `run.pause`,
+// `run.start` and `capability.set` are declared; `run.stop`, `run.pause`,
 // `run.resume` are rejected with `no handler` until stage7 implements them.
 
 import { WebSocket } from 'ws';
 import { httpRequest as postToHaux, Stage7Error } from '@stage7/shared';
 import { toolRegistry, executor } from '../utils/sharedInstance';
 import logger from '../utils/logger';
-import { AGENTS } from './agent-declarations';
+import { AGENTS, canonicalAgentId as canonicalAgentIdFromDeclarations, skillTargetFor } from './agent-declarations';
 import { HAUX_DEFAULT_TENANT_ID } from './host-contract';
 import { applySettingsToRunInput, validateSettings } from './assistant-settings';
-import { loadAssistantSettings, saveAssistantSettings } from './assistant-settings-store';
+import { declaredCapability, loadAssistantSettings, loadCapabilityState, saveAssistantSettings, saveCapabilityState } from './assistant-settings-store';
+import { coerceActionInput, validateCapabilitySettings, type HauxAction, type HauxCapability } from './skill-contract';
+import type { Tool } from '../types';
 import * as http from 'http';
 import * as https from 'https';
 
@@ -27,12 +29,14 @@ export interface DeclaredAgent {
   id: string;
   name: string;
   purpose: string;
-  commands: ('run.start' | 'run.stop' | 'run.pause' | 'run.resume')[];
+  commands: string[];
   inputSchema?: unknown;
   settingsSchema?: unknown;
   secretFields?: string[];
   /** Tool ids the assistant can use — omitted when discovery found none. */
   tools?: string[];
+  capabilities?: HauxCapability[];
+  actions?: HauxAction[];
   reports: string[];
 }
 
@@ -82,6 +86,7 @@ const channel: ChannelState = {
   generation: 0,
   tenantId: HAUX_DEFAULT_TENANT_ID,
 };
+const tenantsByConnection = new Map<string, string>();
 
 /** Heartbeat cadence: ping every 30s; a peer silent past 10s after a ping is
  * dead (the socket is terminated, which fires close → reconnect). */
@@ -119,7 +124,8 @@ export async function startHauxChannel(origin: string, connectionId: string, sec
   stopHauxChannel();
   channel.stopped = false;
   channel.generation += 1;
-  channel.tenantId = tenantId || channel.tenantId || HAUX_DEFAULT_TENANT_ID;
+  channel.tenantId = tenantId || tenantsByConnection.get(connectionId) || channel.tenantId || HAUX_DEFAULT_TENANT_ID;
+  tenantsByConnection.set(connectionId, channel.tenantId);
   const channelUrl = channelUrlFor(origin, connectionId, 'channel');
   const sseUrl = channelUrlFor(origin, connectionId, 'events');
   logger.info({ connectionId, origin, tenantId: channel.tenantId }, 'Opening Haux channel');
@@ -167,6 +173,8 @@ export function stopHauxChannel(): void {
 export function resetChannelState(): void {
   channel.stopped = true;
   channel.commandIds.clear();
+  tenantsByConnection.clear();
+  channel.tenantId = HAUX_DEFAULT_TENANT_ID;
   clearKeepAlives();
   channel.reconnectAttempts = 0;
   if (channel.reconnectTimer) {
@@ -440,6 +448,7 @@ async function handleCommand(
   const commandId = typeof c.commandId === 'string' ? c.commandId : undefined;
   const type = typeof c.type === 'string' ? c.type : undefined;
   const agentId = typeof c.agentId === 'string' ? c.agentId : undefined;
+  const tenantId = tenantsByConnection.get(connectionId) ?? channel.tenantId;
 
   if (!commandId || !type) {
     await postResult({ commandId: commandId ?? 'unknown', status: 'rejected', error: 'malformed command' }, connectionId, secret, origin);
@@ -469,7 +478,14 @@ async function handleCommand(
     return;
   }
 
-  // Only run.start and agent.update are handled. Reject the rest until they work.
+  if (type === 'capability.set') {
+    channel.commandIds.add(commandId);
+    await postResult({ commandId, status: 'accepted' }, connectionId, secret, origin);
+    await applyCapabilityCommand(commandId, agentId, c.payload, connectionId, secret, origin, tenantId);
+    return;
+  }
+
+  // Only run.start, agent.update and capability.set are handled.
   if (type !== 'run.start') {
     channel.commandIds.add(commandId);
     await postResult({ commandId, status: 'rejected', error: 'no handler' }, connectionId, secret, origin);
@@ -486,32 +502,48 @@ async function handleCommand(
   try {
     const payload = c.payload as Record<string, unknown> | undefined;
     const toolId = typeof payload?.toolId === 'string' ? payload.toolId : undefined;
-    const rawInput = payload?.input && typeof payload.input === 'object' ? (payload.input as Record<string, unknown>) : {};
-    // Saved Haux settings become defaults for the run: the run payload always wins.
-    const storedSettings = agentId ? loadAssistantSettings(agentId) : undefined;
-    const input = applySettingsToRunInput(agentId, rawInput, storedSettings);
+    const rawInput = payload?.input && typeof payload.input === 'object' && !Array.isArray(payload.input)
+      ? payload.input as Record<string, unknown> : {};
+    const assistantId = canonicalAgentId(agentId);
 
     if (!toolId) {
       await postResult({ commandId, status: 'failed', error: 'run.start payload requires toolId' }, connectionId, secret, origin);
       return;
     }
 
-    const tool = toolRegistry.get(toolId);
+    const declared = assistantId ? AGENTS.find((agent) => agent.id === assistantId) : undefined;
+    const capability = declared?.capabilities?.find((entry) => entry.id === toolId);
+    const state = assistantId && capability ? loadCapabilityState(tenantId, assistantId, capability.id) : undefined;
+    if (state?.enabled === false) {
+      await postResult({ commandId, status: 'failed', error: `capability "${toolId}" is disabled` }, connectionId, secret, origin);
+      return;
+    }
+    const registered = toolRegistry.get(toolId);
+    const tool = registered && state?.settings ? withCapabilityConfig(registered, state.settings) : registered;
     if (!tool) {
       await postResult({ commandId, status: 'failed', error: `unknown tool: ${toolId}` }, connectionId, secret, origin);
       return;
     }
+    const action = declared?.actions?.find((entry) => entry.toolId === toolId || entry.id === toolId);
+    const actionInput = coerceActionInput(rawInput, action?.inputSchema);
+    const storedSettings = assistantId ? loadAssistantSettings(assistantId) : undefined;
+    const target = assistantId ? skillTargetFor(assistantId) : undefined;
+    const actionSettings = target === toolId || (assistantId && !declared?.capabilities?.some((entry) => entry.id === toolId)) ? storedSettings : undefined;
+    let input = applySettingsToRunInput(assistantId, actionInput, actionSettings);
+    if (target === toolId && state?.settings) {
+      input = applySettingsToRunInput(assistantId, input, state.settings);
+    }
 
     const executionId = `haux-${commandId}`;
     const outcome = await executor.executeOrRequestCredentials(tool, input, undefined, {
-      assistantId: canonicalAgentId(agentId),
+      assistantId,
       executionId,
       idempotencyKey: executionId,
       requestId: executionId,
       // The tenant that owns the connection this command arrived on — a
       // Haux-started run must emit its hook events to THAT tenant's connection,
       // not a hard-coded default (which had no connection configured).
-      context: { tenantId: channel.tenantId },
+      context: { tenantId },
     });
 
     if (outcome instanceof Error) {
@@ -524,6 +556,45 @@ async function handleCommand(
     } else {
       await postResult({ commandId, status: 'completed', result: outcome }, connectionId, secret, origin);
     }
+  } catch (err) {
+    await postResult({ commandId, status: 'failed', error: err instanceof Error ? err.message : String(err) }, connectionId, secret, origin);
+  }
+}
+
+function withCapabilityConfig(tool: Tool, settings: Record<string, unknown>): Tool {
+  const config = tool.externalConfig && typeof tool.externalConfig === 'object' ? tool.externalConfig : {};
+  return { ...tool, externalConfig: { ...config, ...settings } };
+}
+
+async function applyCapabilityCommand(
+  commandId: string,
+  agentId: string | undefined,
+  payload: unknown,
+  connectionId: string,
+  secret: string,
+  origin: string,
+  tenantId: string,
+): Promise<void> {
+  try {
+    if (!agentId) throw new Error('capability.set requires an agentId');
+    const assistantId = canonicalAgentId(agentId)!;
+    const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : {};
+    const id = typeof body.capabilityId === 'string' ? body.capabilityId : '';
+    const capability = AGENTS.find((agent) => agent.id === assistantId)?.capabilities?.find((entry) => entry.id === id);
+    if (!capability) throw new Error(`unknown capability "${id}" for assistant "${agentId}"`);
+    if (Object.keys(body).some((key) => !['capabilityId', 'enabled', 'settings'].includes(key))) throw new Error('capability.set accepts only capabilityId, enabled and settings');
+    if (body.enabled !== undefined && typeof body.enabled !== 'boolean') throw new Error('enabled must be true or false');
+    if (body.settings !== undefined && (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings))) throw new Error('settings must be an object');
+    if (body.enabled === undefined && body.settings === undefined) throw new Error('capability.set needs enabled or settings');
+    const current = loadCapabilityState(tenantId, assistantId, id);
+    if (body.settings !== undefined) {
+      const outcome = validateCapabilitySettings(capability.settingsSchema, body.settings as Record<string, unknown>);
+      if (!outcome.ok) throw new Error(outcome.error);
+      current.settings = { ...(current.settings ?? {}), ...outcome.value };
+    }
+    if (typeof body.enabled === 'boolean') current.enabled = body.enabled;
+    saveCapabilityState(tenantId, assistantId, id, current);
+    await postResult({ commandId, status: 'completed', result: { capability: { id, ...(current.enabled !== undefined ? { enabled: current.enabled } : {}), ...(current.settings ? { settings: current.settings } : {}) } } }, connectionId, secret, origin);
   } catch (err) {
     await postResult({ commandId, status: 'failed', error: err instanceof Error ? err.message : String(err) }, connectionId, secret, origin);
   }
@@ -551,12 +622,13 @@ async function applySettingsCommand(
       await postResult({ commandId, status: 'failed', error: 'agent.update payload requires a settings object' }, connectionId, secret, origin);
       return;
     }
-    const outcome = validateSettings(agentId, settings as Record<string, unknown>);
+    const canonical = canonicalAgentId(agentId)!;
+    const outcome = validateSettings(canonical, settings as Record<string, unknown>);
     if (!outcome.ok) {
       await postResult({ commandId, status: 'failed', error: outcome.error }, connectionId, secret, origin);
       return;
     }
-    saveAssistantSettings(agentId, outcome.value);
+    saveAssistantSettings(canonical, outcome.value);
     await postResult({ commandId, status: 'completed', result: { settings: outcome.value } }, connectionId, secret, origin);
   } catch (err) {
     await postResult({ commandId, status: 'failed', error: err instanceof Error ? err.message : String(err) }, connectionId, secret, origin);
@@ -586,19 +658,8 @@ async function postResult(
   }
 }
 
-/** The alias table from a Haux-facing id to the canonical assistant id. The
- * worker-pool's catalog publishes `songwriter`/`scriptwriter` while the
- * tool-executor's assistant manifests use `songwriting`/`scriptwriting`;
- * without this a Haux command addressed to the catalog id was rejected as
- * unknown_agent. */
-const AGENT_ALIASES: Record<string, string> = {
-  songwriter: 'songwriting',
-  scriptwriter: 'scriptwriting',
-};
-
 export function canonicalAgentId(agentId: string | undefined): string | undefined {
-  if (agentId === undefined) return undefined;
-  return AGENT_ALIASES[agentId] ?? agentId;
+  return agentId === undefined ? undefined : canonicalAgentIdFromDeclarations(agentId);
 }
 
 /** Check whether an agent id is declared (its canonical id). */
@@ -655,19 +716,21 @@ function configuredPublicOrigin(): string {
 
 /** Build the full backend declaration, including the backend-owned sign-in and
  * sign-out pages Haux may frame. Only `run.start` is handled and coverage is
- * partial; `tools`/`settingsSchema` pass through from discovery when populated.
+ * partial; skill capabilities, actions and settings pass through from discovery.
  * The same object is registered and re-published, so userAuth is never dropped
  * on an update. */
-export function buildDeclaration(origin: string = configuredPublicOrigin()): BackendDeclaration {
+export function buildDeclaration(origin: string = configuredPublicOrigin(), tenantId?: string): BackendDeclaration {
   return {
     displayName: 'stage7',
     agents: AGENTS.map((a) => ({
       id: a.id,
       name: a.name,
       purpose: a.purpose,
-      commands: ['run.start'] as const,
-      inputSchema: a.inputSchema,
+      commands: a.commands,
+      ...(a.inputSchema ? { inputSchema: a.inputSchema } : {}),
       ...(a.tools ? { tools: a.tools } : {}),
+      ...(a.capabilities ? { capabilities: a.capabilities.map((capability) => declaredCapability(capability, tenantId, a.id)) } : {}),
+      ...(a.actions ? { actions: a.actions } : {}),
       ...(a.settingsSchema !== undefined ? { settingsSchema: a.settingsSchema } : {}),
       secretFields: [],
       reports: [],

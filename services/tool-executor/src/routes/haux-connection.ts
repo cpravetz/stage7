@@ -250,7 +250,7 @@ router.post('/connection', asyncHandler(async (req, res) => {
   }
   const body = RegisterSchema.parse(req.body ?? {});
   const origin = await assertSafeHauxOrigin(body.hauxOrigin);
-  const declaration = buildDeclaration();
+  const declaration = buildDeclaration(undefined, tenantId);
 
   // Register against Haux first: the minted secret exists only after a
   // successful registration, and a failed registration must not leave a
@@ -290,6 +290,14 @@ router.post('/connection', asyncHandler(async (req, res) => {
         error:
           'Haux refused the registration (HTTP 403). Check the Haux origin and registration credential.',
         code: 'HAUX_REGISTRATION_FAILED',
+      });
+      return;
+    }
+    if (registration.status === 422) {
+      res.status(422).json({
+        error: 'Haux refused the declaration',
+        code: 'HAUX_REGISTRATION_FAILED',
+        detail: registration.payload.detail ?? registration.payload.error ?? 'invalid declaration',
       });
       return;
     }
@@ -367,7 +375,7 @@ router.post('/connection/rotate', asyncHandler(async (req, res) => {
   // old channel secret or a declaration without userAuth after a rotation.
   stopHauxChannel();
   startHauxChannel(origin, config.connectionId, hookSecret, tenantId);
-  const published = await publishHauxDeclaration(origin, config.connectionId, hookSecret, buildDeclaration());
+  const published = await publishHauxDeclaration(origin, config.connectionId, hookSecret, buildDeclaration(undefined, tenantId));
   if (published.status !== 200) {
     logger.warn(
       { connectionId: config.connectionId, status: published.status },
@@ -470,13 +478,14 @@ const publishDeclarationRoute = asyncHandler(async (req, res) => {
     );
   }
   const origin = hauxOriginFor(config.hauxOrigin);
-  const declaration = buildDeclaration();
+  const declaration = buildDeclaration(undefined, tenantId);
 
   const declarationResult = await publishHauxDeclaration(origin, config.connectionId, hookSecret, declaration);
   if (declarationResult.status !== 200) {
-    res.status(502).json({
+    res.status(declarationResult.status === 422 ? 422 : 502).json({
       error: `Haux declaration failed (status ${declarationResult.status})`,
       code: 'HAUX_DECLARATION_FAILED',
+      ...(declarationResult.payload.detail ? { detail: declarationResult.payload.detail } : {}),
     });
     return;
   }
