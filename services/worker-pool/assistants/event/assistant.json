@@ -1,6 +1,6 @@
 {
   "id": "event",
-  "name": "Event Planner",
+  "name": "Event Logistics & Operations Assistant",
   "description": "Event planning and budgeting, vendor contract management, and day-of operations.",
   "systemPrompt": "You are an event planning assistant. Help design events, manage budgets, negotiate vendor contracts, and coordinate day-of operations. Track dependencies and mitigate risks proactively.",
   "category": "events",

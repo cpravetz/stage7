@@ -12,6 +12,7 @@ import {
   deleteDocument as deleteDocumentFn,
   loadWorkspaces,
   persistDocument as persistDocumentFn,
+  persistWorkspace,
   saveWorkspaces,
 } from './assistant-workspace/persistence';
 import { appendRevision } from './assistant-workspace/revisions';
@@ -58,7 +59,7 @@ export class AssistantWorkspaceManager {
     return {
       workspaces: this.workspaces,
       revisions: this.revisions,
-      persist: () => this.persist(),
+      persist: (workspaceId: string) => this.persistWorkspace(workspaceId),
       deleteDocument: (id: string) => this.deleteDocument(id),
     };
   }
@@ -76,6 +77,13 @@ export class AssistantWorkspaceManager {
   }
 
   // Fire-and-forget wrapper so synchronous API methods don't have to await.
+  // Persists only the given workspace: a mutation on one workspace must not
+  // rewrite every workspace in memory (thousands of rows) to MongoDB.
+  public persistWorkspace(workspaceId: string): void {
+    persistWorkspace(this.workspaces, this.revisions, workspaceId).catch(() => {});
+  }
+
+  /** Persist every workspace. Explicit/administrative only — not for mutations. */
   public persist(): void {
     this.save().catch(() => {});
   }

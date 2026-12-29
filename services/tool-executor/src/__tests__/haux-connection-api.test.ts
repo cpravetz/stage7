@@ -361,6 +361,33 @@ describe('rotate: POST /connection/rotate', () => {
     expect(upsertVaultSecretByNameMock).toHaveBeenCalledWith('haux-hook-secret', 'rotated-secret', TENANT);
   });
 
+  it('reconnects with the new secret and republishes the declaration (with userAuth)', async () => {
+    decryptVaultSecretMock.mockResolvedValue({ ok: true, plaintext: REG_TOKEN });
+    const declarations: unknown[] = [];
+    httpRequestMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
+      if (url === `${ORIGIN}/v1/connections/${CONNECTION_ID}/rotate`) {
+        return Promise.resolve(new Response(JSON.stringify({ secret: 'rotated-secret' }), { status: 200 }));
+      }
+      if (url === `${ORIGIN}/v1/connections/${CONNECTION_ID}/declaration`) {
+        declarations.push(init?.body ? JSON.parse(init.body) : undefined);
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+      }
+      if (url.includes('/api/artifacts/documents/')) {
+        return Promise.resolve(new Response(configuredDoc(), { status: 200 }));
+      }
+      return Promise.reject(new Error(`unexpected fetch: ${url}`));
+    });
+
+    const app = appWith({ 'x-stage7-tenant-id': TENANT, 'x-stage7-user-id': 'user-1' });
+    const res = await request(app).post('/api/tool-executor/haux/connection/rotate').send({});
+
+    expect(res.status).toBe(200);
+    expect(declarations).toHaveLength(1);
+    const body = declarations[0] as { userAuth?: { loginUrl: string; logoutUrl: string } };
+    expect(body.userAuth?.loginUrl).toMatch(/\/login$/);
+    expect(body.userAuth?.logoutUrl).toMatch(/\/logout$/);
+  });
+
   it('a tenant with no configured connection is a 404', async () => {
     httpRequestMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 404 }));
 

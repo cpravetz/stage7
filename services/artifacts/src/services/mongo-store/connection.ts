@@ -48,6 +48,12 @@ export function createCollections(db: Db): MongoCollections {
 export async function initializeIndexes(collections: MongoCollections): Promise<void> {
   await collections.documents.dropIndex('id_1').catch(() => undefined);
   await collections.documents.createIndex({ tenantId: 1, userId: 1, collection: 1, id: 1 }, { unique: true });
+  // By-id reads/writes filter on `id` first (optionally plus tenantId/userId).
+  // The unique index above leads with tenantId, so an id-only lookup cannot use
+  // it and Mongo falls back to a COLLSCAN of the whole collection. This index
+  // serves every idQuery shape from the `id` prefix; it is non-unique because a
+  // third-party id may legitimately exist in more than one tenant.
+  await collections.documents.createIndex({ id: 1, tenantId: 1, userId: 1 });
   await collections.brainLogs.createIndex({ timestamp: -1, _id: -1 });
   await collections.missions.createIndex({ missionId: 1 }, { unique: true });
   await collections.missionRecoveryLeases.createIndex({ missionId: 1 }, { unique: true });

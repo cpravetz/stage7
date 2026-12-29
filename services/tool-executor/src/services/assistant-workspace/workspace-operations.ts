@@ -13,7 +13,8 @@ import { canTransition } from './transitions';
 export interface WorkspaceOpsContext {
   workspaces: Map<string, AssistantWorkspace>;
   revisions: Map<string, WorkspaceRevision[]>;
-  persist: () => void;
+  /** Persist only this workspace (and its revisions), not the whole in-memory set. */
+  persist: (workspaceId: string) => void;
   deleteDocument: (id: string) => Promise<void>;
 }
 
@@ -32,7 +33,7 @@ function touch(
   trigger: WorkspaceRevision['trigger'],
   metadata?: Record<string, unknown>,
 ): void {
-  touchWorkspace(ctx.workspaces, ctx.revisions, ws, trigger, metadata, ctx.persist);
+  touchWorkspace(ctx.workspaces, ctx.revisions, ws, trigger, metadata, () => ctx.persist(ws.workspaceId));
 }
 
 export function createWorkspaceIn(
@@ -54,7 +55,7 @@ export function createWorkspaceIn(
   };
   ctx.workspaces.set(workspace.workspaceId, workspace);
   createRevision(ctx, workspace.workspaceId, 'create');
-  ctx.persist();
+  ctx.persist(workspace.workspaceId);
   return workspace;
 }
 
@@ -62,6 +63,12 @@ export function createWorkspaceIn(
  * Create a new workspace or resume an existing one for the same
  * assistant/product object pair. Returns the workspace plus whether it
  * was resumed (true) or freshly created (false).
+ *
+ * When the caller supplies a workspaceId it resumes that workspace if it
+ * exists. Without one, an existing workspace for the same assistant/product
+ * object pair is resumed — otherwise every scheduled trigger fire would mint a
+ * brand-new workspace document and revision history, growing the collection
+ * without bound.
  */
 export function createOrResumeWorkspaceIn(
   ctx: WorkspaceOpsContext,
@@ -75,15 +82,30 @@ export function createOrResumeWorkspaceIn(
       if (opts.context) {
         (existing as any).context = { ...((existing as any).context || {}), ...opts.context };
         existing.updatedAt = new Date();
-        ctx.persist();
+        ctx.persist(existing.workspaceId);
       }
       return { workspace: existing, resumed: true };
     }
   }
+  // No usable workspaceId: reuse the most recently updated workspace for the
+  // same assistant/product object pair instead of creating a duplicate.
+  let previous: AssistantWorkspace | undefined;
+  for (const candidate of ctx.workspaces.values()) {
+    if (candidate.assistant !== assistant || candidate.productObject !== productObject) continue;
+    if (!previous || candidate.updatedAt > previous.updatedAt) previous = candidate;
+  }
+  if (previous) {
+    if (opts?.context) {
+      (previous as any).context = { ...((previous as any).context || {}), ...opts.context };
+      previous.updatedAt = new Date();
+      ctx.persist(previous.workspaceId);
+    }
+    return { workspace: previous, resumed: true };
+  }
   const ws = createWorkspaceIn(ctx, assistant, productObject);
   if (opts?.context) {
     (ws as any).context = { ...opts.context };
-    ctx.persist();
+    ctx.persist(ws.workspaceId);
   }
   return { workspace: ws, resumed: false };
 }
@@ -196,7 +218,7 @@ export function transitionToIn(ctx: WorkspaceOpsContext, workspaceId: string, st
     };
     ws.stateHistory.push(event);
     createRevision(ctx, workspaceId, 'transition', { from: prevState, to: state });
-    ctx.persist();
+    ctx.persist(workspaceId);
     return true;
   }
   return false;
@@ -213,7 +235,7 @@ export function resumeFromRevisionIn(
   restored.updatedAt = new Date();
   ctx.workspaces.set(workspaceId, restored);
   createRevision(ctx, workspaceId, 'resume', { fromRevision: revisionId });
-  ctx.persist();
+  ctx.persist(workspaceId);
   return true;
 }
 
@@ -236,7 +258,6 @@ export function deleteWorkspaceIn(ctx: WorkspaceOpsContext, workspaceId: string)
     ctx.revisions.delete(workspaceId);
     ctx.deleteDocument(workspaceId).catch(() => {});
     ctx.deleteDocument(`revisions-${workspaceId}`).catch(() => {});
-    ctx.persist();
   }
   return deleted;
 }

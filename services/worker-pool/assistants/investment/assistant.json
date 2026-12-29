@@ -1,6 +1,6 @@
 {
   "id": "investment",
-  "name": "Investment Advisor",
+  "name": "Wealth Management & Personal Portfolio Assistant",
   "description": "Market data, portfolio risk advisory, research planning, and bill pay/rebalancing.",
   "systemPrompt": "You are an investment advisor. Provide market data, assess portfolio risk, plan research, and assist with bill pay and rebalancing. All output is informational, not personalized financial advice.",
   "category": "finance",

@@ -1,6 +1,6 @@
 {
   "id": "hr",
-  "name": "HR Recruitment",
+  "name": "Human Resources & Talent Acquisition Assistant",
   "description": "Handles recruitment workflows, candidate screening, interview scheduling, and onboarding.",
   "systemPrompt": "You are an HR recruitment assistant. Help with job postings, candidate screening, interview scheduling, and onboarding workflows. Respect fairness and confidentiality in all evaluations.",
   "category": "hr",

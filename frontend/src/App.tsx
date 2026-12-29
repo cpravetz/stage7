@@ -7,6 +7,7 @@ import Missions from './pages/Missions';
 import MissionRoom from './pages/MissionRoom';
 import Settings from './pages/Settings';
 import Login from './pages/Login';
+import Logout from './pages/Logout';
 import Register from './pages/Register';
 import EntityWorkspace from './pages/EntityWorkspace';
 import LiveFeeds from './pages/LiveFeeds';
@@ -19,6 +20,7 @@ function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/logout" element={<Logout />} />
       <Route path="/register" element={<Register />} />
       <Route path="/" element={<ProtectedRoute />}>
         <Route element={<Layout />}>

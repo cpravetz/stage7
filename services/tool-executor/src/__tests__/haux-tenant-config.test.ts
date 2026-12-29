@@ -26,6 +26,7 @@ jest.mock('../utils/vaultClient', () => ({
 import {
   HAUX_SETTINGS_DOC_ID,
   hauxConnectionForTenant,
+  listConfiguredHauxTenants,
   parseHauxTenantConfig,
   readHauxTenantConfig,
 } from '../haux/tenant-config';
@@ -49,6 +50,29 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.HAUX_HOOK_URL;
   delete process.env.HAUX_HOOK_SECRET;
+});
+
+describe('listConfiguredHauxTenants: boot discovery', () => {
+  it('finds the tenant whose settings document has the top-level id', async () => {
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({
+      documents: [
+        { id: HAUX_SETTINGS_DOC_ID, tenantId: TENANT, data: { connectionId: 'conn_a' } },
+        { id: 'some-other/settings', tenantId: 'tenant-b', data: {} },
+      ],
+      total: 2,
+    }), { status: 200 }));
+
+    await expect(listConfiguredHauxTenants()).resolves.toEqual([TENANT]);
+  });
+
+  it('does not mistake a data.id match for the settings document', async () => {
+    httpRequestMock.mockResolvedValue(new Response(JSON.stringify({
+      documents: [{ id: 'other/doc', tenantId: TENANT, data: { id: HAUX_SETTINGS_DOC_ID } }],
+      total: 1,
+    }), { status: 200 }));
+
+    await expect(listConfiguredHauxTenants()).resolves.toEqual([]);
+  });
 });
 
 describe('parseHauxTenantConfig: the settings record narrows strictly', () => {

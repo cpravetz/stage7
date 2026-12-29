@@ -164,3 +164,43 @@ export async function hauxConnectionForTenant(
   if (!credential) return null;
   return { url: config.hookUrl, credential };
 }
+
+/**
+ * List every tenant that has a Haux connection settings document. The
+ * artifacts `/api/artifacts/documents/search` route is the service-to-service
+ * read (no user identity) and returns the matching documents across tenants;
+ * the document's own `tenantId` is what we collect. Returns [] when the
+ * service is unreachable or the response is malformed — boot then simply
+ * falls back to the default tenant (never a crash, never a closed default).
+ */
+export async function listConfiguredHauxTenants(): Promise<string[]> {
+  const target = new URL('/api/artifacts/documents/search', artifactsBaseUrl());
+  try {
+    const response = await httpRequest(target.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        collection: HAUX_SETTINGS_COLLECTION,
+        limit: 200,
+      }),
+      timeoutMs: interServiceTimeoutMs(),
+    });
+    if (!response.ok) {
+      logger.warn({ status: response.status }, 'Haux tenant discovery failed');
+      return [];
+    }
+    const payload = (await response.json()) as { documents?: Array<{ id?: unknown; tenantId?: unknown }> };
+    const tenants = new Set<string>();
+    for (const doc of payload.documents ?? []) {
+      if (doc.id !== HAUX_SETTINGS_DOC_ID) continue;
+      if (typeof doc.tenantId === 'string' && doc.tenantId.trim()) tenants.add(doc.tenantId.trim());
+    }
+    return [...tenants];
+  } catch (err) {
+    logger.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      'Haux tenant discovery failed',
+    );
+    return [];
+  }
+}

@@ -72,6 +72,37 @@ Per-assistant connections — one Haux connection per assistant, the pre-v0.11 t
 are retired. Do not register them; the emission path reads only the tenant's stored
 connection.
 
+### 2.1 Backend-owned sign-in and sign-out (stage7)
+
+Haux may frame each backend's own sign-in/sign-out pages instead of making the
+person leave Haux. stage7 declares its pages in the Haux backend declaration
+(`userAuth`): `<STAGE7_PUBLIC_ORIGIN>/login` and `<STAGE7_PUBLIC_ORIGIN>/logout`.
+Both must share one absolute origin (https outside loopback). The default
+`STAGE7_PUBLIC_ORIGIN` is `http://localhost:8080` (the dev origin); a deployment
+sets it to its public https origin. The same value is used at registration and on
+every declaration update, so an update cannot silently drop it.
+
+What this means in practice:
+
+- The pages are dedicated and standalone. `/login` posts to stage7's auth service
+  and keeps the stage7 session in this browser; when framed it does not navigate
+  the frame into the app shell — it shows "Signed in" and offers **Open stage7**
+  in a new tab. `/logout` shows an explicit **Sign out** action and clears the
+  stage7 session only. Neither page redirects to Haux's origin, and Haux never
+  collects, reads, or forwards a stage7 password or token.
+- A Haux sign-out is not a stage7 sign-out: Haux does not imply that any backend
+  session ended. Using the backend's `/logout` page is an explicit stage7
+  sign-out and clears the stage7 token in that browser.
+- Browser third-party storage/cookie rules still apply. A frame may not be able
+  to share the stage7 token with a top-level tab; if so, sign in again there.
+  Haux does not promise SSO or bypass these restrictions.
+- Framing: the deployment must not send `X-Frame-Options: DENY` or a CSP
+  `frame-ancestors 'none'` for these pages. Haux's frame allows forms, scripts
+  and same-origin but no referrer; a frame load is not proof of sign-in or
+  sign-out, and Haux does not claim verification.
+- An invalid `STAGE7_PUBLIC_ORIGIN` is logged and falls back to the dev origin
+  for the declared URLs; fix it rather than relying on the fallback in production.
+
 ## 3. Mint the tenant's registration token, then register in Settings
 
 The tenant's Haux credential is a **`hauxr_…` registration token** a logged-in Haux
@@ -149,6 +180,9 @@ only for the `connectionId` in its URL — a mismatched pair gets `404 unknown_c
 > window) and **Remove connection** (revokes the key — pushes stop and the backend
 > leaves the Watch immediately; the connection's record stays on Haux so its past
 > events stay attributable). Re-registering after removal restores the connection.
+> **Rotate secret** restarts the Haux channel with the new secret and republishes the
+> full declaration (including the sign-in/logout pages) before the channel reconnects,
+> so a rotated key takes effect without a restart.
 
 > **Retired variables.** The environment-variable configuration (the hook pair
 > the tool-executor once read, the frontend build-time origin define, and the
@@ -156,7 +190,9 @@ only for the `connectionId` in its URL — a mismatched pair gets `404 unknown_c
 > frontend code reads any of them; the tenant's Settings connection is the only
 > configuration surface. The former observer variables and their per-assistant
 > variants were retired earlier. Remove all of them from deployment env when you
-> upgrade; setting them has no effect.
+> upgrade; setting them has no effect. The one Haux-related deployment variable
+> is `STAGE7_PUBLIC_ORIGIN` (§2.1): it only names the public origin for the auth
+> pages Haux may frame, not a connection credential.
 
 ## 5. Verify
 
@@ -267,11 +303,23 @@ or "Ingress — demo" engagements.
 - `services/tool-executor/src/haux/tenant-config.ts` — per-tenant connection
   resolution (settings document + vault secret — the only source; OD-54 D2,
   env fallback removed OD-55 D6).
-- `services/tool-executor/src/routes/haux-connection.ts` — the tenant-scoped
-  register/rotate/remove API the Settings card drives (OD-54 D2).
 - `services/tool-executor/src/haux/hook-envelope.ts` — the envelope contract (pure).
 - `services/tool-executor/src/haux/assistant-names.ts` — per-assistant display names
   from the on-disk registry manifests.
+- `services/tool-executor/src/haux/adapter.ts` — builds the published
+  declaration, including the `userAuth` login/logout URLs from
+  `STAGE7_PUBLIC_ORIGIN`.
+- `services/tool-executor/src/routes/haux-connection.ts` — the tenant-scoped
+  register/rotate/remove API and the declaration publish (OD-54 D2). Registration
+  carries the agent list and `userAuth`; the full declaration (coverage,
+  connectionCommands, `userAuth`) is then published to Haux's
+  `POST /v1/connections/:id/declaration`, and updates use that same endpoint.
+- `frontend/src/pages/Login.tsx` — the standalone sign-in page; framed it stays
+  on the sign-in page and offers the app in a new tab instead of navigating the
+  frame into the app shell.
+- `frontend/src/pages/Logout.tsx` — the backend-owned sign-out surface Haux may
+  frame; an explicit action clears the stage7 session only, with no redirect to
+  Haux's origin.
 - `frontend/src/components/HauxConnectionCard.tsx` — the Settings card (register,
   rotate, remove; secret shown once; OD-54 D2).
 - `frontend/src/components/OpenHauxNavItem.tsx` + `frontend/src/lib/hauxOrigin.ts` —

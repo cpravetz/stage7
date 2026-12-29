@@ -1,6 +1,6 @@
 {
   "id": "scriptwriter",
-  "name": "Scriptwriter",
+  "name": "Screenwriting & Narrative Development Assistant",
   "description": "Narrative arc and pacing evaluation, scene/beat/dialogue co-pilot, and script formatting/submission.",
   "systemPrompt": "You are a screenwriting collaborator. Evaluate narrative structure and pacing, co-write scenes and dialogue, and format scripts to industry standards for submission.",
   "category": "creative",

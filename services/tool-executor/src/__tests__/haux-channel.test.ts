@@ -14,7 +14,7 @@ const postResultMock = jest.fn();
 const executeOrRequestCredentialsMock = jest.fn();
 
 // Capture the WebSocket instance created so we can simulate frames.
-let mockWsInstance: unknown = null;
+let mockWsInstance: { emitMessage(data: Buffer): void; readyState: number } | null = null;
 
 jest.mock('ws', () => {
   class MockWebSocket {
@@ -132,7 +132,7 @@ describe('Haux backend channel', () => {
     it('opens via WebSocket', async () => {
       await startHauxChannel(ORIGIN, CONNECTION_ID, SECRET);
       expect(mockWsInstance).not.toBeNull();
-      expect(mockWsInstance.readyState).toBe(1);
+      expect(mockWsInstance?.readyState).toBe(1);
       stopHauxChannel();
     });
   });
@@ -199,6 +199,43 @@ describe('Haux backend channel', () => {
 
       const rejected = postedResults('cmd-unknown');
       expect(rejected[0]).toMatchObject({ commandId: 'cmd-unknown', status: 'rejected', error: 'unknown_agent' });
+    });
+
+    it('accepts the worker-pool alias songwriter and runs the canonical songwriting assistant', async () => {
+      executeOrRequestCredentialsMock.mockResolvedValue({ status: 'completed', output: {}, error: undefined });
+      await startHauxChannel(ORIGIN, CONNECTION_ID, SECRET, 'tenant-dev');
+
+      postFrame({
+        kind: 'command',
+        command: { commandId: 'cmd-alias', type: 'run.start', agentId: 'songwriter', payload: { toolId: 'career-test', input: {} } },
+      });
+      await flush();
+
+      expect(postedResults('cmd-alias').some((r) => r.status === 'accepted')).toBe(true);
+      expect(executeOrRequestCredentialsMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        undefined,
+        expect.objectContaining({ assistantId: 'songwriting', context: { tenantId: 'tenant-dev' } }),
+      );
+    });
+
+    it('runs a Haux-started run under the tenant that owns the connection, not a hard-coded default', async () => {
+      executeOrRequestCredentialsMock.mockResolvedValue({ status: 'completed', output: {}, error: undefined });
+      await startHauxChannel(ORIGIN, CONNECTION_ID, SECRET, 'tenant-dev');
+
+      postFrame({
+        kind: 'command',
+        command: { commandId: 'cmd-tenant', type: 'run.start', agentId: 'career', payload: { toolId: 'career-test', input: {} } },
+      });
+      await flush();
+
+      expect(executeOrRequestCredentialsMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        undefined,
+        expect.objectContaining({ context: { tenantId: 'tenant-dev' } }),
+      );
     });
 
     it('deduplicates on commandId — redelivery does not re-run', async () => {

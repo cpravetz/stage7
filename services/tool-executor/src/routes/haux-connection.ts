@@ -42,8 +42,7 @@ import {
   readHauxTenantConfig,
   readHauxHookSecret,
 } from '../haux/tenant-config';
-import { AGENTS } from '../haux/agent-declarations';
-import { startHauxChannel, DECLARATION } from '../haux/adapter';
+import { startHauxChannel, stopHauxChannel, buildDeclaration, publishHauxDeclaration, type BackendDeclaration } from '../haux/adapter';
 
 const router: Router = Router();
 router.use(requireTenantContext());
@@ -86,8 +85,9 @@ export function assertSafeHauxOrigin(rawOrigin: string): string {
 }
 
 /** Call one of Haux's lifecycle routes with the tenant's registration token.
- * `method` defaults to POST (register/revoke/rotate); the adapter-surface
- * declaration route passes PUT to match Haux's PUT /connections/:id/agents. */
+ * `method` defaults to POST (register/revoke/rotate); the declaration publish
+ * uses POST /v1/connections/:id/declaration, the endpoint that accepts
+ * userAuth (the adapter-surface PUT /connections/:id/agents does not). */
 async function hauxLifecycleCall(
   origin: string,
   path: string,
@@ -128,6 +128,37 @@ async function hauxLifecycleCall(
     // A body is optional on 204s; an unparseable one is reported by status.
   }
   return { status: response.status, payload };
+}
+
+/**
+ * Publish the full BackendDeclaration (agents, coverage, connectionCommands,
+ * userAuth) over the connection key. This is the endpoint that accepts
+ * userAuth; the adapter-surface PUT /agents route only carries the agent list.
+ * A failure is logged and swallowed by the caller: registration has already
+ * put the agents and userAuth on Haux, and the declaration can be republished
+ * by the next update without rolling back a live connection.
+ */
+async function publishDeclaration(
+  origin: string,
+  connectionId: string,
+  hookSecret: string,
+  declaration: BackendDeclaration,
+): Promise<void> {
+  try {
+    const result = await publishHauxDeclaration(origin, connectionId, hookSecret, declaration);
+    if (result.status !== 200) {
+      const detail = typeof result.payload.detail === 'string' ? result.payload.detail : '';
+      logger.warn(
+        { connectionId, status: result.status, detail },
+        'Haux did not accept the stage7 declaration; registration remains active',
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { connectionId, err: err instanceof Error ? err.message : String(err) },
+      'Could not publish the stage7 declaration; registration remains active',
+    );
+  }
 }
 
 /**
@@ -219,14 +250,18 @@ router.post('/connection', asyncHandler(async (req, res) => {
   }
   const body = RegisterSchema.parse(req.body ?? {});
   const origin = await assertSafeHauxOrigin(body.hauxOrigin);
+  const declaration = buildDeclaration();
 
   // Register against Haux first: the minted secret exists only after a
   // successful registration, and a failed registration must not leave a
-  // half-saved local record.
+  // half-saved local record. The registration carries the agent list and the
+  // backend-owned auth pages; the full declaration (coverage,
+  // connectionCommands) is published immediately after.
   const registration = await hauxLifecycleCall(origin, '/v1/connections', body.registrationToken, {
     displayName: body.displayName,
     ingressPreset: 'agent-hooks',
-    agents: AGENTS,
+    agents: declaration.agents,
+    userAuth: declaration.userAuth,
   });
   if (registration.status !== 201) {
     // A 402 is Haux's deliberate plan-cap refusal (D1): its body names the
@@ -281,7 +316,14 @@ router.post('/connection', asyncHandler(async (req, res) => {
   });
 
   // Open the outbound Haux channel now that the connection is registered.
-  void startHauxChannel(origin, connectionId, hookSecret);
+  // The channel must know the tenant that owns this connection, so a
+  // Haux-started run runs (and emits its hooks) under that tenant.
+  //
+  // Publish the full declaration (including userAuth) before commands can
+  // arrive; a refusal here is logged because the registration already carried
+  // the agents and auth pages and the connection stays usable.
+  await publishDeclaration(origin, connectionId, hookSecret, declaration);
+  void startHauxChannel(origin, connectionId, hookSecret, tenantId);
 
   // The secret is shown exactly once — in this response, never again (the
   // stored copy lives only in the vault).
@@ -319,6 +361,18 @@ router.post('/connection/rotate', asyncHandler(async (req, res) => {
   const stored = await upsertVaultSecretByName(HAUX_HOOK_SECRET_NAME, hookSecret, tenantId);
   if (!stored) {
     throw new Stage7Error('Vault refused the rotated Haux hook secret', 502);
+  }
+  // Reconnect with the new key and re-declare (agents, coverage, connection
+  // commands, and the backend-owned sign-in pages) so Haux never serves an
+  // old channel secret or a declaration without userAuth after a rotation.
+  stopHauxChannel();
+  startHauxChannel(origin, config.connectionId, hookSecret, tenantId);
+  const published = await publishHauxDeclaration(origin, config.connectionId, hookSecret, buildDeclaration());
+  if (published.status !== 200) {
+    logger.warn(
+      { connectionId: config.connectionId, status: published.status },
+      'Declaration republish after rotate failed; the channel is reconnected but the declaration may be stale',
+    );
   }
   // The rotated secret is shown exactly once — in this response, never again.
   res.json({ connectionId: config.connectionId, hookUrl: config.hookUrl, secret: hookSecret });
@@ -392,12 +446,14 @@ router.get('/connection', asyncHandler(async (req, res) => {
   });
 }));
 
-/** Declare (or update) the agent declaration on Haux. Uses the connection
- * secret — Haux's PUT /v1/connections/:id/agents is an adapter-surface route
- * keyed on the connection key, not the registration token. Publishes the full
- * declaration — agents, commands, inputSchema, coverage — so Haux knows what
- * stage7 can do and how it starts runs. */
-router.put('/connection/agents', asyncHandler(async (req, res) => {
+/** Publish (or update) the full BackendDeclaration on Haux. Uses the
+ * connection secret — Haux's POST /v1/connections/:id/declaration is the
+ * declaration endpoint keyed on the connection key, not the registration
+ * token, and it is the only one that accepts userAuth. Publishes agents,
+ * commands, inputSchema/settingsSchema, coverage, connectionCommands and the
+ * backend-owned auth pages so Haux knows what stage7 can do, how it starts
+ * runs, and where its sign-in/sign-out pages live. */
+const publishDeclarationRoute = asyncHandler(async (req, res) => {
   const tenantId = requestTenantId(req);
   if (!tenantId) {
     throw new Stage7Error('Tenant context is required', 403);
@@ -409,19 +465,14 @@ router.put('/connection/agents', asyncHandler(async (req, res) => {
   const hookSecret = await readHauxHookSecret(tenantId);
   if (!hookSecret) {
     throw new Stage7Error(
-      'The Haux hook secret cannot be read from the vault; the agent declaration cannot be published',
+      'The Haux hook secret cannot be read from the vault; the declaration cannot be published',
       409,
     );
   }
   const origin = hauxOriginFor(config.hauxOrigin);
+  const declaration = buildDeclaration();
 
-  const declarationResult = await hauxLifecycleCall(
-    origin,
-    `/v1/connections/${encodeURIComponent(config.connectionId)}/agents`,
-    hookSecret,
-    DECLARATION as unknown as Record<string, unknown>,
-    'PUT',
-  );
+  const declarationResult = await publishHauxDeclaration(origin, config.connectionId, hookSecret, declaration);
   if (declarationResult.status !== 200) {
     res.status(502).json({
       error: `Haux declaration failed (status ${declarationResult.status})`,
@@ -430,6 +481,9 @@ router.put('/connection/agents', asyncHandler(async (req, res) => {
     return;
   }
   res.json({ ok: true, connectionId: config.connectionId });
-}));
+});
+
+router.put('/connection/agents', publishDeclarationRoute);
+router.post('/connection/declaration', publishDeclarationRoute);
 
 export default router;

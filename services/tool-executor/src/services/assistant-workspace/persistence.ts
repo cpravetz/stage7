@@ -46,17 +46,49 @@ export async function deleteDocument(id: string): Promise<void> {
   await artifactsFetch(`/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-export async function saveWorkspaces(
+/**
+ * Persist a single workspace and its revision history.
+ *
+ * This is what a mutation touches: writing only the changed workspace keeps a
+ * scheduled trigger (which fires every minute or few) from rewriting the whole
+ * in-memory workspace set — thousands of documents — to MongoDB per run.
+ */
+export async function persistWorkspace(
   workspaces: Map<string, AssistantWorkspace>,
   revisions: Map<string, WorkspaceRevision[]>,
+  id: string,
 ): Promise<void> {
   if (!ARTIFACTS_URL) return;
   try {
-    for (const [id, ws] of workspaces) {
+    const ws = workspaces.get(id);
+    if (ws) {
       await persistDocument(WORKSPACE_COLLECTION, id, ws as unknown as Record<string, unknown>);
     }
-    for (const [id, revs] of revisions) {
+    const revs = revisions.get(id);
+    if (revs) {
       await persistDocument(REVISIONS_COLLECTION, `revisions-${id}`, { workspaceId: id, revisions: revs });
+    }
+  } catch (err) {
+    logger.warn({ err: err instanceof Error ? err.message : String(err), workspaceId: id }, 'Failed to persist workspace to artifacts');
+  }
+}
+
+export async function saveWorkspaces(
+  workspaces: Map<string, AssistantWorkspace>,
+  revisions: Map<string, WorkspaceRevision[]>,
+  ids?: Iterable<string>,
+): Promise<void> {
+  if (!ARTIFACTS_URL) return;
+  try {
+    const targets = ids ? Array.from(ids) : Array.from(workspaces.keys());
+    for (const id of targets) {
+      const ws = workspaces.get(id);
+      if (!ws) continue;
+      await persistDocument(WORKSPACE_COLLECTION, id, ws as unknown as Record<string, unknown>);
+      const revs = revisions.get(id);
+      if (revs) {
+        await persistDocument(REVISIONS_COLLECTION, `revisions-${id}`, { workspaceId: id, revisions: revs });
+      }
     }
   } catch (err) {
     logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Failed to persist workspaces to artifacts');

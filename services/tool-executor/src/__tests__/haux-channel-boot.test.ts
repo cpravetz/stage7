@@ -16,9 +16,10 @@ jest.mock('../utils/logger', () => ({
   default: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
 
-import { openChannelAtBoot } from '../haux/channel-boot';
+import { openChannelAtBoot, openChannelsAtBoot } from '../haux/channel-boot';
+import type { ChannelBootDeps } from '../haux/channel-boot';
 
-function deps() {
+function deps(): ChannelBootDeps {
   return {
     readConfig: (...args: unknown[]) => readConfigMock(...args),
     readSecret: (...args: unknown[]) => readSecretMock(...args),
@@ -26,7 +27,7 @@ function deps() {
     // A real event-loop turn per attempt keeps the loop observable (a pure
     // resolved-promise delay would spin in microtasks and starve timers).
     delay: () => new Promise((resolve) => setImmediate(resolve)),
-  } as unknown as Parameters<typeof openChannelAtBoot>[1];
+  };
 }
 
 const TENANT = 'stage7-local';
@@ -44,7 +45,7 @@ describe('Haux channel boot gating', () => {
     readSecretMock.mockResolvedValue('sec');
     await openChannelAtBoot(TENANT, deps());
     expect(startChannelMock).toHaveBeenCalledTimes(1);
-    expect(startChannelMock).toHaveBeenCalledWith('http://h', 'conn_x', 'sec');
+    expect(startChannelMock).toHaveBeenCalledWith('http://h', 'conn_x', 'sec', TENANT);
   });
 
   it('does not retry an unconfigured tenant', async () => {
@@ -91,5 +92,23 @@ describe('Haux channel boot gating', () => {
     await openChannelAtBoot(TENANT, deps());
     expect(startChannelMock).not.toHaveBeenCalled();
     expect(readConfigMock).toHaveBeenCalledTimes(1);
+  });
+  it('opens the channel for every discovered tenant, not only the default', async () => {
+    // A connection registered under another tenant must open its channel at
+    // boot: discovery lists the tenant and openChannelAtBoot is called for it.
+    readConfigMock.mockImplementation(async (tenantId: string) =>
+      tenantId === 'other-tenant' ? CONFIG : { status: 'unconfigured', config: null },
+    );
+    readSecretMock.mockResolvedValue('sec');
+    const d = { ...deps(), listTenants: async () => ['other-tenant'] };
+    await openChannelsAtBoot(TENANT, d);
+    expect(startChannelMock).toHaveBeenCalledTimes(1);
+    expect(startChannelMock).toHaveBeenCalledWith('http://h', 'conn_x', 'sec', 'other-tenant');
+  });
+  it('falls back to the default tenant when discovery fails', async () => {
+    readConfigMock.mockResolvedValue({ status: 'unconfigured', config: null });
+    const d = { ...deps(), listTenants: async () => { throw new Error('artifacts down'); } };
+    await openChannelsAtBoot(TENANT, d);
+    expect(readConfigMock).toHaveBeenCalledWith(TENANT);
   });
 });

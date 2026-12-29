@@ -12,10 +12,11 @@
 // `run.resume` are rejected with `no handler` until stage7 implements them.
 
 import { WebSocket } from 'ws';
-import { httpRequest as postToHaux } from '@stage7/shared';
+import { httpRequest as postToHaux, Stage7Error } from '@stage7/shared';
 import { toolRegistry, executor } from '../utils/sharedInstance';
 import logger from '../utils/logger';
 import { AGENTS } from './agent-declarations';
+import { HAUX_DEFAULT_TENANT_ID } from './host-contract';
 import { applySettingsToRunInput, validateSettings } from './assistant-settings';
 import { loadAssistantSettings, saveAssistantSettings } from './assistant-settings-store';
 import * as http from 'http';
@@ -41,6 +42,9 @@ export interface BackendDeclaration {
   agents: DeclaredAgent[];
   connectionCommands: string[];
   coverage: 'none' | 'partial' | 'full';
+  /** Backend-owned sign-in/sign-out pages Haux may frame; omitted/null when
+   * the backend offers none. Never a Haux credential or a forwarded token. */
+  userAuth?: { loginUrl: string; logoutUrl?: string } | null;
 }
 
 /** The channel's active state. */
@@ -60,6 +64,9 @@ interface ChannelState {
   /** Monotonic id of the current connection attempt; stale close/error
    * events from a superseded socket must not kill the live one. */
   generation: number;
+  /** The tenant that owns the configured connection; Haux-started runs run
+   * under this tenant, not a hard-coded default. */
+  tenantId: string;
 }
 
 const channel: ChannelState = {
@@ -73,6 +80,7 @@ const channel: ChannelState = {
   sseWatchdog: null,
   reconnectAttempts: 0,
   generation: 0,
+  tenantId: HAUX_DEFAULT_TENANT_ID,
 };
 
 /** Heartbeat cadence: ping every 30s; a peer silent past 10s after a ping is
@@ -107,13 +115,14 @@ function nextReconnectDelayMs(): number {
 }
 
 /** Start the Haux channel for a configured connection. Idempotent. */
-export async function startHauxChannel(origin: string, connectionId: string, secret: string): Promise<void> {
+export async function startHauxChannel(origin: string, connectionId: string, secret: string, tenantId?: string): Promise<void> {
   stopHauxChannel();
   channel.stopped = false;
   channel.generation += 1;
+  channel.tenantId = tenantId || channel.tenantId || HAUX_DEFAULT_TENANT_ID;
   const channelUrl = channelUrlFor(origin, connectionId, 'channel');
   const sseUrl = channelUrlFor(origin, connectionId, 'events');
-  logger.info({ connectionId, origin }, 'Opening Haux channel');
+  logger.info({ connectionId, origin, tenantId: channel.tenantId }, 'Opening Haux channel');
 
   // Try WebSocket first, fall back to SSE.
   try {
@@ -495,11 +504,14 @@ async function handleCommand(
 
     const executionId = `haux-${commandId}`;
     const outcome = await executor.executeOrRequestCredentials(tool, input, undefined, {
-      assistantId: agentId,
+      assistantId: canonicalAgentId(agentId),
       executionId,
       idempotencyKey: executionId,
       requestId: executionId,
-      context: { tenantId: 'stage7-local' },
+      // The tenant that owns the connection this command arrived on — a
+      // Haux-started run must emit its hook events to THAT tenant's connection,
+      // not a hard-coded default (which had no connection configured).
+      context: { tenantId: channel.tenantId },
     });
 
     if (outcome instanceof Error) {
@@ -574,27 +586,133 @@ async function postResult(
   }
 }
 
-/** Check whether an agent id is declared. */
-function agentDeclared(agentId: string): boolean {
-  return AGENTS.some((a) => a.id === agentId);
+/** The alias table from a Haux-facing id to the canonical assistant id. The
+ * worker-pool's catalog publishes `songwriter`/`scriptwriter` while the
+ * tool-executor's assistant manifests use `songwriting`/`scriptwriting`;
+ * without this a Haux command addressed to the catalog id was rejected as
+ * unknown_agent. */
+const AGENT_ALIASES: Record<string, string> = {
+  songwriter: 'songwriting',
+  scriptwriter: 'scriptwriting',
+};
+
+export function canonicalAgentId(agentId: string | undefined): string | undefined {
+  if (agentId === undefined) return undefined;
+  return AGENT_ALIASES[agentId] ?? agentId;
 }
 
-/** The published declaration — only run.start is declared, coverage is partial.
- * `tools` and `settingsSchema` pass through from discovery when populated; a
- * declaration that found neither omits the fields rather than sending empties. */
-export const DECLARATION: BackendDeclaration = {
-  displayName: 'stage7',
-  agents: AGENTS.map((a) => ({
-    id: a.id,
-    name: a.name,
-    purpose: a.purpose,
-    commands: ['run.start'] as const,
-    inputSchema: a.inputSchema,
-    ...(a.tools ? { tools: a.tools } : {}),
-    ...(a.settingsSchema !== undefined ? { settingsSchema: a.settingsSchema } : {}),
-    secretFields: [],
-    reports: [],
-  })),
-  connectionCommands: ['run.start'],
-  coverage: 'partial',
-};
+/** Check whether an agent id is declared (its canonical id). */
+function agentDeclared(agentId: string): boolean {
+  const canonical = canonicalAgentId(agentId) ?? agentId;
+  return AGENTS.some((a) => a.id === canonical);
+}
+
+/** The public origin stage7 is served from, used for the authentication URLs
+ * Haux frames. Defaults to the Vite/dev origin; a deployment behind https sets
+ * STAGE7_PUBLIC_ORIGIN to its public origin (https outside loopback). */
+export const DEFAULT_PUBLIC_ORIGIN = 'http://localhost:8080';
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+
+/** Validate and normalize a public origin: a bare http(s) origin with no path,
+ * query, fragment or credentials; https outside loopback (the same rule Haux
+ * applies to a backend's login/logout URLs). */
+export function normalizePublicOrigin(raw: string): string {
+  const value = raw.trim().replace(/\/+$/, '');
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Stage7Error(`STAGE7_PUBLIC_ORIGIN must be an absolute origin (e.g. https://stage7.example): ${raw}`, 400);
+  }
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') {
+    throw new Stage7Error('STAGE7_PUBLIC_ORIGIN must be a bare origin with no path, query, fragment or credentials', 400);
+  }
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  const loopback = url.protocol === 'http:' && LOOPBACK_HOSTS.has(hostname);
+  if (url.protocol !== 'https:' && !loopback) {
+    throw new Stage7Error('STAGE7_PUBLIC_ORIGIN must use https outside loopback', 400);
+  }
+  return value;
+}
+
+/** The configured public origin, or the dev default when unset. An invalid
+ * value is logged and falls back to the dev origin so a typo cannot take the
+ * executor down; the declaration still carries usable auth URLs. */
+function configuredPublicOrigin(): string {
+  const raw = process.env.STAGE7_PUBLIC_ORIGIN?.trim();
+  if (!raw) return DEFAULT_PUBLIC_ORIGIN;
+  try {
+    return normalizePublicOrigin(raw);
+  } catch (err) {
+    logger.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      'STAGE7_PUBLIC_ORIGIN is invalid; using the dev origin for Haux auth URLs',
+    );
+    return DEFAULT_PUBLIC_ORIGIN;
+  }
+}
+
+/** Build the full backend declaration, including the backend-owned sign-in and
+ * sign-out pages Haux may frame. Only `run.start` is handled and coverage is
+ * partial; `tools`/`settingsSchema` pass through from discovery when populated.
+ * The same object is registered and re-published, so userAuth is never dropped
+ * on an update. */
+export function buildDeclaration(origin: string = configuredPublicOrigin()): BackendDeclaration {
+  return {
+    displayName: 'stage7',
+    agents: AGENTS.map((a) => ({
+      id: a.id,
+      name: a.name,
+      purpose: a.purpose,
+      commands: ['run.start'] as const,
+      inputSchema: a.inputSchema,
+      ...(a.tools ? { tools: a.tools } : {}),
+      ...(a.settingsSchema !== undefined ? { settingsSchema: a.settingsSchema } : {}),
+      secretFields: [],
+      reports: [],
+    })),
+    connectionCommands: ['run.start'],
+    coverage: 'partial',
+    userAuth: {
+      loginUrl: `${origin}/login`,
+      logoutUrl: `${origin}/logout`,
+    },
+  };
+}
+
+/** The published declaration (see buildDeclaration for the origin rule). */
+export const DECLARATION: BackendDeclaration = buildDeclaration();
+
+/** Publish the full BackendDeclaration to Haux over the connection key. Returns
+ * the upstream status so callers can decide whether a refusal is fatal (an
+ * explicit update) or best-effort (registration/boot). Network failures are
+ * swallowed and reported as status 0. */
+export async function publishHauxDeclaration(
+  origin: string,
+  connectionId: string,
+  hookSecret: string,
+  declaration: BackendDeclaration,
+): Promise<{ status: number; payload: Record<string, unknown> }> {
+  const url = `${origin}/v1/connections/${encodeURIComponent(connectionId)}/declaration`;
+  try {
+    const response = await postToHaux(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${hookSecret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(declaration),
+    });
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = (await response.json()) as Record<string, unknown>;
+    } catch {
+      payload = {};
+    }
+    return { status: response.status, payload };
+  } catch (err) {
+    logger.warn(
+      { connectionId, err: err instanceof Error ? err.message : String(err) },
+      'Could not publish the stage7 declaration to Haux',
+    );
+    return { status: 0, payload: {} };
+  }
+}

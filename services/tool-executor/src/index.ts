@@ -14,7 +14,7 @@ import harnessRoutes from './routes/harness';
 import skillCompilationRoutes from './routes/skill-compilation';
 import batchExecutionRoutes from './routes/batch-execution';
 import hauxConnectionRoutes from './routes/haux-connection';
-import { openChannelAtBoot } from './haux/channel-boot';
+import { openChannelsAtBoot } from './haux/channel-boot';
 import { HAUX_DEFAULT_TENANT_ID } from './haux/host-contract';
 import { Tool } from './types';
 import { toolRegistry, toolStore, triggerScheduler } from './utils/sharedInstance';
@@ -217,12 +217,13 @@ if (require.main === module) {
     logger.info({ port: PORT, tools: toolRegistry.list().length }, 'Tool Executor service listening');
   });
 
-  // Open the Haux outbound channel for the default tenant if a connection is
-  // already configured (survives restarts). Haux opens commands over this
-  // channel; stage7 never calls Haux webhooks. Retries through compose
-  // startup races (config 'unavailable' at boot) with backoff; an
+  // Open the Haux outbound channel for EVERY tenant with a configured
+  // connection — the default tenant plus any tenant that registered one
+  // (discovered from the artifacts settings documents). Haux opens commands
+  // over this channel; stage7 never calls Haux webhooks. Retries through
+  // compose startup races (config 'unavailable' at boot) with backoff; an
   // unconfigured tenant logs once and never retries.
-  void openChannelAtBoot(HAUX_DEFAULT_TENANT_ID).catch((err) =>
+  void openChannelsAtBoot(HAUX_DEFAULT_TENANT_ID).catch((err) =>
     logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Haux channel boot startup failed'),
   );
 

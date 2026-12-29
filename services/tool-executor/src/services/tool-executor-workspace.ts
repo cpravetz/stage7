@@ -110,7 +110,7 @@ export function ensureWorkspace(
     if (existing && opts.context) {
       existing.context = { ...(existing.context || {}), ...opts.context };
       existing.updatedAt = new Date();
-      workspaceManager.persist();
+      workspaceManager.persistWorkspace(existing.workspaceId);
     }
     return { workspaceId: opts.workspaceId, workflow: workflow || findWorkflow(existing?.assistant) };
   }
