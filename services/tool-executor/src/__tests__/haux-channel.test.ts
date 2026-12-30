@@ -114,7 +114,7 @@ describe('Haux backend channel', () => {
       expect(DECLARATION.connectionCommands).toEqual(['run.start']);
       expect(DECLARATION.coverage).toBe('partial');
       for (const agent of DECLARATION.agents) {
-        expect(agent.commands).toEqual(agent.capabilities?.length ? ['run.start', 'capability.set'] : ['run.start']);
+        expect(agent.commands).toEqual(agent.capabilities?.length ? ['run.start', 'capability.set', 'tool.set'] : ['run.start']);
         expect(agent.purpose).toBeTruthy();
         expect(agent.reports).toEqual([]);
         if (agent.actions?.length) expect(agent.inputSchema).toBeTruthy();
@@ -126,7 +126,7 @@ describe('Haux backend channel', () => {
       expect(career).toBeDefined();
       expect(career?.name).toBe('Career & Executive Search Assistant');
       expect(career?.purpose).toBeTruthy();
-      expect(career?.commands).toEqual(['run.start', 'capability.set']);
+      expect(career?.commands).toEqual(['run.start', 'capability.set', 'tool.set']);
     });
   });
 
@@ -388,6 +388,16 @@ describe('Haux backend channel', () => {
           postFrame({ kind: 'command', command: { commandId: 'skill-other', type: 'run.start', agentId: 'career', payload: { toolId: 'career-job-discovery-fit-ranking', input: {} } } });
           await flush();
           expect(executeOrRequestCredentialsMock).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined, expect.objectContaining({ context: { tenantId: 'tenant-other' } }));
+        });
+
+        it('Haux Tools toggles canonical skills and rejects lower-order tool ids', async () => {
+          await send('skill-tools', 'tool.set', 'career', { tools: ['career-job-discovery-fit-ranking'] });
+          expect(postedResults('skill-tools')[1]).toMatchObject({ status: 'completed', result: { tools: ['career-job-discovery-fit-ranking'] } });
+          await send('skill-lower', 'tool.set', 'career', { tools: ['career-job-discovery'] });
+          expect(postedResults('skill-lower')[1]).toMatchObject({ status: 'failed', error: /unknown skill/ });
+          expect(existsSync(join(settingsDir, 'capabilities', 'tenant-skill', 'career', 'career-resume-template-manager.json'))).toBe(true);
+          await send('skill-stale', 'tool.set', 'career', { tools: ['career-job-discovery', 'career-job-discovery-fit-ranking'] });
+          expect(postedResults('skill-stale')[1]).toMatchObject({ status: 'completed', result: { tools: ['career-job-discovery-fit-ranking'] } });
         });
       });
 

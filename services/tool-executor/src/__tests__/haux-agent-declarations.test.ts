@@ -26,13 +26,12 @@ describe('Haux agent declarations — tools and settings', () => {
     expect(songwriting).toBeDefined();
   });
 
-  it('populates tools from the assistant\'s real catalog capability set', () => {
+  it('publishes only canonical skills as Haux tools, never lower-order tools', () => {
     expect(Array.isArray(career?.tools)).toBe(true);
     expect(career?.tools!.length).toBeGreaterThan(0);
-    // A canonical skill and a lower-order tool of the career assistant,
-    // derived from its blueprint — not hardcoded in the declaration builder.
     expect(career?.tools).toContain('career-job-discovery-fit-ranking');
-    expect(career?.tools).toContain('career-job-discovery');
+    expect(career?.tools).not.toContain('career-job-discovery');
+    expect(career?.tools).toEqual(career?.capabilities?.map((capability) => capability.id));
 
     expect(Array.isArray(songwriting?.tools)).toBe(true);
     expect(songwriting?.tools!.length).toBeGreaterThan(0);
@@ -67,12 +66,20 @@ describe('Haux agent declarations — tools and settings', () => {
     expect(declaredCareer?.tools).toEqual(career?.tools);
     expect(declaredCareer?.settingsSchema).toEqual(career?.settingsSchema);
     // The connection contract is untouched.
-    expect(declaredCareer?.commands).toEqual(['run.start', 'capability.set']);
+    expect(declaredCareer?.commands).toEqual(['run.start', 'capability.set', 'tool.set']);
     expect(DECLARATION.connectionCommands).toEqual(['run.start']);
     expect(DECLARATION.coverage).toBe('partial');
   });
 
   it('declares canonical skills as capabilities and actions, never opaque action inputs', () => {
+    for (const agent of AGENTS) {
+      expect(agent.tools ?? []).toEqual((agent.capabilities ?? []).map((capability) => capability.id));
+      for (const action of agent.actions ?? []) {
+        for (const field of Object.values(action.inputSchema?.properties ?? {})) {
+          if (field && typeof field === 'object' && !Array.isArray(field)) expect(field.title).toBeTruthy();
+        }
+      }
+    }
     expect(career?.capabilities).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'career-job-discovery-fit-ranking', name: 'Job Search & Fit Ranking', enabled: true, settingsSchema: expect.objectContaining({ properties: expect.objectContaining({ maxPerBoard: expect.anything() }) }) }),
     ]));
@@ -80,11 +87,37 @@ describe('Haux agent declarations — tools and settings', () => {
     const action = career?.actions?.find((entry) => entry.id === 'career-job-discovery-fit-ranking');
     expect(action).toMatchObject({ name: 'Job Search & Fit Ranking', toolId: 'career-job-discovery-fit-ranking', inputSchema: { type: 'object', properties: { jobTitles: { type: 'array', items: { type: 'string' } } } } });
     expect(action?.inputSchema).not.toHaveProperty('properties.profileId.format');
+    expect(action?.inputSchema).toHaveProperty('properties.profileId.title', 'Profile');
+    expect(action?.inputSchema).toHaveProperty('properties.jobTitles.title', 'Job titles');
+    expect(career?.inputSchema).toHaveProperty('properties.toolId.title', 'Skill');
+    expect(career?.actions?.find((entry) => entry.id === 'career-resume-template-manager')?.inputSchema).toHaveProperty('properties.id.title', 'Template');
+    expect(AGENTS.find((agent) => agent.id === 'scriptwriting')?.actions?.find((entry) => entry.id === 'scriptwriting-narrative-arc-pacing-evaluator')?.inputSchema).toHaveProperty('properties.scriptId.title', 'Script');
     expect(songwriting?.capabilities?.find((entry) => entry.id === 'songwriter_genre_trend_evaluator')).toMatchObject({
       settingsSchema: { properties: { defaultGenre: expect.anything(), provider: expect.anything(), updateCadence: expect.anything() } },
     });
     expect(songwriting?.capabilities?.find((entry) => entry.id === 'songwriter_genre_trend_evaluator')?.settingsSchema?.properties).not.toHaveProperty('apiKey');
     expect(songwriting?.actions?.find((entry) => entry.id === 'songwriter_genre_trend_evaluator')).toMatchObject({ name: 'Songwriter Genre & Market Trend Fit Evaluator', inputSchema: { required: ['genre'] } });
+  });
+
+  it('names every job-search form field explicitly, including fields Haux numbered 2–4', () => {
+    const action = career?.actions?.find((entry) => entry.id === 'career-job-discovery-fit-ranking');
+    const properties = action?.inputSchema?.properties ?? {};
+    expect(Object.fromEntries(Object.entries(properties).map(([key, field]) => [key, (field as { title?: string }).title]))).toEqual({
+      jobTitles: 'Job titles',
+      companies: 'Companies',
+      locations: 'Locations',
+      minSalary: 'Minimum salary',
+      maxSalary: 'Maximum salary',
+      autoApplyThreshold: 'Automatic application score',
+      minRoleScore: 'Minimum role match score',
+      profileId: 'Profile',
+      dryRun: 'Preview applications',
+    });
+    expect(career?.capabilities?.find((entry) => entry.id === 'career-job-discovery-fit-ranking')?.settingsSchema?.properties).toMatchObject({
+      maxPerBoard: { title: 'Maximum listings per job board' },
+      autoApplyThreshold: { title: 'Apply automatically at this fit score' },
+      dryRun: { title: 'Preview applications before submitting' },
+    });
   });
 
   it('translates known stage7 schema annotations and primitive lists without stripping unknown keywords', () => {
@@ -97,7 +130,7 @@ describe('Haux agent declarations — tools and settings', () => {
     expect(coerceActionInput({ list: 'folk, pop' }, schema)).toEqual({ list: ['folk', 'pop'] });
     expect(coerceActionInput({ list: '["rock"]' }, schema)).toEqual({ list: ['rock'] });
     expect(() => hauxActionSchema({ type: 'object', properties: { bad: { type: 'string', inventedKeyword: true } } })).toThrow(/inventedKeyword/);
-    expect(hauxSettingsSchema({ type: 'object', properties: { safe: { type: 'string' }, secret: { type: 'string', envVar: 'SECRET' }, nested: { type: 'object' } } })).toEqual({ type: 'object', properties: { safe: { type: 'string' } } });
+    expect(hauxSettingsSchema({ type: 'object', properties: { safe: { type: 'string' }, secret: { type: 'string', envVar: 'SECRET' }, nested: { type: 'object' } } })).toEqual({ type: 'object', properties: { safe: { type: 'string', title: 'Safe' } } });
   });
 });
 

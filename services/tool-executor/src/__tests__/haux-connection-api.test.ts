@@ -157,7 +157,7 @@ describe('register: POST /connection', () => {
     const regBody = JSON.parse((hauxRegCall?.[1] as { body: string }).body);
     expect(Array.isArray(regBody.agents)).toBe(true);
     expect(regBody.agents.length).toBeGreaterThan(0);
-    expect(regBody.agents[0].commands).toEqual(['run.start', 'capability.set']);
+    expect(regBody.agents[0].commands).toEqual(['run.start', 'capability.set', 'tool.set']);
     expect(regBody.agents[0].purpose).toBeTruthy();
     expect(regBody.agents[0].inputSchema).toBeTruthy();
 

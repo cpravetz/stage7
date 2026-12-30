@@ -15,29 +15,30 @@ const CAREER_WRAPPER_CONFIG_SCHEMA: SchemaRecord = {
         lever: { type: 'array', items: { type: 'string' } },
       },
     },
-    maxPerBoard: { type: 'number', default: 50, description: 'Maximum listings to take from each board' },
+    maxPerBoard: { type: 'number', title: 'Maximum listings per job board', default: 50, description: 'Maximum listings to take from each board' },
   },
 };
 
 const JOB_DISCOVERY_FIT_RANKING_INPUT = {
 type: 'object',
 properties: {
-jobTitles: { type: 'array', items: { type: 'string' }, description: 'Job titles to search for. Defaults to your saved target titles/roles from your profile.' },
-companies: { type: 'array', items: { type: 'string' }, description: 'Company names to search. Checked against the public Greenhouse, Ashby and Lever job board APIs - no key needed. Defaults to your saved target companies.' },
-locations: { type: 'array', items: { type: 'string' }, description: 'Target locations. Defaults to your saved preferences.' },
-minSalary: { type: 'number', description: 'Minimum target compensation. Defaults to your saved preference.' },
-maxSalary: { type: 'number', description: 'Maximum target compensation. Defaults to your saved preference.' },
-autoApplyThreshold: { type: 'number', description: 'If set, automatically submit an application (via Apply to Jobs) to every ranked job scoring at or above this fit score' },
-  minRoleScore: { type: 'number', description: 'Hide roles whose title matches none of the searched roles. Defaults to 0.01 when job titles were given, which keeps only roles that matched the search; set to 0 to see everything discovered, including off-target listings.' },
+jobTitles: { type: 'array', title: 'Job titles', items: { type: 'string' }, description: 'Job titles to search for. Defaults to your saved target titles/roles from your profile.' },
+companies: { type: 'array', title: 'Companies', items: { type: 'string' }, description: 'Company names to search. Checked against the public Greenhouse, Ashby and Lever job board APIs - no key needed. Defaults to your saved target companies.' },
+locations: { type: 'array', title: 'Locations', items: { type: 'string' }, description: 'Target locations. Defaults to your saved preferences.' },
+minSalary: { type: 'number', title: 'Minimum salary', description: 'Minimum target compensation. Defaults to your saved preference.' },
+maxSalary: { type: 'number', title: 'Maximum salary', description: 'Maximum target compensation. Defaults to your saved preference.' },
+autoApplyThreshold: { type: 'number', title: 'Automatic application score', description: 'If set, automatically submit an application (via Apply to Jobs) to every ranked job scoring at or above this fit score' },
+  minRoleScore: { type: 'number', title: 'Minimum role match score', description: 'Hide roles whose title matches none of the searched roles. Defaults to 0.01 when job titles were given, which keeps only roles that matched the search; set to 0 to see everything discovered, including off-target listings.' },
 profileId: {
   type: 'string',
+  title: 'Profile',
   default: 'default',
   description: 'Profile ID to use for preferences and target roles',
   format: 'reference',
   'x-referenceSource': 'career-profiles',
   'x-referenceLabel': 'your saved profiles',
 },
-  dryRun: { type: 'boolean', description: 'Preview auto-applications without submitting; defaults to true', default: true },
+  dryRun: { type: 'boolean', title: 'Preview applications', description: 'Preview auto-applications without submitting; defaults to true', default: true },
 },
 };
 

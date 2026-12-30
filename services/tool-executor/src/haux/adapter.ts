@@ -15,7 +15,7 @@ import { WebSocket } from 'ws';
 import { httpRequest as postToHaux, Stage7Error } from '@stage7/shared';
 import { toolRegistry, executor } from '../utils/sharedInstance';
 import logger from '../utils/logger';
-import { AGENTS, canonicalAgentId as canonicalAgentIdFromDeclarations, skillTargetFor } from './agent-declarations';
+import { AGENTS, canonicalAgentId as canonicalAgentIdFromDeclarations, internalToolIds, skillTargetFor } from './agent-declarations';
 import { HAUX_DEFAULT_TENANT_ID } from './host-contract';
 import { applySettingsToRunInput, validateSettings } from './assistant-settings';
 import { declaredCapability, loadAssistantSettings, loadCapabilityState, saveAssistantSettings, saveCapabilityState } from './assistant-settings-store';
@@ -33,7 +33,7 @@ export interface DeclaredAgent {
   inputSchema?: unknown;
   settingsSchema?: unknown;
   secretFields?: string[];
-  /** Tool ids the assistant can use — omitted when discovery found none. */
+  /** Canonical skill ids; Haux calls them tools. */
   tools?: string[];
   capabilities?: HauxCapability[];
   actions?: HauxAction[];
@@ -485,7 +485,14 @@ async function handleCommand(
     return;
   }
 
-  // Only run.start, agent.update and capability.set are handled.
+  if (type === 'tool.set') {
+    channel.commandIds.add(commandId);
+    await postResult({ commandId, status: 'accepted' }, connectionId, secret, origin);
+    await applyToolSelection(commandId, agentId, c.payload, connectionId, secret, origin, tenantId);
+    return;
+  }
+
+  // Only run.start, agent.update, capability.set and tool.set are handled.
   if (type !== 'run.start') {
     channel.commandIds.add(commandId);
     await postResult({ commandId, status: 'rejected', error: 'no handler' }, connectionId, secret, origin);
@@ -595,6 +602,47 @@ async function applyCapabilityCommand(
     if (typeof body.enabled === 'boolean') current.enabled = body.enabled;
     saveCapabilityState(tenantId, assistantId, id, current);
     await postResult({ commandId, status: 'completed', result: { capability: { id, ...(current.enabled !== undefined ? { enabled: current.enabled } : {}), ...(current.settings ? { settings: current.settings } : {}) } } }, connectionId, secret, origin);
+  } catch (err) {
+    await postResult({ commandId, status: 'failed', error: err instanceof Error ? err.message : String(err) }, connectionId, secret, origin);
+  }
+}
+
+/** Haux calls the canonical skills "tools"; its Tools panel toggles the same state. */
+async function applyToolSelection(
+  commandId: string,
+  agentId: string | undefined,
+  payload: unknown,
+  connectionId: string,
+  secret: string,
+  origin: string,
+  tenantId: string,
+): Promise<void> {
+  try {
+    if (!agentId) throw new Error('tool.set requires an agentId');
+    const assistantId = canonicalAgentId(agentId)!;
+    const body = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : {};
+    if (Object.keys(body).some((key) => key !== 'tools') || !Array.isArray(body.tools) || body.tools.some((id) => typeof id !== 'string')) {
+      throw new Error('tool.set requires a tools list of skill ids');
+    }
+    const selected = new Set(body.tools as string[]);
+    const capabilities = AGENTS.find((agent) => agent.id === assistantId)?.capabilities ?? [];
+    const known = new Set(capabilities.map((capability) => capability.id));
+    const internal = new Set(internalToolIds(assistantId));
+    const stale = [...selected].filter((id) => internal.has(id) && !known.has(id));
+    // Older Haux config records may retain hidden lower-order ids in their selected set.
+    if (stale.length && [...selected].some((id) => known.has(id))) {
+      logger.warn({ assistantId, toolIds: stale }, 'Ignoring stale lower-order tools in Haux skill selection');
+      for (const id of stale) selected.delete(id);
+    }
+    const unknown = [...selected].filter((id) => !known.has(id));
+    if (unknown.length) throw new Error(`unknown skill "${unknown[0]}" for assistant "${agentId}"`);
+    for (const capability of capabilities) {
+      const current = loadCapabilityState(tenantId, assistantId, capability.id);
+      if (current.enabled !== selected.has(capability.id)) {
+        saveCapabilityState(tenantId, assistantId, capability.id, { ...current, enabled: selected.has(capability.id) });
+      }
+    }
+    await postResult({ commandId, status: 'completed', result: { tools: [...selected] } }, connectionId, secret, origin);
   } catch (err) {
     await postResult({ commandId, status: 'failed', error: err instanceof Error ? err.message : String(err) }, connectionId, secret, origin);
   }

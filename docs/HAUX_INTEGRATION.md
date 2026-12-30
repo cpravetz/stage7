@@ -138,13 +138,18 @@ The registration and full declaration publish canonical skills as `capabilities`
 with stable IDs, names, descriptions, `enabled`, and a `settingsSchema` when safe
 configuration fields exist. The same skills are published as `actions`, with their
 human-readable names and action-specific `inputSchema`; `tools` remains a legacy
-fallback list that also includes lower-order tools. `capability.set` is declared
-when an assistant has canonical skills. Haux sends `{ capabilityId, enabled?,
+fallback list of those same canonical skills only. Lower-order tools stay internal.
+Haux's Tools panel calls `tool.set` to toggle the selected skills; the equivalent
+`capability.set` command accepts `{ capabilityId, enabled?,
 settings? }`: stage7 validates the fields, persists the change per tenant and
 assistant, and confirms the effective state. Disabled skills refuse Haux-started
 runs; other runs are unaffected. Settings are merged as defaults on Haux-started
 runs, and explicit action input wins. Existing `agent.update` settings remain
 supported; capability-specific changes take precedence for the same setting.
+The internal dispatch selector is labeled “Skill”; it is not a field people
+should type. Domain identifiers (for example a profile or script) remain in
+skill inputs when the skill genuinely requires them; stage7 labels them by their
+human meaning rather than exposing raw keys like `profileId`.
 
 Haux's configuration UI supports leaf settings (strings, numbers and booleans).
 Secret-backed fields, nested objects and arrays are not exposed as capability
@@ -155,8 +160,10 @@ comma-separated text into arrays. Unsupported schema constructs are reported
 rather than silently stripped.
 
 The full declaration is published at registration, restart and secret rotation;
-explicit updates use `POST /api/tool-executor/haux/connection/declaration`
-(`PUT /connection/agents` remains an alias). Capability state is stored under
+to refresh an already-running installation, use **Settings → Haux Connection →
+Republish skills**. It calls `POST /api/tool-executor/haux/connection/declaration`
+without rotating the secret (`PUT /connection/agents` remains an alias).
+Capability state is stored under
 `HAUX_SETTINGS_DIR` (default `/tmp/stage7-haux-settings`); mount a durable path
 if it must survive tool-executor restarts.
 Haux accepts optional schedule instructions, but stage7 does not currently declare

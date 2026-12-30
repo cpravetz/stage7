@@ -187,5 +187,12 @@ describe('declaration updates use the full declaration endpoint', () => {
 
     expect(res.status).toBe(200);
     expect(hauxCall('POST', `/v1/connections/${CONNECTION_ID}/declaration`)).toBeTruthy();
+    const declaration = hauxCall('POST', `/v1/connections/${CONNECTION_ID}/declaration`)!.body as {
+      agents: Array<{ id: string; actions: Array<{ id: string; inputSchema: { properties: Record<string, { title: string }> } }> }>;
+    };
+    const action = declaration.agents.find((agent) => agent.id === 'career')!.actions.find((entry) => entry.id === 'career-job-discovery-fit-ranking')!;
+    expect(action.inputSchema.properties.companies.title).toBe('Companies');
+    expect(action.inputSchema.properties.locations.title).toBe('Locations');
+    expect(action.inputSchema.properties.minSalary.title).toBe('Minimum salary');
   });
 });

@@ -44,6 +44,7 @@ export default function HauxConnectionCard() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [connection, setConnection] = useState<HauxConnectionState | null>(null);
   const [registrationToken, setRegistrationToken] = useState('');
   const [hauxOrigin, setHauxOrigin] = useState('');
@@ -72,6 +73,7 @@ export default function HauxConnectionCard() {
   const handleRegister = async () => {
     setBusy('register');
     setError(null);
+    setNotice(null);
     setShownSecret(null);
     try {
       const res = await postJSON<{ connectionId: string; hookUrl: string; secret?: string } & Record<string, unknown>>(
@@ -97,6 +99,7 @@ export default function HauxConnectionCard() {
   const handleRotate = async () => {
     setBusy('rotate');
     setError(null);
+    setNotice(null);
     setShownSecret(null);
     try {
       const res = await postJSON<{ secret?: string }>(`${CONNECTION_PATH}/rotate`, {});
@@ -108,9 +111,24 @@ export default function HauxConnectionCard() {
     }
   };
 
+  const handleRepublish = async () => {
+    setBusy('republish');
+    setError(null);
+    setNotice(null);
+    try {
+      await postJSON(`${CONNECTION_PATH}/declaration`, {});
+      setNotice('Skills and their configuration were republished to Haux.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Declaration refresh failed');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleRemove = async () => {
     setBusy('remove');
     setError(null);
+    setNotice(null);
     try {
       await deleteResource(CONNECTION_PATH);
       setConnection({ configured: false });
@@ -142,6 +160,7 @@ export default function HauxConnectionCard() {
       </p>
 
       {error && <div className="error-banner">{error}</div>}
+      {notice && <p role="status">{notice}</p>}
 
       {shownSecret && (
         <div
@@ -178,6 +197,9 @@ export default function HauxConnectionCard() {
             )}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={handleRepublish} disabled={busy !== null}>
+              {busy === 'republish' ? 'Republishing...' : 'Republish skills'}
+            </button>
             <button onClick={handleRotate} disabled={busy !== null}>
               {busy === 'rotate' ? 'Rotating...' : 'Rotate secret'}
             </button>
@@ -185,6 +207,9 @@ export default function HauxConnectionCard() {
               {busy === 'remove' ? 'Removing...' : 'Remove connection'}
             </button>
           </div>
+          <p style={{ color: '#94a3b8', fontSize: 12, marginTop: 8 }}>
+            Republish after upgrading stage7 to refresh skill names, inputs and configuration in Haux without rotating the connection secret.
+          </p>
           <p style={{ color: '#94a3b8', fontSize: 12, marginTop: 8 }}>
             Removing revokes the connection&apos;s key on Haux: pushes stop and the backend
             leaves the Watch immediately. The connection&apos;s record stays on Haux so its

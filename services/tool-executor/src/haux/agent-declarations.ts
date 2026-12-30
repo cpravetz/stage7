@@ -20,7 +20,7 @@ export interface HauxAgentDeclaration {
   inputSchema?: unknown;
   settingsSchema?: unknown;
   secretFields?: string[];
-  /** Tool ids the assistant can use — its full catalog capability set. */
+  /** Canonical skill ids; Haux calls these tools. Lower-order tools stay internal. */
   tools?: string[];
   capabilities?: HauxCapability[];
   actions?: HauxAction[];
@@ -78,7 +78,7 @@ export function discoverAssistants(baseDir: string): HauxAgentDeclaration[] {
       });
       if (capabilities.length) {
         a.capabilities = capabilities;
-        a.commands.push('capability.set');
+        a.commands.push('capability.set', 'tool.set');
       }
       const actions = blueprint.canonicalSkills.map((tool) => {
         try {
@@ -109,15 +109,20 @@ function tryBuildCatalog(): ReturnType<typeof buildCatalog> | null {
   }
 }
 
-/** An assistant's tool ids from its catalog blueprint: canonical skills plus
- * lower-order tools. Undefined when the catalog has no blueprint for the id. */
+/** The user-facing skill ids from the blueprint; Haux calls these tools. */
 function catalogToolIds(catalog: ReturnType<typeof buildCatalog>, assistantId: string): string[] | undefined {
   const blueprint = getBlueprint(catalog, assistantId as AssistantId);
   if (!blueprint) return undefined;
-  const ids = [...blueprint.canonicalSkills, ...blueprint.lowerOrderTools]
+  const ids = blueprint.canonicalSkills
     .map((t) => t.id)
     .filter((id): id is string => typeof id === 'string' && id.length > 0);
   return ids.length > 0 ? ids : undefined;
+}
+
+export function internalToolIds(assistantId: string): string[] {
+  const catalog = tryBuildCatalog();
+  const blueprint = catalog ? getBlueprint(catalog, assistantId as AssistantId) : undefined;
+  return blueprint?.lowerOrderTools.map((tool) => tool.id) ?? [];
 }
 
 export const AGENTS = discoverAssistants(join(__dirname, '..', 'assistants')).map((a) => ({
@@ -125,8 +130,8 @@ export const AGENTS = discoverAssistants(join(__dirname, '..', 'assistants')).ma
   ...(a.actions?.length ? { inputSchema: {
     type: 'object',
     properties: {
-      toolId: { type: 'string', title: 'Tool', description: 'Id of the tool the agent runs' },
-      input: { type: 'object', title: 'Input', description: 'The tool execution input' },
+      toolId: { type: 'string', title: 'Skill', description: 'The skill selected by Haux' },
+      input: { type: 'object', title: 'Skill inputs', description: 'Details for the selected skill' },
     },
     required: ['toolId'],
   } } : {}),

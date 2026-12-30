@@ -32,8 +32,21 @@ function record(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
+function humanTitle(key: string, title: unknown, description: unknown): string | undefined {
+  const raw = typeof title === 'string' && title.trim() ? title.trim() : key;
+  const withoutId = raw.replace(/(?:[_\s-]*(?:IDs?|Identifiers?))$/i, '').trim();
+  const split = (withoutId || raw).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim();
+  const words = split.replace(/\b(id|ids|identifier|identifiers)\b/gi, '').replace(/\s+/g, ' ').trim();
+  if (words) return words.charAt(0).toUpperCase() + words.slice(1);
+  if (typeof description === 'string') {
+    const match = description.match(/^([A-Za-z][A-Za-z -]{1,35}?)\s+(?:IDs?|identifiers?)\b/i);
+    if (match) return match[1];
+  }
+  return 'Identifier';
+}
+
 /** Translate stage7 UI/credential annotations, not arbitrary JSON Schema keywords. */
-function schemaNode(value: unknown, path: string, settings: boolean): SchemaRecord | undefined {
+function schemaNode(value: unknown, path: string, settings: boolean, item = false): SchemaRecord | undefined {
   const source = record(value);
   if (!source) return undefined;
   if (settings && (source.sensitive === true || source.isSecret === true || source.vaultSecretId || source.envVar || source.configKey)) return undefined;
@@ -53,7 +66,7 @@ function schemaNode(value: unknown, path: string, settings: boolean): SchemaReco
       }
       out.properties = translated as SchemaRecord['properties'];
     } else if (key === 'items') {
-      const next = schemaNode(val, `${path}.items`, settings);
+      const next = schemaNode(val, `${path}.items`, settings, true);
       if (next) out.items = next;
     } else if (key === 'type' && Array.isArray(val) && val.length === 2 && val.includes('null')) {
       const type = val.find((entry) => entry !== 'null');
@@ -75,7 +88,11 @@ function schemaNode(value: unknown, path: string, settings: boolean): SchemaReco
   if (out.properties && !out.type) out.type = 'object';
   if (out.type === 'array' && !out.items) return undefined;
   if (settings && out.type === 'object' && !out.properties && path !== 'root') return undefined;
-  if (out.properties && !out.title && path !== 'root') out.title = path.split('.').pop();
+  if (path !== 'root' && !item) {
+    const key = path.split('.').pop() ?? '';
+    const label = humanTitle(key, out.title, out.description);
+    if (label) out.title = label;
+  }
   if (out.properties && out.required) {
     const required = out.required.filter((name) => Object.prototype.hasOwnProperty.call(out.properties ?? {}, name));
     if (required.length) out.required = required;
