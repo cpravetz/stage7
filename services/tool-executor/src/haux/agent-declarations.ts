@@ -9,6 +9,7 @@ import { join } from 'path';
 import logger from '../utils/logger';
 import { buildCatalog } from '../adk/bootstrap';
 import { getBlueprint, type AssistantId } from '../adk/catalog';
+import { TEMPLATE_ASSISTANT_DIRNAME } from '../adk/validate';
 import { settingsSchemaFor } from './assistant-settings';
 import { actionFor, capabilityFor, type HauxAction, type HauxCapability } from './skill-contract';
 
@@ -47,6 +48,9 @@ export function discoverAssistants(baseDir: string): HauxAgentDeclaration[] {
   let entries: string[];
   try { entries = readdirSync(baseDir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name); } catch { return out; }
   for (const dir of entries) {
+    // The scaffolding folder is a template for new Assistants, not a live
+    // Assistant — it must never be declared to Haux as an agent.
+    if (dir === TEMPLATE_ASSISTANT_DIRNAME) continue;
     try {
       const raw = readFileSync(join(baseDir, dir, 'assistant.json'), 'utf8');
       const m = JSON.parse(raw) as { id?: string; name?: string; description?: string };

@@ -168,6 +168,21 @@ describe('Haux agent declarations — degradation', () => {
   it('an empty or unreadable assistants directory yields no declarations', () => {
     expect(discoverAssistants(join(baseDir, 'does-not-exist'))).toEqual([]);
   });
+
+  it('never declares the scaffolding template as an agent', () => {
+    mkdirSync(join(baseDir, 'template'));
+    writeFileSync(
+      join(baseDir, 'template', 'assistant.json'),
+      JSON.stringify({ id: 'template', name: 'Template Assistant', description: 'Replace with a description.' }),
+    );
+    mkdirSync(join(baseDir, 'career'));
+    writeFileSync(
+      join(baseDir, 'career', 'assistant.json'),
+      JSON.stringify({ id: 'career', name: 'Career', description: 'Real assistant.' }),
+    );
+    expect(discoverAssistants(baseDir).map((declaration) => declaration.id)).toEqual(['career']);
+    expect(DECLARATION.agents.some((agent) => agent.id === 'template')).toBe(false);
+  });
 });
 
 describe('settings validation and application', () => {
