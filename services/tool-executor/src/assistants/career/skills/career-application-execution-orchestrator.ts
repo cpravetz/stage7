@@ -8,11 +8,12 @@ const CAREER_WRAPPER_CONFIG_SCHEMA: SchemaRecord = { type: 'object', properties:
 const APPLICATION_EXECUTION_ORCHESTRATOR_INPUT = {
   type: 'object',
   properties: {
-    targetRoles: { type: 'array', items: { type: 'string' }, description: 'Specific roles to apply to; if left blank, the pipeline will be used', 'x-referenceSource': 'career-job-discovery-fit-ranking', 'x-referenceLabel': 'your job search results' },
+    targetRoles: { type: 'array', title: 'Jobs', items: { type: 'string' }, description: 'Select jobs to apply to; if left blank, the pipeline will be used', 'x-referenceSource': 'career-job-discovery-fit-ranking', 'x-referenceLabel': 'your job search results' },
     dryRun: { type: 'boolean', description: 'Preview without submitting; defaults to true', default: true },
-    customResumeTemplate: { type: 'string', description: 'Select a saved resume template to use for this application', 'x-referenceSource': 'career-resume-template-manager', 'x-referenceLabel': 'your saved resume templates', 'x-referenceFilter': 'type=resume' },
-    customCoverLetterTemplate: { type: 'string', description: 'Select a saved cover letter template to use for this application', 'x-referenceSource': 'career-resume-template-manager', 'x-referenceLabel': 'your saved cover letter templates', 'x-referenceFilter': 'type=cover-letter' },
-    coverLetters: { type: 'array', items: { type: 'string' }, description: 'Optional cover-letter variants to use' },
+    customResumeTemplate: { type: 'string', title: 'Resume template', description: 'Select a saved resume template to use for this application', 'x-referenceSource': 'career-resume-template-manager', 'x-referenceLabel': 'your saved resume templates', 'x-referenceFilter': 'type=resume' },
+    customCoverLetterTemplate: { type: 'string', title: 'Cover letter template', description: 'Select a saved cover letter template to use for this application', 'x-referenceSource': 'career-resume-template-manager', 'x-referenceLabel': 'your saved cover letter templates', 'x-referenceFilter': 'type=cover-letter' },
+    customCoverLetter: { type: 'string', title: 'Custom cover letter', description: 'Select a saved cover letter, or enter custom text when no template is selected', 'x-referenceSource': 'career-resume-template-manager', 'x-referenceLabel': 'your saved cover letters', 'x-referenceFilter': 'type=cover-letter' },
+    coverLetters: { type: 'array', title: 'Cover letter variants', items: { type: 'string' }, description: 'Optional cover-letter variants to use' },
   },
 };
 
@@ -63,6 +64,11 @@ const APPLICATION_EXECUTION_ORCHESTRATOR = createDeclarativeCodeSkill({
       if (templateResult && templateResult.success && templateResult.data && templateResult.data.template) {
         customCoverLetter = templateResult.data.template.content;
       }
+    }
+    if (!input.customCoverLetterTemplate && typeof input.customCoverLetter === 'string' && /^[A-Za-z0-9_.-]+$/.test(input.customCoverLetter)) {
+      const templates = ctx.store.load('templates', []);
+      const selected = Array.isArray(templates) ? templates.find((template) => template.id === input.customCoverLetter) : undefined;
+      if (selected?.content) customCoverLetter = selected.content;
     }
 
     const result = await ctx.delegate('career-application-execution', {

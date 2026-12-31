@@ -15,6 +15,7 @@ import skillCompilationRoutes from './routes/skill-compilation';
 import batchExecutionRoutes from './routes/batch-execution';
 import hauxConnectionRoutes from './routes/haux-connection';
 import { openChannelsAtBoot } from './haux/channel-boot';
+import { startHauxUserAuthRefresh } from './haux/user-auth';
 import { HAUX_DEFAULT_TENANT_ID } from './haux/host-contract';
 import { Tool } from './types';
 import { toolRegistry, toolStore, triggerScheduler } from './utils/sharedInstance';
@@ -226,6 +227,7 @@ if (require.main === module) {
   void openChannelsAtBoot(HAUX_DEFAULT_TENANT_ID).catch((err) =>
     logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Haux channel boot startup failed'),
   );
+  startHauxUserAuthRefresh();
 
   // One-time claim of ownerless store files into per-user roots (OD-25 D2,
   // Decision 2). Non-blocking: boot and the trigger scheduler never wait on

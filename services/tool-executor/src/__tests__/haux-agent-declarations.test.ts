@@ -13,7 +13,8 @@ import { AGENTS, discoverAssistants } from '../haux/agent-declarations';
 import { applySettingsToRunInput, settingsSchemaFor, validateSettings } from '../haux/assistant-settings';
 import { loadAssistantSettings, saveAssistantSettings } from '../haux/assistant-settings-store';
 import { DECLARATION } from '../haux/adapter';
-import { coerceActionInput, hauxActionSchema, hauxSettingsSchema } from '../haux/skill-contract';
+import { capabilityConfig, coerceActionInput, hauxActionSchema, hauxSettingsSchema, validateCapabilitySettings } from '../haux/skill-contract';
+import { buildCatalog } from '../adk/bootstrap';
 // Imported for its side effect: adapter shares this module instance.
 import '../utils/sharedInstance';
 
@@ -126,11 +127,72 @@ describe('Haux agent declarations — tools and settings', () => {
         list: { type: 'array', items: { type: 'string' }, minItems: 1, title: 'List', hint: 'help' },
       },
     });
-    expect(schema?.properties?.list).toEqual({ type: 'array', title: 'List', items: { type: 'string' } });
+    expect(schema?.properties?.list).toEqual({ type: 'array', title: 'List', description: 'help', items: { type: 'string' } });
     expect(coerceActionInput({ list: 'folk, pop' }, schema)).toEqual({ list: ['folk', 'pop'] });
     expect(coerceActionInput({ list: '["rock"]' }, schema)).toEqual({ list: ['rock'] });
     expect(() => hauxActionSchema({ type: 'object', properties: { bad: { type: 'string', inventedKeyword: true } } })).toThrow(/inventedKeyword/);
     expect(hauxSettingsSchema({ type: 'object', properties: { safe: { type: 'string' }, secret: { type: 'string', envVar: 'SECRET' }, nested: { type: 'object' } } })).toEqual({ type: 'object', properties: { safe: { type: 'string', title: 'Safe' } } });
+  });
+
+  it('publishes every canonical action and settings schema with Haux-supported keywords', () => {
+    const allowed = new Set(['type', 'title', 'description', 'properties', 'required', 'default', 'enum', 'minimum', 'maximum', 'minLength', 'maxLength', 'additionalProperties', 'items', '$schema', '$id', 'examples', 'readOnly', 'x-haux-hidden', 'x-haux-internal', 'x-haux-context', 'x-haux-user-input', 'x-haux-options', 'contentEncoding', 'contentMediaType', 'x-haux-file', 'oneOf', 'anyOf']);
+    const check = (schema: unknown, path: string): void => {
+      if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return;
+      const node = schema as Record<string, unknown>;
+      for (const [key, value] of Object.entries(node)) {
+        expect({ path: `${path}.${key}`, allowed: allowed.has(key) }).toEqual({ path: `${path}.${key}`, allowed: true });
+        if (key === 'properties' && value && typeof value === 'object') for (const [name, child] of Object.entries(value)) check(child, `${path}.${name}`);
+        if (key === 'items') check(value, `${path}.items`);
+      }
+    };
+    const catalog = buildCatalog();
+    let skills = 0;
+    let references = 0;
+    for (const blueprint of catalog.blueprints.values()) {
+      const agent = AGENTS.find((entry) => entry.id === blueprint.manifest.id);
+      if (!agent) continue;
+      for (const tool of blueprint.canonicalSkills) {
+        if (!tool.inputSchema) continue;
+        skills++;
+        const action = agent.actions?.find((entry) => entry.id === tool.id);
+        expect(action?.inputSchema).toBeDefined();
+        check(action?.inputSchema, tool.id);
+        const capability = agent.capabilities?.find((entry) => entry.id === tool.id);
+        check(capability?.settingsSchema, `${tool.id}.settings`);
+        const visit = (schema: unknown, published: unknown): void => {
+          if (!schema || typeof schema !== 'object' || !published || typeof published !== 'object') return;
+          const original = schema as Record<string, unknown>;
+          const output = published as Record<string, unknown>;
+          if (typeof original['x-referenceSource'] === 'string') {
+            references++;
+            expect(output['x-haux-options']).toMatchObject({ source: original['x-referenceSource'], path: expect.stringContaining('/haux/reference-data/'), authentication: 'haux-binding' });
+            expect(output['x-haux-user-input']).toBe(true);
+            for (const key of ['x-referenceFilter', 'x-referenceFilterField', 'x-referenceValueField']) if (original[key]) expect(output['x-haux-options']).toHaveProperty(key.replace('x-reference', '').replace(/^./, (letter) => letter.toLowerCase()), original[key]);
+          }
+          const properties = original.properties as Record<string, unknown> | undefined;
+          const publishedProperties = output.properties as Record<string, unknown> | undefined;
+          if (properties && publishedProperties) for (const [key, value] of Object.entries(properties)) visit(value, publishedProperties[key]);
+          if (original.items) visit(original.items, output.items);
+        };
+        visit(tool.inputSchema, action?.inputSchema);
+      }
+    }
+    expect(skills).toBeGreaterThan(75);
+    expect(references).toBeGreaterThan(40);
+  });
+
+  it('shares job-board settings and translates comma-separated public slugs back into board tokens', () => {
+    const capability = career?.capabilities?.find((entry) => entry.id === 'career-job-discovery-fit-ranking');
+    const schema = capability?.settingsSchema;
+    for (const board of ['greenhouse', 'ashby', 'lever']) {
+      expect(schema?.properties).toHaveProperty([`boardTokens.${board}`], expect.objectContaining({ type: 'string' }));
+      expect(schema?.properties).not.toHaveProperty([`boardTokens.${board}`, 'isSecret']);
+    }
+    const values = { 'boardTokens.greenhouse': 'stripe, acme', 'boardTokens.ashby': 'ashby', 'boardTokens.lever': 'leverdemo' };
+    expect(validateCapabilitySettings(schema, values)).toEqual({ ok: true, value: values });
+    const tool = [...buildCatalog().blueprints.values()].flatMap((blueprint) => blueprint.canonicalSkills).find((entry) => entry.id === capability?.id)!;
+    expect(capabilityConfig(tool, values)).toEqual({ boardTokens: { greenhouse: ['stripe', 'acme'], ashby: ['ashby'], lever: ['leverdemo'] } });
+    expect(applySettingsToRunInput('career', {}, values)).toEqual({ config: { boardTokens: { greenhouse: ['stripe', 'acme'], ashby: ['ashby'], lever: ['leverdemo'] } } });
   });
 });
 

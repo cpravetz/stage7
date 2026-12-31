@@ -26,6 +26,8 @@ import {
   interServiceTimeoutMs,
   logger,
   requestTenantId,
+  requestUserId,
+  requireServiceToken,
   requireTenantContext,
   Stage7Error,
 } from '@stage7/shared';
@@ -43,9 +45,74 @@ import {
   readHauxHookSecret,
 } from '../haux/tenant-config';
 import { startHauxChannel, stopHauxChannel, buildDeclaration, publishHauxDeclaration, type BackendDeclaration } from '../haux/adapter';
+import { logoutHauxUser, reportHauxUserAuth, validHauxBinding } from '../haux/user-auth';
+import { hauxReferenceOwner } from '../haux/user-auth';
+import { referenceData } from './tools/referenceData';
+import { timingSafeEqual } from 'node:crypto';
 
 const router: Router = Router();
 router.use(requireTenantContext());
+
+const hauxTenant = (value: unknown): string | undefined => {
+  return typeof value === 'string' && value.trim() && value.length <= 200 ? value.trim() : undefined;
+};
+
+/** Public, non-secret origin discovery for a framed backend page, including before login. */
+router.get('/auth-origin', asyncHandler(async (req, res) => {
+  const tenant = hauxTenant(req.query.hauxTenant);
+  if (!tenant) throw new Stage7Error('A Haux tenant is required', 422);
+  const config = await readHauxTenantConfig(tenant);
+  if (!config?.hauxOrigin) throw new Stage7Error('No Haux connection origin is configured', 404);
+  res.set('Cache-Control', 'no-store').json({ origin: assertSafeHauxOrigin(config.hauxOrigin) });
+}));
+
+router.get('/reference-data/:sourceId', asyncHandler(async (req, res) => {
+  const tenant = hauxTenant(req.query.hauxTenant);
+  const authorization = req.headers.authorization;
+  const binding = req.headers['x-haux-binding'];
+  if (!tenant || typeof authorization !== 'string' || !authorization.startsWith('Bearer ') || !validHauxBinding(binding)) {
+    throw new Stage7Error('A Haux connection key and signed-in backend binding are required', 401);
+  }
+  const config = await readHauxTenantConfig(tenant);
+  const secret = await readHauxHookSecret(tenant);
+  const supplied = Buffer.from(authorization.slice(7));
+  const expected = Buffer.from(secret || '');
+  if (!config || !secret || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    throw new Stage7Error('Invalid Haux connection key', 401);
+  }
+  const owner = hauxReferenceOwner(tenant, config.connectionId, binding);
+  if (!owner) throw new Stage7Error('A verified stage7 backend session is required', 401);
+  const value = (field: unknown): string | undefined => typeof field === 'string' ? field : undefined;
+  res.set('Cache-Control', 'private, no-store').json(await referenceData(req.params.sourceId, owner, tenant,
+    value(req.query.workspaceId), value(req.query.filter), value(req.query.valueField)));
+}));
+
+const userAuthBody = z.object({ binding: z.string().refine(validHauxBinding).optional() });
+const userAuthRoute = (action: 'session' | 'logout') => asyncHandler(async (req, res) => {
+  const payload = req.serviceTokenPayload;
+  if (!payload || payload.type !== 'user' || !payload.sub || !payload.tenantId || !Number.isFinite(payload.exp)) {
+    throw new Stage7Error('A verified stage7 user session is required', 401);
+  }
+  const requestedTenant = hauxTenant(req.query.hauxTenant);
+  if ((requestedTenant && requestedTenant !== payload.tenantId) ||
+    (requestTenantId(req) && requestTenantId(req) !== payload.tenantId) ||
+    (requestUserId(req) && requestUserId(req) !== payload.sub)) {
+    throw new Stage7Error('The stage7 session belongs to another tenant or user', 403);
+  }
+  const body = userAuthBody.safeParse(req.body);
+  if (!body.success || (action === 'session' && !body.data.binding)) {
+    throw new Stage7Error('A valid Haux user-auth binding is required', 422);
+  }
+  if (body.data.binding) {
+    await reportHauxUserAuth(payload.tenantId, payload.sub, body.data.binding, action, payload.exp * 1000);
+  } else {
+    await logoutHauxUser(payload.tenantId, payload.sub);
+  }
+  res.json({ ok: true });
+});
+
+router.post('/user-auth/session', requireServiceToken({ acceptedTypes: ['user'] }), userAuthRoute('session'));
+router.post('/user-auth/logout', requireServiceToken({ acceptedTypes: ['user'] }), userAuthRoute('logout'));
 
 /** The Haux deployment's origin — the tenant's stored value only. */
 function hauxOriginFor(fallbackOrigin?: string): string {

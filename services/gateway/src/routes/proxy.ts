@@ -8,8 +8,8 @@ const router: Router = Router();
 const requireToken = requireServiceToken();
 
 /**
- * Proxy paths that must stay reachable without a token: the auth endpoints
- * that mint tokens (login cannot require one) and service health probes.
+ * Proxy paths that must stay reachable without a stage7 bearer: public auth
+ * and health probes, plus Haux's independently authenticated reference lookup.
  */
 const PUBLIC_PROXY_PATHS = new Set([
   'auth/login',
@@ -17,11 +17,13 @@ const PUBLIC_PROXY_PATHS = new Set([
   'auth/service/auth',
   'auth/refresh',
   'auth/verify',
+  'tool-executor/haux/auth-origin',
 ]);
 
 export const isPublicProxyPath = (serviceId: string, resourcePath: string): boolean => {
   const normalized = stripTrailingSlashes(resourcePath);
   if (normalized === 'health') return true;
+  if (serviceId === 'tool-executor' && /^haux\/reference-data\/[A-Za-z0-9_-]+$/.test(normalized)) return true;
   return PUBLIC_PROXY_PATHS.has(`${serviceId}/${normalized}`);
 };
 

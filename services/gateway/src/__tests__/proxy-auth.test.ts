@@ -109,6 +109,14 @@ describe('Gateway proxy authentication', () => {
     expect(downstreamHits).toBe(0);
   });
 
+  it('exposes only the Haux origin lookup publicly, not user-auth reports', () => {
+    expect(isPublicProxyPath('tool-executor', 'haux/auth-origin')).toBe(true);
+    expect(isPublicProxyPath('tool-executor', 'haux/reference-data/career-profiles')).toBe(true);
+    expect(isPublicProxyPath('tool-executor', 'haux/reference-data/../escape')).toBe(false);
+    expect(isPublicProxyPath('tool-executor', 'haux/user-auth/session')).toBe(false);
+    expect(isPublicProxyPath('tool-executor', 'haux/user-auth/logout')).toBe(false);
+  });
+
   it('rejects tokens the auth service does not verify', async () => {
     const response = await request(app)
       .get('/api/downstream/items')

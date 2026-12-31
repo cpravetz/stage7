@@ -47,15 +47,58 @@ const warnOnOwnerScopedEmptyWhileDeploymentDataExists = async (
   }
 }
 
+export interface ReferenceOption { value: string; label: string; detail?: string; url?: string }
+
+const referenceStoreKeys: Record<string, string[]> = {
+  'career-job-discovery-fit-ranking': ['listings/default'],
+  'hotel-rooms': ['room_statuses'],
+  'hotel-tasks': ['housekeeping_tasks', 'maintenance_work_orders'],
+  'hotel-inventory-items': ['hotel_inventory'],
+};
+const referenceValueFields: Record<string, string> = {
+  'event-attendees': 'guestId', 'event-tickets': 'ticketType', 'event-tables': 'tableId',
+  'event-sessions': 'sessionId', 'event-vendors': 'vendorId', 'event-contracts': 'contractId', 'event-payments': 'paymentId',
+  'hotel-properties': 'propertyId', 'hotel-rooms': 'roomId', 'hotel-staff': 'staffId',
+  'hotel-tasks': 'taskId', 'hotel-issues': 'issueId', 'hotel-guests': 'guestId',
+  'hotel-reservations': 'reservationId', 'hotel-guest-requests': 'requestId',
+  'hotel-communication-templates': 'templateId', 'hotel-inventory-items': 'itemId',
+  'healthcare-referrals': 'referralId', 'healthcare-message-templates': 'templateId',
+};
+
+export function referenceOptions(rows: unknown[], valueField = 'id'): ReferenceOption[] {
+  const options = new Map<string, ReferenceOption>();
+  const text = (row: Record<string, unknown>, keys: string[]): string => {
+    for (const key of keys) if (typeof row[key] === 'string' && row[key].trim()) return row[key].trim();
+    return '';
+  };
+  for (const raw of rows) {
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      const value = String(raw);
+      if (value && !options.has(value)) options.set(value, { value, label: value });
+      continue;
+    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const row = raw as Record<string, unknown>;
+    const value = text(row, [valueField, 'value', 'id', 'title', 'name']);
+    if (!value) continue;
+    const title = text(row, ['label', 'title', 'name']) || value;
+    const company = text(row, ['company', 'organisation', 'organization']);
+    const detail = text(row, ['location', 'detail']) || undefined;
+    const url = text(row, ['applyUrl', 'url', 'href', 'link', 'sourceUrl']);
+    const option = { value, label: company && company !== title ? `${title} — ${company}` : title, ...(detail ? { detail } : {}), ...(/^https?:\/\//i.test(url) ? { url } : {}) };
+    if (!options.has(value) || !options.get(value)?.url) options.set(value, option);
+  }
+  return [...options.values()];
+}
+
+function referenceResponse(sourceId: string, listings: unknown[], workspaceId?: string, valueField?: string) {
+  return { success: true, data: { listings, options: referenceOptions(listings, valueField), source: sourceId, workspaceId } };
+}
+
 const router: Router = Router()
 
-router.get(
-  '/tools/reference-data/:sourceId',
-  referenceDataLimiter,
-  asyncHandler(async (req: Request, res: Response) => {
-    const { sourceId } = req.params
+export async function referenceData(sourceId: string, owner: string | undefined, tenantId: string | undefined, workspaceId?: string, filter?: string, valueField?: string) {
     const safeSourceId = basename(sourceId).replace(/[^a-zA-Z0-9_-]/g, '')
-    const workspaceId = req.query.workspaceId as string | undefined
     // Base root: same resolution rule as the executors (utils/persistenceRoot.ts)
     // from D3 — the old /tmp/career fallback pointed at a directory nothing
     // ever wrote. Per-user storage scoping (OD-25 D2): the shared resolver
@@ -64,11 +107,9 @@ router.get(
     // the request, the deployment-scoped probe paths below are skipped
     // entirely — they hold cross-user data and returning any of it would
     // break isolation.
-    const owner = requestUserId(req)
     // The tenant scope rides alongside the owner (multi-tenancy): a picker read
     // never returns another tenant's records, and the canonical layer is queried
     // with the same tenant its writers stamped.
-    const tenantId = requestTenantId(req)
     // An identity-less picker read is the shape that produces "save succeeded, picker
     // empty": the save lands under the run's user while this read silently serves the
     // deployment scope, which user-scoped stores never enter. The data returned is still
@@ -85,15 +126,7 @@ router.get(
     )
 
     if (!safeSourceId) {
-      res.json({
-        success: true,
-        data: {
-          listings: [],
-          source: sourceId,
-          workspaceId,
-        },
-      })
-      return
+      return referenceResponse(sourceId, [], workspaceId, valueField)
     }
 
     // OD-25 D6: the canonical read comes from the skill-store layer first (the
@@ -136,14 +169,13 @@ router.get(
           }
         }
       }
-      const filter = req.query.filter as string | undefined
       let filtered = templates
       if (filter && filter.startsWith('type=')) {
         const filterType = filter.slice(5)
         if (!/^[a-zA-Z0-9_-]+$/.test(filterType)) {
           logger.warn({ filterType }, 'Invalid filter type')
         } else {
-          filtered = templates.filter((t) => t && typeof t === 'object' && (((t as any).type === filterType) || ((t as any).kind === filterType)))
+          filtered = templates.filter((t) => t && typeof t === 'object' && (((t as any).type === filterType) || ((t as any).kind === filterType) || (filterType === 'cover-letter' && (t as any).kind === 'cover_letter')))
         }
       }
       const listings = filtered.map((t) => ({
@@ -156,8 +188,7 @@ router.get(
         await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () =>
           Boolean(await loadSkillStoreRecord(SKILL_STORE_COLLECTION, 'templates', undefined, tenantId)))
       }
-      res.json({ success: true, data: { listings, source: sourceId, workspaceId } })
-      return
+      return referenceResponse(sourceId, listings, workspaceId, valueField || 'value')
     }
 
     // Career profiles (OD-24 D1): the canonical profiles/<profileId> store written by
@@ -230,8 +261,7 @@ router.get(
         await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () =>
           (await listSkillStoreKeys(SKILL_STORE_COLLECTION, undefined, 'profiles/', tenantId)).length > 0)
       }
-      res.json({ success: true, data: { listings: profiles, source: sourceId, workspaceId } })
-      return
+      return referenceResponse(sourceId, profiles, workspaceId, valueField || 'value')
     }
 
     // Scriptwriting cast (OD-24 D1): the shared characters/<scriptId> rosters written by
@@ -247,8 +277,7 @@ router.get(
     // fallback.
     if (safeSourceId === 'scriptwriting-characters') {
       const characters: Array<{ value: string; label: string }> = []
-      const filter = (req.query.filter as string | undefined) || ''
-      const filterMatch = /^scriptId=([A-Za-z0-9._-]+)$/.exec(filter)
+      const filterMatch = /^scriptId=([A-Za-z0-9._-]+)$/.exec(filter || '')
       const filterScriptId = filterMatch ? filterMatch[1] : ''
 
       if (filterScriptId) {
@@ -289,15 +318,15 @@ router.get(
         await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () =>
           Boolean(await loadSkillStoreRecord(SKILL_STORE_COLLECTION, rosterKey, undefined, tenantId)))
       }
-      res.json({ success: true, data: { listings: characters, source: sourceId, workspaceId } })
-      return
+      return referenceResponse(sourceId, characters, workspaceId, valueField || 'value')
     }
 
     // OD-25 D6: the canonical read goes through the skill-store layer first —
     // the flat `listings/default` key the career skills write, then the source
     // id itself — and the raw-file probes are demoted to last-resort fallback.
     let listings: unknown[] = []
-    const canonicalKeys = ['listings/default', safeSourceId]
+    const canonicalKeys = [...(referenceStoreKeys[safeSourceId] ?? []), safeSourceId]
+    const optionValueField = valueField || referenceValueFields[safeSourceId] || 'id'
     for (const storeKey of canonicalKeys) {
       if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(storeKey)) continue
       const canonical = await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, owner, tenantId)
@@ -310,7 +339,7 @@ router.get(
         const wrapped = canonicalData as Record<string, unknown>
         const unwrapped =
           wrapped.listings ?? wrapped.items ??
-          wrapped.ranked ?? wrapped.results ?? wrapped.data ?? []
+          wrapped.ranked ?? wrapped.results ?? wrapped.records ?? wrapped.data ?? []
         if (Array.isArray(unwrapped) && unwrapped.length > 0) {
           listings = unwrapped
           break
@@ -320,7 +349,7 @@ router.get(
 
     if (listings.length === 0) {
       const candidatePaths = [
-        join(careerHome, 'listings', 'default.json'),
+        ...canonicalKeys.map((key) => join(careerHome, `${key}.json`)),
         // Ownerless (service) callers only: these deployment-scoped probes can
         // hold any user's data, so a user-scoped read never touches them.
         ...(owner ? [] : [
@@ -338,7 +367,7 @@ router.get(
           if (Array.isArray(data)) {
             listings = data
           } else if (data && typeof data === 'object') {
-            listings = (data as any).listings || (data as any).items || (data as any).ranked || (data as any).results || (data as any).data || []
+            listings = (data as any).listings || (data as any).items || (data as any).ranked || (data as any).results || (data as any).records || (data as any).data || []
           }
           if (Array.isArray(listings) && listings.length > 0) {
             break
@@ -353,22 +382,20 @@ router.get(
 
     if (owner && listings.length === 0) {
       await warnOnOwnerScopedEmptyWhileDeploymentDataExists(sourceId, owner, async () => {
-        for (const storeKey of ['listings/default', safeSourceId]) {
+        for (const storeKey of canonicalKeys) {
           if (await loadSkillStoreRecord(SKILL_STORE_COLLECTION, storeKey, undefined, tenantId)) return true
         }
         return false
       })
     }
 
-    res.json({
-      success: true,
-      data: {
-        listings: Array.isArray(listings) ? listings : [],
-        source: sourceId,
-        workspaceId,
-      },
-    })
-  })
-)
+    return referenceResponse(sourceId, Array.isArray(listings) ? listings : [], workspaceId, optionValueField)
+}
+
+router.get('/tools/reference-data/:sourceId', referenceDataLimiter, asyncHandler(async (req: Request, res: Response) => {
+  const value = (field: unknown): string | undefined => typeof field === 'string' ? field : undefined;
+  res.json(await referenceData(req.params.sourceId, requestUserId(req), requestTenantId(req),
+    value(req.query.workspaceId), value(req.query.filter), value(req.query.valueField)));
+}))
 
 export default router

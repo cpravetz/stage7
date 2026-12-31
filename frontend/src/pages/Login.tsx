@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
 import stage7Logo from '../assets/stage7_logo.svg';
+import { useHauxBackendAuth } from '../lib/hauxBackendAuth';
 
 /** True when this document lives inside another browsing context (Haux frames
  * the backend sign-in page). window.top access can throw for a cross-origin
@@ -23,6 +24,7 @@ const Login = () => {
   const login = useAuthStore((s) => s.login);
   const navigate = useNavigate();
   const framed = isFramed();
+  const haux = useHauxBackendAuth('session');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,6 +54,7 @@ const Login = () => {
           <img src={stage7Logo} alt="Stage7" className="login-logo" />
           <h1>Signed in to stage7</h1>
           <p className="login-subtitle">You can open stage7 now. This window stays on the sign-in page until you choose to open it.</p>
+          {haux.error && <div className="error-banner" role="alert">{haux.error}</div>}
           <button
             type="button"
             className="action-button"
@@ -60,7 +63,7 @@ const Login = () => {
             Open stage7
           </button>
           <p className="login-footer">
-            <Link to="/logout">Sign out</Link>
+            <Link to={{ pathname: '/logout', search: haux.search }}>Sign out</Link>
             {' · '}
             <a href="/" target="_blank" rel="noopener">Open in a new tab</a>
           </p>
@@ -76,6 +79,7 @@ const Login = () => {
         <h1>stage7</h1>
         <p className="login-subtitle">Entity-Centric Agent Platform</p>
         {error && <div className="error-banner" role="alert">{error}</div>}
+        {haux.error && <div className="error-banner" role="alert">{haux.error}</div>}
         <form onSubmit={handleSubmit} className="form">
           <input
             type="email"

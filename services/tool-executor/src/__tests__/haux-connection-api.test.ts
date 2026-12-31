@@ -395,8 +395,8 @@ describe('rotate: POST /connection/rotate', () => {
     expect(res.status).toBe(200);
     expect(declarations).toHaveLength(1);
     const body = declarations[0] as { userAuth?: { loginUrl: string; logoutUrl: string } };
-    expect(body.userAuth?.loginUrl).toMatch(/\/login$/);
-    expect(body.userAuth?.logoutUrl).toMatch(/\/logout$/);
+    expect(body.userAuth?.loginUrl).toMatch(/\/login\?hauxTenant=/);
+    expect(body.userAuth?.logoutUrl).toMatch(/\/logout\?hauxTenant=/);
   });
 
   it('a tenant with no configured connection is a 404', async () => {

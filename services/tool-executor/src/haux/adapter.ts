@@ -19,7 +19,7 @@ import { AGENTS, canonicalAgentId as canonicalAgentIdFromDeclarations, internalT
 import { HAUX_DEFAULT_TENANT_ID } from './host-contract';
 import { applySettingsToRunInput, validateSettings } from './assistant-settings';
 import { declaredCapability, loadAssistantSettings, loadCapabilityState, saveAssistantSettings, saveCapabilityState } from './assistant-settings-store';
-import { coerceActionInput, validateCapabilitySettings, type HauxAction, type HauxCapability } from './skill-contract';
+import { capabilityConfig, coerceActionInput, validateCapabilitySettings, type HauxAction, type HauxCapability } from './skill-contract';
 import type { Tool } from '../types';
 import * as http from 'http';
 import * as https from 'https';
@@ -570,7 +570,7 @@ async function handleCommand(
 
 function withCapabilityConfig(tool: Tool, settings: Record<string, unknown>): Tool {
   const config = tool.externalConfig && typeof tool.externalConfig === 'object' ? tool.externalConfig : {};
-  return { ...tool, externalConfig: { ...config, ...settings } };
+  return { ...tool, externalConfig: { ...config, ...capabilityConfig(tool, settings) } };
 }
 
 async function applyCapabilityCommand(
@@ -768,6 +768,7 @@ function configuredPublicOrigin(): string {
  * The same object is registered and re-published, so userAuth is never dropped
  * on an update. */
 export function buildDeclaration(origin: string = configuredPublicOrigin(), tenantId?: string): BackendDeclaration {
+  const authQuery = tenantId ? `?hauxTenant=${encodeURIComponent(tenantId)}` : '';
   return {
     displayName: 'stage7',
     agents: AGENTS.map((a) => ({
@@ -786,8 +787,8 @@ export function buildDeclaration(origin: string = configuredPublicOrigin(), tena
     connectionCommands: ['run.start'],
     coverage: 'partial',
     userAuth: {
-      loginUrl: `${origin}/login`,
-      logoutUrl: `${origin}/logout`,
+      loginUrl: `${origin}/login${authQuery}`,
+      logoutUrl: `${origin}/logout${authQuery}`,
     },
   };
 }

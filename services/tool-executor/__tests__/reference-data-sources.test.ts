@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { requireTenantContext } from '@stage7/shared';
+import { referenceOptions } from '../src/routes/tools/referenceData';
 
 // OD-24 D1: the reference-data endpoint gained `career-profiles` over
 // profiles/<profileId> and `scriptwriting-characters` over the per-script
@@ -65,6 +66,28 @@ describe('reference-data sources for the converted record-ID fields (OD-24 D1, O
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${profileId}.json`), JSON.stringify(profile), 'utf-8');
   }
+
+  it('returns selectable values for generic sources without leaking career listings into unrelated fields', async () => {
+    const { writeSkillStoreRecord } = require('../src/services/skillStoreRecords');
+    await writeSkillStoreRecord({ collection: 'assistant', key: 'listings/default', owner: 'user-a', data: [{ id: 'job', title: 'Wrong source' }] });
+    await writeSkillStoreRecord({ collection: 'assistant', key: 'hotel-rooms', owner: 'user-a', data: [{ id: 'room-1', name: 'Suite', location: 'Floor 2' }] });
+    const unrelated = await request(app).get('/tools/reference-data/hotel-rooms').set('x-stage7-user-id', 'user-a').expect(200);
+    expect(unrelated.body.data.options).toEqual([{ value: 'room-1', label: 'Suite', detail: 'Floor 2' }]);
+    const jobs = await request(app).get('/tools/reference-data/career-job-discovery-fit-ranking').set('x-stage7-user-id', 'user-a').expect(200);
+    expect(jobs.body.data.options).toEqual([{ value: 'job', label: 'Wrong source' }]);
+    expect(referenceOptions([{ title: 'Engineer', company: 'Acme', applyUrl: 'https://acme.test/job' }], 'title')).toEqual([{ value: 'Engineer', label: 'Engineer — Acme', url: 'https://acme.test/job' }]);
+  });
+
+  it('offers only matching cover-letter templates and honors legacy cover_letter kinds', async () => {
+    const { writeSkillStoreRecord } = require('../src/services/skillStoreRecords');
+    await writeSkillStoreRecord({ collection: 'assistant', key: 'templates', owner: 'user-a', data: [
+      { id: 'letter', name: 'My letter', kind: 'cover_letter' },
+      { id: 'resume', name: 'My resume', type: 'resume' },
+    ] });
+    const response = await request(app).get('/tools/reference-data/career-resume-template-manager')
+      .set('x-stage7-user-id', 'user-a').query({ filter: 'type=cover-letter' }).expect(200);
+    expect(response.body.data.options).toEqual([{ value: 'letter', label: 'My letter' }]);
+  });
 
   describe('career-profiles source', () => {
     it('returns one option per saved profile, valued by profileId and labelled by name', async () => {

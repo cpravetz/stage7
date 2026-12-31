@@ -6,13 +6,12 @@ const CAREER_WRAPPER_CONFIG_SCHEMA: SchemaRecord = {
   type: 'object',
   properties: {
     boardTokens: {
-      isSecret: true,
       type: 'object',
-      description: 'Pin exact ATS board names, e.g. { "greenhouse": ["stripe"], "ashby": ["ashby"], "lever": ["leverdemo"] }. Optional - company names are probed automatically.',
+      description: 'Public ATS board slugs, not API keys. Enter comma-separated slugs to pin exact boards; company names are otherwise probed automatically.',
       properties: {
-        greenhouse: { type: 'array', items: { type: 'string' } },
-        ashby: { type: 'array', items: { type: 'string' } },
-        lever: { type: 'array', items: { type: 'string' } },
+        greenhouse: { type: 'array', title: 'Greenhouse board tokens', description: 'Public Greenhouse board slugs, e.g. stripe; comma-separated.', items: { type: 'string' } },
+        ashby: { type: 'array', title: 'Ashby board tokens', description: 'Public Ashby board slugs, e.g. ashby; comma-separated.', items: { type: 'string' } },
+        lever: { type: 'array', title: 'Lever board tokens', description: 'Public Lever board slugs, e.g. leverdemo; comma-separated.', items: { type: 'string' } },
       },
     },
     maxPerBoard: { type: 'number', title: 'Maximum listings per job board', default: 50, description: 'Maximum listings to take from each board' },
@@ -122,7 +121,10 @@ manifest: {
   lowerOrderTools: ['career-job-discovery', 'career-application-execution']
 },
 handler: async function handler(input, ctx) {
-    const configuredBoards = input.config && typeof input.config === 'object' ? input.config : {};
+    const configuredBoards = { ...(ctx.config || {}), ...(input.config && typeof input.config === 'object' ? input.config : {}) };
+    if (ctx.config?.boardTokens && input.config?.boardTokens) {
+      configuredBoards.boardTokens = { ...ctx.config.boardTokens, ...input.config.boardTokens };
+    }
 
     // Fall back to the stored profile so a plain "run discovery" still searches with the
     // targets, filters and company list the user already saved in Profile Intake.

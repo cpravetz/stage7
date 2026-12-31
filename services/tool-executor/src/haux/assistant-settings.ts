@@ -62,6 +62,18 @@ const CAREER_SETTINGS: AssistantSettings = {
         description: 'Caps how many listings each job board contributes to a ranked job search started here. Leave unset for the built-in cap of 50.',
         default: 50,
       },
+      'boardTokens.greenhouse': {
+        type: 'string', title: 'Greenhouse board tokens',
+        description: 'Public Greenhouse board slugs, not API keys; comma-separated (e.g. stripe).',
+      },
+      'boardTokens.ashby': {
+        type: 'string', title: 'Ashby board tokens',
+        description: 'Public Ashby board slugs, not API keys; comma-separated (e.g. ashby).',
+      },
+      'boardTokens.lever': {
+        type: 'string', title: 'Lever board tokens',
+        description: 'Public Lever board slugs, not API keys; comma-separated (e.g. leverdemo).',
+      },
       autoApplyThreshold: {
         type: 'number',
         title: 'Apply automatically at this fit score',
@@ -77,6 +89,9 @@ const CAREER_SETTINGS: AssistantSettings = {
   },
   injections: {
     maxPerBoard: { container: 'inputConfig', key: 'maxPerBoard' },
+    'boardTokens.greenhouse': { container: 'inputConfig', key: 'boardTokens.greenhouse' },
+    'boardTokens.ashby': { container: 'inputConfig', key: 'boardTokens.ashby' },
+    'boardTokens.lever': { container: 'inputConfig', key: 'boardTokens.lever' },
     autoApplyThreshold: { container: 'input', key: 'autoApplyThreshold' },
     dryRun: { container: 'input', key: 'dryRun' },
   },
@@ -147,6 +162,7 @@ export function validateSettings(
       return { ok: false, error: `unknown setting "${key}" for assistant "${assistantId}"` };
     }
     if (raw === undefined || raw === null) continue; // unset: keep the stored/default value
+    if (key.startsWith('boardTokens.') && typeof raw === 'string' && raw.trim() === '') { value[key] = raw; continue; }
     if (property.enum) {
       if (typeof raw !== 'string' || !property.enum.includes(raw)) {
         return { ok: false, error: `setting "${key}" must be one of: ${property.enum.join(', ')}` };
@@ -191,7 +207,17 @@ export function applySettingsToRunInput(
     if (injection.container === 'input') {
       if (merged[injection.key] === undefined) merged[injection.key] = raw;
     } else {
-      if (existingConfig[injection.key] === undefined) {
+      const parts = injection.key.split('.');
+      if (parts[0] === 'boardTokens' && parts.length === 2) {
+        const board = parts[1];
+        const boards = existingConfig.boardTokens !== null && typeof existingConfig.boardTokens === 'object' && !Array.isArray(existingConfig.boardTokens)
+          ? { ...(existingConfig.boardTokens as Record<string, unknown>) } : {};
+        if (boards[board] === undefined) {
+          boards[board] = typeof raw === 'string' ? raw.split(',').map((part) => part.trim()).filter(Boolean) : raw;
+          existingConfig.boardTokens = boards;
+          configChanged = true;
+        }
+      } else if (existingConfig[injection.key] === undefined) {
         existingConfig[injection.key] = raw;
         configChanged = true;
       }

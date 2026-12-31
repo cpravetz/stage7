@@ -108,10 +108,52 @@ What this means in practice:
   Haux does not promise SSO or bypass these restrictions.
 - Framing: the deployment must not send `X-Frame-Options: DENY` or a CSP
   `frame-ancestors 'none'` for these pages. Haux's frame allows forms, scripts
-  and same-origin but no referrer; a frame load is not proof of sign-in or
-  sign-out, and Haux does not claim verification.
+  and same-origin but no referrer. A frame load or `postMessage` is never proof
+  of sign-in or sign-out.
 - An invalid `STAGE7_PUBLIC_ORIGIN` is logged and falls back to the dev origin
   for the declared URLs; fix it rather than relying on the fallback in production.
+
+#### Trusted backend user authentication
+
+Backend sign-in is separate from the connection key and agent activity. The
+tenant-specific declaration adds `?hauxTenant=<tenant>` to the login/logout URLs;
+this is not a credential. A public, non-secret origin lookup lets the framed
+page discover the configured Haux origin before the user signs in to stage7.
+An old declaration without that parameter should be republished from Settings
+if anonymous frames must work. Existing authenticated frames can use their
+stage7 token's tenant.
+
+The page sends `haux:backend-auth-ready` to that exact origin and accepts
+`haux:backend-auth-binding` only from the parent window at that origin. The
+binding is held in browser memory only while needed; it is never put in a
+URL, logged, forwarded to an identity provider, or stored in browser storage.
+The browser passes it only to stage7's authenticated server-side
+`/api/tool-executor/haux/user-auth/session` or `/user-auth/logout` endpoint.
+Those endpoints independently verify the stage7 bearer token with the auth
+service and require that its tenant/user match the frame and the connection.
+The browser never sends a trusted state to Haux or to these stage7 endpoints.
+
+Only a verified stage7 login produces `signed-in`. The explicit logout action
+produces `signed-out` for the frame's binding, and a top-level logout reports
+all known bindings for that stage7 user; an expired stage7 session is also reported as
+`signed-out` by the service while its binding is still valid. An opening frame
+alone never reports sign-in. The tool-executor sends Haux
+`POST /v1/connections/:id/user-auth/state` using the tenant's connection key
+and the binding, never a stage7 password/token. Reports include `observedAt`;
+`signed-in` expires after at most one hour, or sooner if the stage7 token
+expires. The service refreshes signed-in reports while a frame is closed.
+It renews still-valid bindings via `/v1/connections/:id/user-auth/binding/renew`
+and retains the old binding until its own expiry. Bindings are stored privately
+on the backend (directory mode `0700`, files `0600`) under
+`HAUX_USER_AUTH_DIR` if set, otherwise under the assistant data root at
+`haux-user-auth`; the Compose volume already persists that root. If all
+bindings expire, the user must reopen the frame to obtain a new one.
+
+The frame optionally notifies Haux with `haux:backend-auth-changed` after a
+successful server-side report. Haux must read trusted HTTP state, never the
+message's state field. The Haux-owned binding issuance, state read, presence
+list's `userAuthState`, and manual browser-local “I'm already signed in”
+indicator belong to Haux and are not implemented in stage7.
 
 ## 3. Mint the tenant's registration token, then register in Settings
 
@@ -152,12 +194,35 @@ skill inputs when the skill genuinely requires them; stage7 labels them by their
 human meaning rather than exposing raw keys like `profileId`.
 
 Haux's configuration UI supports leaf settings (strings, numbers and booleans).
-Secret-backed fields, nested objects and arrays are not exposed as capability
-settings: they remain in stage7's existing configuration/vault surfaces. Stage7
-presentation annotations are translated into standard Haux schema fields; action
-forms preserve nested structured input and convert primitive lists entered as
-comma-separated text into arrays. Unsupported schema constructs are reported
-rather than silently stripped.
+stage7 flattens safe nested configuration fields to dotted names and exposes
+primitive arrays as comma-separated text; it reconstructs their original types
+on execution. Secret-backed fields are not exposed as capability settings.
+Job Search publishes `boardTokens.greenhouse`, `boardTokens.ashby` and
+`boardTokens.lever`: these are **public board slugs**, not API credentials
+(for example `stripe`, `ashby`, `leverdemo`). They are also available in the
+career assistant's settings. The public APIs are probed automatically when no
+slugs are pinned. Other configuration fields are published per capability, and
+unsupported schema constructs are reported rather than silently stripped.
+
+Foreign references are advertised on action fields through `x-haux-options`,
+with `source`, stage7-relative `path`, `authentication: 'haux-binding'`,
+and optional `filter`, `filterField` and `valueField`. `x-haux-user-input: true`
+keeps the field available for manual entry when Haux cannot fetch options.
+stage7 supplies `data.options` (`{ value, label, detail?, url? }`) from
+`/api/tool-executor/haux/reference-data/:sourceId`. Haux must proxy that path
+to the stage7 public origin (the origin of `userAuth.loginUrl`), authenticating
+with the connection key and forwarding the signed-in backend binding as
+`x-haux-binding`; send `?hauxTenant=<tenant>` from the declaration's auth URL,
+and forward `filter`/`valueField` from the field. Never expose the connection
+key to the browser or send stage7 bearer tokens to Haux. The endpoint only
+returns the signed-in stage7 user's own data, including saved jobs and templates.
+The current Haux StartForm recognizes only static option arrays, not this
+dynamic descriptor, and does not render array fields as multiselects. Its
+capability settings UI also renders only text/checkbox/number inputs. Haux needs
+to implement descriptor fetching, dependent filters and array selects for these
+fields; it must not fetch `/tools/reference-data` on its own origin. The older
+stage7 `/api/tool-executor/tools/reference-data/:sourceId` route remains
+available to the stage7 UI and returns the same `options` shape.
 
 The full declaration is published at registration, restart and secret rotation;
 to refresh an already-running installation, use **Settings → Haux Connection →

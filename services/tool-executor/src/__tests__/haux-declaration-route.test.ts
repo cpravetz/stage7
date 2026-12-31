@@ -117,8 +117,8 @@ describe('registration publishes the backend-owned auth pages', () => {
     expect(Array.isArray(registrationBody.agents)).toBe(true);
     expect((registrationBody.agents as unknown[]).length).toBeGreaterThan(0);
     expect(registrationBody.userAuth).toEqual({
-      loginUrl: expect.stringMatching(/\/login$/),
-      logoutUrl: expect.stringMatching(/\/logout$/),
+      loginUrl: expect.stringMatching(/\/login\?hauxTenant=/),
+      logoutUrl: expect.stringMatching(/\/logout\?hauxTenant=/),
     });
     expect(new URL((registrationBody.userAuth as { loginUrl: string }).loginUrl).origin)
       .toBe(new URL((registrationBody.userAuth as { logoutUrl: string }).logoutUrl).origin);
@@ -161,8 +161,8 @@ describe('declaration updates use the full declaration endpoint', () => {
     expect(hauxCall('PUT', `/v1/connections/${CONNECTION_ID}/agents`)).toBeUndefined();
     const body = declaration!.body as Record<string, unknown>;
     expect(body.userAuth).toEqual({
-      loginUrl: expect.stringMatching(/\/login$/),
-      logoutUrl: expect.stringMatching(/\/logout$/),
+      loginUrl: expect.stringMatching(/\/login\?hauxTenant=/),
+      logoutUrl: expect.stringMatching(/\/logout\?hauxTenant=/),
     });
     expect(body.coverage).toBe('partial');
     expect(body.connectionCommands).toEqual(['run.start']);

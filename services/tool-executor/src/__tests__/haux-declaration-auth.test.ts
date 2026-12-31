@@ -63,6 +63,17 @@ describe('Haux declaration userAuth', () => {
     }
   });
 
+  it('identifies the tenant on framed URLs without placing credentials in them', () => {
+    const declaration = buildDeclaration('https://stage7.example', 'tenant/a');
+    const login = new URL(declaration.userAuth!.loginUrl);
+    const logout = new URL(declaration.userAuth!.logoutUrl!);
+    expect(login.pathname).toBe('/login');
+    expect(logout.pathname).toBe('/logout');
+    expect(login.searchParams.get('hauxTenant')).toBe('tenant/a');
+    expect(logout.searchParams.get('hauxTenant')).toBe('tenant/a');
+    expect([...login.searchParams.keys()]).toEqual(['hauxTenant']);
+  });
+
   it('accepts https origins and loopback http, refuses paths and cross-origin pairs', () => {
     expect(normalizePublicOrigin('https://stage7.example/')).toBe('https://stage7.example');
     expect(normalizePublicOrigin('http://localhost:8080')).toBe('http://localhost:8080');
